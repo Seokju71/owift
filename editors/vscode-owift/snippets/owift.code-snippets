@@ -1,0 +1,79 @@
+{
+  "owift Function": {
+    "prefix": "func",
+    "body": [
+      "func ${1:name}(${2:param}: ${3:Int}) -> ${4:Int} {",
+      "    $0",
+      "}"
+    ],
+    "description": "Define an owift function"
+  },
+  "owift Class": {
+    "prefix": "class",
+    "body": [
+      "class ${1:ClassName}: ${2:NSObject} {",
+      "    var ${3:prop}: ${4:String} = \"\"",
+      "",
+      "    func ${5:method}() {",
+      "        $0",
+      "    }",
+      "}"
+    ],
+    "description": "Define an owift class inheriting from NSObject"
+  },
+  "owift For Condition Loop": {
+    "prefix": "for",
+    "body": [
+      "for ${1:condition} {",
+      "    $0",
+      "}"
+    ],
+    "description": "Condition-based for loop (compiles to while)"
+  },
+  "owift For-In Loop": {
+    "prefix": "forin",
+    "body": [
+      "for ${1:item} in ${2:items} {",
+      "    $0",
+      "}"
+    ],
+    "description": "Fast enumeration for-in loop"
+  },
+  "owift Raw Objective-C Block": {
+    "prefix": "objc",
+    "body": [
+      "@objc {",
+      "    $0",
+      "}"
+    ],
+    "description": "Raw Objective-C escape hatch block (supports $symbol interpolation)"
+  },
+  "owift Cocoa Window App": {
+    "prefix": "cocoaapp",
+    "body": [
+      "import Cocoa",
+      "",
+      "class WindowDelegate: NSObject, NSWindowDelegate {",
+      "    func windowWillClose(notification: id) {",
+      "        NSApp.terminate(nil)",
+      "    }",
+      "}",
+      "",
+      "let app = NSApplication.sharedApplication()",
+      "app.setActivationPolicy(NSApplicationActivationPolicyRegular)",
+      "",
+      "let rect = NSMakeRect(0.0, 0.0, ${1:420.0}, ${2:220.0})",
+      "let mask = NSTitledWindowMask | NSClosableWindowMask | NSMiniaturizableWindowMask",
+      "let win = NSWindow(contentRect: rect, styleMask: mask, backing: NSBackingStoreBuffered, defer: false)",
+      "win.title = \"${3:owift App}\"",
+      "win.center()",
+      "",
+      "let delegate = WindowDelegate()",
+      "win.delegate = delegate",
+      "win.makeKeyAndOrderFront(nil)",
+      "app.activateIgnoringOtherApps(true)",
+      "app.run()"
+    ],
+    "description": "Minimal Cocoa GUI window app that quits on close"
+  }
+}

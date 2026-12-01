@@ -1,0 +1,285 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "owift",
+  "scopeName": "source.owift",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#objc-block" },
+    { "include": "#strings" },
+    { "include": "#declarations" },
+    { "include": "#keywords" },
+    { "include": "#constants" },
+    { "include": "#types" },
+    { "include": "#builtins" },
+    { "include": "#function-calls" },
+    { "include": "#numbers" },
+    { "include": "#operators" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.owift",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.owift",
+          "begin": "/\\*",
+          "end": "\\*/"
+        }
+      ]
+    },
+    "objc-block": {
+      "name": "meta.embedded.block.objc.owift",
+      "begin": "(@objc)\\s*(\\{)",
+      "beginCaptures": {
+        "1": { "name": "storage.modifier.objc.owift" },
+        "2": { "name": "punctuation.section.block.begin.owift" }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": { "name": "punctuation.section.block.end.owift" }
+      },
+      "patterns": [
+        { "include": "#comments" },
+        {
+          "name": "string.quoted.double.objc.owift",
+          "begin": "@?\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.owift",
+              "match": "\\\\."
+            }
+          ]
+        },
+        {
+          "name": "variable.other.interpolated.owift",
+          "match": "\\$[A-Za-z_][A-Za-z0-9_]*"
+        },
+        {
+          "name": "meta.block.nested.objc.owift",
+          "begin": "\\{",
+          "end": "\\}",
+          "patterns": [
+            { "include": "#objc-block-inner" }
+          ]
+        },
+        { "include": "#objc-block-inner" }
+      ]
+    },
+    "objc-block-inner": {
+      "patterns": [
+        { "include": "#comments" },
+        {
+          "name": "string.quoted.double.objc.owift",
+          "begin": "@?\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.owift",
+              "match": "\\\\."
+            }
+          ]
+        },
+        {
+          "name": "variable.other.interpolated.owift",
+          "match": "\\$[A-Za-z_][A-Za-z0-9_]*"
+        },
+        {
+          "name": "keyword.control.objc.owift",
+          "match": "\\b(if|else|for|while|do|switch|case|default|break|continue|return|typedef|struct|enum|static|inline|const|void|long|int|double|float|BOOL|NSInteger|NSUInteger|id|SEL|YES|NO|nil|self|super)\\b"
+        },
+        {
+          "name": "support.class.cocoa.owift",
+          "match": "\\b(NS|CG|CF)[A-Z][A-Za-z0-9_]*\\b"
+        },
+        { "include": "#numbers" }
+      ]
+    },
+    "strings": {
+      "name": "string.quoted.double.owift",
+      "begin": "\"",
+      "beginCaptures": {
+        "0": { "name": "punctuation.definition.string.begin.owift" }
+      },
+      "end": "\"",
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.string.end.owift" }
+      },
+      "patterns": [
+        {
+          "name": "constant.character.escape.owift",
+          "match": "\\\\[\"\\\\ntr$]"
+        },
+        {
+          "name": "meta.interpolation.owift",
+          "begin": "\\$\\{",
+          "beginCaptures": {
+            "0": { "name": "punctuation.section.embedded.begin.owift" }
+          },
+          "end": "\\}",
+          "endCaptures": {
+            "0": { "name": "punctuation.section.embedded.end.owift" }
+          },
+          "patterns": [
+            { "include": "#strings" },
+            { "include": "#constants" },
+            { "include": "#builtins" },
+            { "include": "#function-calls" },
+            { "include": "#numbers" },
+            { "include": "#operators" },
+            {
+              "name": "variable.other.owift",
+              "match": "\\b[a-z_][A-Za-z0-9_]*\\b"
+            }
+          ]
+        }
+      ]
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "match": "\\b(func)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.type.function.owift" },
+            "2": { "name": "entity.name.function.owift" }
+          }
+        },
+        {
+          "match": "\\b(class)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.type.class.owift" },
+            "2": { "name": "entity.name.type.class.owift" }
+          }
+        },
+        {
+          "match": "\\b(enum)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.type.enum.owift" },
+            "2": { "name": "entity.name.type.enum.owift" }
+          }
+        },
+        {
+          "match": "\\b(?:(weak)\\s+)?(let|var)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.modifier.weak.owift" },
+            "2": { "name": "storage.type.var.owift" },
+            "3": { "name": "variable.other.definition.owift" }
+          }
+        },
+        {
+          "match": "\\b(import)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "keyword.control.import.owift" },
+            "2": { "name": "entity.name.namespace.owift" }
+          }
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.owift",
+          "match": "\\b(if|else|for|in|break|continue|return|import|case)\\b"
+        },
+        {
+          "name": "storage.modifier.owift",
+          "match": "\\b(weak)\\b"
+        },
+        {
+          "name": "storage.type.owift",
+          "match": "\\b(let|var|func|class|enum)\\b"
+        },
+        {
+          "name": "variable.language.owift",
+          "match": "\\b(self|super)\\b"
+        }
+      ]
+    },
+    "constants": {
+      "patterns": [
+        {
+          "name": "constant.language.boolean.owift",
+          "match": "\\b(true|false)\\b"
+        },
+        {
+          "name": "constant.language.nil.owift",
+          "match": "\\b(nil)\\b"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "support.type.builtin.owift",
+          "match": "\\b(Int|Double|Float|Bool|String|Void|id|SEL|NSRect|NSPoint|NSSize|NSRange)\\b"
+        },
+        {
+          "name": "support.class.cocoa.owift",
+          "match": "\\b(NS|CG|CF)[A-Z][A-Za-z0-9_]*\\b"
+        }
+      ]
+    },
+    "builtins": {
+      "patterns": [
+        {
+          "name": "support.function.builtin.owift",
+          "match": "\\b(print|echo|Selector|NSLog|NSMakeRect|NSMakePoint|NSMakeSize|NSMakeRange|CGRectMake|CGPointMake|CGSizeMake|NSStringFromRect|NSStringFromPoint|NSStringFromSize|NSStringFromClass|NSApplicationMain)\\b"
+        }
+      ]
+    },
+    "function-calls": {
+      "patterns": [
+        {
+          "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\()",
+          "captures": {
+            "1": { "name": "entity.name.function.call.owift" }
+          }
+        },
+        {
+          "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*:(?!:)",
+          "captures": {
+            "1": { "name": "variable.parameter.label.owift" }
+          }
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.float.owift",
+          "match": "\\b[0-9]+\\.[0-9]+\\b"
+        },
+        {
+          "name": "constant.numeric.integer.owift",
+          "match": "\\b[0-9]+\\b"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.arrow.owift",
+          "match": "->"
+        },
+        {
+          "name": "keyword.operator.optional-chaining.owift",
+          "match": "\\?\\."
+        },
+        {
+          "name": "keyword.operator.comparison.owift",
+          "match": "==|!=|<=|>=|<|>"
+        },
+        {
+          "name": "keyword.operator.logical.owift",
+          "match": "&&|\\|\\||!"
+        },
+        {
+          "name": "keyword.operator.arithmetic.owift",
+          "match": "\\+|-|\\*|/|%|\\||&|="
+        }
+      ]
+    }
+  }
+}

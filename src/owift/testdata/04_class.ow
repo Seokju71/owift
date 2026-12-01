@@ -1,0 +1,42 @@
+// Phase 4: Class definitions, @class forward declarations, mutual references,
+// ARC strong/weak properties, and method dispatch
+
+class Author: NSObject {
+    var name: String = "Unknown"
+    var latestBook: Book? = nil
+
+    func summary() -> String {
+        if self.latestBook != nil {
+            return "${self.name} wrote ${self.latestBook.title}"
+        }
+        return "${self.name} has no book yet"
+    }
+}
+
+class Book: NSObject {
+    var title: String = "Untitled"
+    var pages: Int = 0
+    weak var author: Author? = nil
+
+    func describe(prefix: String) -> String {
+        if self.author != nil {
+            return "${prefix}: ${self.title} (${self.pages}p) by ${self.author.name}"
+        }
+        return "${prefix}: ${self.title} (${self.pages}p)"
+    }
+}
+
+let author = Author()
+author.name = "Ada Lovelace"
+
+let book = Book()
+book.title = "Notes on the Analytical Engine"
+book.pages = 64
+
+// Mutual reference: Author -> Book (strong), Book -> Author (weak)
+author.latestBook = book
+book.author = author
+
+print(author.summary())
+print(book.describe("Book"))
+print("Optional chain check: ${book.author?.name}")

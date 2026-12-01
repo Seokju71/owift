@@ -1,0 +1,10 @@
+// Imported unit 1: math helpers
+import Cocoa
+
+func square(n: Int) -> Int {
+    return n * n
+}
+
+func addInts(a: Int, b: Int) -> Int {
+    return a + b
+}

@@ -1,0 +1,12 @@
+// Imported unit 2: class unit that also imports math unit
+import Cocoa
+import "07_multi_math.ow"
+
+class Greeter: NSObject {
+    var prefix: String = "Hello"
+
+    func greet(name: String, num: Int) -> String {
+        let sq = square(num)
+        return "${self.prefix}, ${name}! square(${num})=${sq}"
+    }
+}

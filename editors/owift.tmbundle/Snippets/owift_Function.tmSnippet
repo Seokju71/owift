@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>content</key>
+	<string>func ${1:name}(${2:param}: ${3:Int}) -&gt; ${4:Int} {
+    $0
+}</string>
+	<key>name</key>
+	<string>owift Function</string>
+	<key>scope</key>
+	<string>source.owift</string>
+	<key>tabTrigger</key>
+	<string>func</string>
+	<key>uuid</key>
+	<string>ECB7A009-8C66-5D91-B41C-135590C6EC2E</string>
+</dict>
+</plist>

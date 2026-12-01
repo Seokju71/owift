@@ -1,0 +1,51 @@
+// Phase 5: Cocoa framework integration, method chaining, Selector, arrays, and @objc escape hatch
+import Cocoa
+
+class ButtonHandler: NSObject {
+    var clicked: Int = 0
+
+    func onClick(sender: id) {
+        self.clicked = self.clicked + 1
+        print("Handler onClick called, count=${self.clicked}")
+    }
+}
+
+// 1. Foundation NSString method chaining
+let raw = NSString(string: "hello cocoa")
+let upper = raw.uppercaseString()
+print("NSString upper: ${upper}")
+
+// 2. Immutable NSArray and mutable NSMutableArray (no lightweight generics for 10.9 SDK)
+let nums = [10, 20, 30]
+let firstPlusFive = nums[0] + 5
+print("Array first+5=${firstPlusFive}")
+
+var items = ["Mavericks", "Monterey"]
+items.addObject("owift")
+for item in items {
+    print("Item: ${item}")
+}
+
+// 3. AppKit NSAlert configuration
+let alert = NSAlert()
+alert.messageText = "owift Cocoa Ready"
+alert.informativeText = "Compiled for macOS 10.9+ ARC"
+print("Alert title: ${alert.messageText}")
+
+// 4. AppKit NSWindow & Target-Action with Selector
+let rect = NSMakeRect(0.0, 0.0, 480.0, 320.0)
+let mask = NSTitledWindowMask | NSClosableWindowMask
+let win = NSWindow(contentRect: rect, styleMask: mask, backing: NSBackingStoreBuffered, defer: false)
+win.title = "owift Window"
+win.center()
+print("Window title: ${win.title}")
+
+let handler = ButtonHandler()
+let sel = Selector("onClick:")
+handler.performSelector(sel, withObject: win)
+
+// 5. Raw @objc escape hatch with $symbol SafeIdent interpolation
+var id = 77
+@objc {
+    NSLog(@"[owift] @objc block OK (id=%ld, NSApp=%@)", (long)$id, NSStringFromClass([NSApplication class]));
+}

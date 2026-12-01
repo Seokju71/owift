@@ -1,0 +1,46 @@
+// C interop & @objc syntactic sugar verification
+import Cocoa
+import <math.h>
+import <string.h>
+
+@objc_top {
+    typedef struct {
+        int x;
+        int y;
+    } OwiftPoint2D;
+
+    static const char *c_greeting_or_null(int wantNull) {
+        return wantNull ? NULL : "Hello from pure C!";
+    }
+}
+
+// 1. Inline @objc(...) expression + $var.cstr
+let numStr = "2026"
+let parsed: Int = @objc(atoi($numStr.cstr))
+let root: Double = @objc(sqrt(81.0))
+print("parsed=${parsed}, sqrt(81)=${root}")
+
+// 2. @str(...) NULL-safe C string -> owift String conversion
+let fromC: String = @objc(@str(c_greeting_or_null(0)))
+let fromNull: String = @objc(@str(c_greeting_or_null(1)))
+print("fromC='${fromC}', fromNull='${fromNull}'")
+
+// 3. @objc_top C struct + $s.cstr + $obj.ptr ARC bridge
+class Tag: NSObject {
+    var label: String = "bridge-ok"
+}
+
+let tag = Tag()
+var dist = 0
+var tagLabelFromPtr: String = ""
+@objc {
+    OwiftPoint2D pt = { 3, 4 };
+    $dist = (NSInteger)sqrt((double)(pt.x * pt.x + pt.y * pt.y));
+
+    void *raw = $tag.ptr;
+    Tag *recovered = (__bridge Tag *)raw;
+    $tagLabelFromPtr = [recovered label];
+
+    printf("[C printf] str=%s, len=%lu\n", $numStr.cstr, (unsigned long)strlen($numStr.cstr));
+}
+print("dist=${dist}, tagLabel=${tagLabelFromPtr}")

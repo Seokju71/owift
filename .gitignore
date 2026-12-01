@@ -1,0 +1,22 @@
+# Build & GOPATH artifacts
+/bin/
+/pkg/
+
+# owift transpiler / Clang build outputs
+owift_out.m
+*.o
+*.out
+*.app/
+*.dSYM/
+
+# Go test & coverage
+*.test
+coverage.out
+*.prof
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+

@@ -1,0 +1,44 @@
+// Short Cocoa app using 11_ui_helper.ow + custom delegate & button action
+import Cocoa
+import "11_ui_helper.ow"
+
+class MyDelegate: NSObject, NSWindowDelegate {
+    var clicks: Int = 0
+
+    func onButtonClick(sender: id) {
+        self.clicks = self.clicks + 1
+        print("Button clicked ${self.clicks} times!")
+    }
+
+    // 창 닫기 버튼(X)을 눌렀을 때 실제로 창을 닫을지 결정하는 NSWindowDelegate 메서드
+    // true를 반환하면 창이 닫히고(windowWillClose 호출), false를 반환하면 닫기가 취소됨
+    func windowShouldClose(sender: id) -> Bool {
+        // 사용자에게 닫기/취소를 물어보는 Cocoa 경고창(NSAlert) 생성
+        let alert = NSAlert()
+        alert.messageText = "창을 닫으시겠습니까?"
+        alert.informativeText = "닫기를 누르면 창이 닫히고, 취소를 누르면 창이 유지됩니다."
+        alert.addButtonWithTitle("닫기")   // 첫 번째 버튼 (NSAlertFirstButtonReturn)
+        alert.addButtonWithTitle("취소")   // 두 번째 버튼 (NSAlertSecondButtonReturn)
+
+        // 모달 대화상자를 띄워 사용자의 버튼 선택 결과(NSModalResponse/Int)를 받음
+        let response: Int = alert.runModal()
+        if response == NSAlertFirstButtonReturn {
+            return true
+        }
+        return false
+    }
+
+    func windowWillClose(notification: id) {
+        print("Custom delegate: closing window...")
+        NSApp.terminate(nil)
+    }
+}
+
+let win = createWindow("Short owift App", width: 420.0, height: 220.0)
+addLabel(win, text: "Click the button or close this window.", x: 20.0, y: 130.0, w: 380.0, h: 30.0)
+
+let handler = MyDelegate()
+win.delegate = handler
+addButton(win, title: "Click Me", target: handler, action: Selector("onButtonClick:"), x: 150.0, y: 70.0, w: 120.0, h: 32.0)
+
+runWindowApp(win)

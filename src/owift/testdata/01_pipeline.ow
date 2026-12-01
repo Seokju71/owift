@@ -1,0 +1,4 @@
+// Phase 1: Pipeline verification sample
+// Verifies that owift reads a .ow source file, emits a valid ARC Objective-C (.m)
+// program, compiles it with Apple Clang (-mmacosx-version-min=10.9 -framework Cocoa),
+// and produces a runnable native macOS binary exiting with code 0.

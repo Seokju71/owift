@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>content</key>
+	<string>for ${1:condition} {
+    $0
+}</string>
+	<key>name</key>
+	<string>owift For Condition Loop</string>
+	<key>scope</key>
+	<string>source.owift</string>
+	<key>tabTrigger</key>
+	<string>for</string>
+	<key>uuid</key>
+	<string>D2935A55-9C85-5AC4-92DB-8D9FB2C0B7E4</string>
+</dict>
+</plist>

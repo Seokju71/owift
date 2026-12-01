@@ -1,0 +1,186 @@
+// Comprehensive stress test covering mutual recursion, linked lists with ARC weak/strong,
+// variable shadowing, SafeIdent + @objc $symbol, string % escaping & nil-safety,
+// arrays/unboxing, multi-unit imports, enums, and Cocoa Foundation interop.
+import Cocoa
+import "07_multi_math.ow"
+
+enum Status {
+    case ready, running, done
+}
+
+// 1. Mutual recursion (tests 2-pass function prototypes)
+func isEven(n: Int) -> Bool {
+    if n == 0 {
+        return true
+    }
+    if n < 0 {
+        return isEven(-n)
+    }
+    return isOdd(n - 1)
+}
+
+func isOdd(n: Int) -> Bool {
+    if n == 0 {
+        return false
+    }
+    if n < 0 {
+        return isOdd(-n)
+    }
+    return isEven(n - 1)
+}
+
+// 2. Doubly-linked list node (tests self-referential strong/weak ARC properties)
+class ListNode: NSObject {
+    var value: Int = 0
+    var next: ListNode? = nil
+    weak var prev: ListNode? = nil
+
+    func sumForward() -> Int {
+        var total = self.value
+        var cur = self.next
+        for cur != nil {
+            total = total + cur.value
+            cur = cur.next
+        }
+        return total
+    }
+}
+
+// 3. Multi-parameter method & SafeIdent property names
+class Counter: NSObject {
+    var id: Int = 0
+    var description: String = "counter"
+
+    func addScaled(base: Int, factor: Int) -> Int {
+        self.id = self.id + base * factor
+        return self.id
+    }
+}
+
+func assertEqInt(label: String, got: Int, want: Int) -> Int {
+    if got == want {
+        print("[PASS] ${label}: ${got}")
+        return 0
+    }
+    print("[FAIL] ${label}: got=${got}, want=${want}")
+    return 1
+}
+
+func assertEqStr(label: String, got: String, want: String) -> Int {
+    var same = false
+    @objc {
+        $same = [($got ?: @"") isEqualToString:($want ?: @"")];
+    }
+    if same {
+        print("[PASS] ${label}: ${got}")
+        return 0
+    }
+    print("[FAIL] ${label}: got='${got}', want='${want}'")
+    return 1
+}
+
+var failures = 0
+
+// Test 1: Mutual recursion & unary negation
+var evenOk = 0
+if isEven(10) && !isEven(7) && isOdd(-9) && !isOdd(0) {
+    evenOk = 1
+}
+failures = failures + assertEqInt("mutual_recursion", evenOk, 1)
+
+// Test 2: Operator precedence, unary minus, boolean logic, bitwise ops
+let exprVal = -5 + 3 * (4 + 6) / 2
+failures = failures + assertEqInt("arithmetic_precedence", exprVal, 10)
+let bitVal = (1 | 4) & 5
+failures = failures + assertEqInt("bitwise_ops", bitVal, 5)
+
+// Test 3: Lexical shadowing & nested loops with break/continue
+let shadow = 100
+var innerSum = 0
+var idx = 0
+for idx < 10 {
+    idx = idx + 1
+    if idx % 2 == 0 {
+        continue
+    }
+    let shadow = idx * 2
+    innerSum = innerSum + shadow
+    if idx == 7 {
+        break
+    }
+}
+// idx = 1, 3, 5, 7 -> shadow = 2, 6, 10, 14 -> sum = 32; outer shadow still 100
+failures = failures + assertEqInt("loop_shadow_inner", innerSum, 32)
+failures = failures + assertEqInt("loop_shadow_outer", shadow, 100)
+
+// Test 4: Doubly-linked list with strong next / weak prev
+let n1 = ListNode()
+n1.value = 10
+let n2 = ListNode()
+n2.value = 20
+let n3 = ListNode()
+n3.value = 30
+n1.next = n2
+n2.prev = n1
+n2.next = n3
+n3.prev = n2
+failures = failures + assertEqInt("linked_list_sum", n1.sumForward(), 60)
+failures = failures + assertEqInt("linked_list_weak_prev", n3.prev.prev.value, 10)
+
+// Test 5: SafeIdent class properties & multi-param method
+let c = Counter()
+c.id = 5
+c.description = "stress"
+let cRes = c.addScaled(3, factor: 4)
+failures = failures + assertEqInt("safe_ident_method", cRes, 17)
+failures = failures + assertEqStr("safe_ident_prop", c.description, "stress")
+
+// Test 6: String % escaping, String + Int, nil-safe concat
+let nilStr: String? = nil
+let safeConcat = nilStr + "ok-" + 42
+failures = failures + assertEqStr("nil_safe_str_int_concat", safeConcat, "ok-42")
+let pctStr = "100% pass: ${exprVal + 5}"
+failures = failures + assertEqStr("percent_escape_interp", pctStr, "100% pass: 15")
+
+// Test 7: Arrays, unboxing in loop, mutable array + fast enumeration
+let primes = [2, 3, 5, 7, 11]
+var pSum = 0
+var pi = 0
+for pi < 5 {
+    pSum = pSum + primes[pi]
+    pi = pi + 1
+}
+failures = failures + assertEqInt("array_unbox_sum", pSum, 28)
+
+var words = ["a", "b"]
+words.addObject("c")
+var joined = ""
+for w in words {
+    joined = joined + w
+}
+failures = failures + assertEqStr("mutable_array_fast_enum", joined, "abc")
+
+// Test 8: Multi-unit import from 07_multi_math.ow
+let importedVal = addInts(square(6), 4)
+failures = failures + assertEqInt("multi_unit_import", importedVal, 40)
+
+// Test 9: SafeIdent local variables + @objc $symbol interpolation
+var id = 11
+var default = 22
+var objcOut = 0
+@objc {
+    // $ignored in comment
+    NSString *lit = @"$literal";
+    if ([lit isEqualToString:@"$literal"]) {
+        $objcOut = $id + $default;
+    }
+}
+failures = failures + assertEqInt("objc_safe_ident_interp", objcOut, 33)
+
+// Test 10: Cocoa Foundation NSMutableDictionary + NSString chaining
+let dict = NSMutableDictionary()
+dict.setObject("owift", forKey: "lang")
+let fetched = dict.objectForKey("lang").uppercaseString()
+failures = failures + assertEqStr("cocoa_dict_chaining", fetched, "OWIFT")
+
+print("STRESS_SUMMARY failures=${failures}")

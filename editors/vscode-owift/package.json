@@ -1,0 +1,41 @@
+{
+  "name": "owift-language",
+  "displayName": "owift Language Support",
+  "description": "Syntax highlighting, bracket matching, and snippets for the owift (.ow) Swift-to-Objective-C transpiler language.",
+  "version": "0.1.0",
+  "publisher": "owift",
+  "engines": {
+    "vscode": "^1.50.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "owift",
+        "aliases": [
+          "owift",
+          "Owift"
+        ],
+        "extensions": [
+          ".ow"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "owift",
+        "scopeName": "source.owift",
+        "path": "./syntaxes/owift.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "owift",
+        "path": "./snippets/owift.code-snippets"
+      }
+    ]
+  }
+}

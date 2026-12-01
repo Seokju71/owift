@@ -1,0 +1,12 @@
+// Multi-unit import verification: multiple import lines + diamond dependency
+import Cocoa
+import Foundation
+import "07_multi_math.ow"
+import "07_multi_greeter.ow"
+
+let total = addInts(square(3), square(4))
+print("3^2 + 4^2 = ${total}")
+
+let g = Greeter()
+g.prefix = "Welcome"
+print(g.greet("owift", num: 5))

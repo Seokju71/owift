@@ -1,0 +1,16 @@
+// Hello World example combining integers and strings
+let greeting = "Hello, owift!"
+let year = 2026
+let version = 1
+
+// 1. String + Int concatenation with '+'
+let banner = greeting + " Year=" + year + ", v" + version
+print(banner)
+
+// 2. String interpolation with ${...}
+let sum = 10 + 20
+let msg = "${greeting} 10 + 20 = ${sum}"
+print(msg)
+
+// 3. System/debug log with NSLog timestamp via echo(...)
+echo("Debug log from echo(): sum=${sum}")

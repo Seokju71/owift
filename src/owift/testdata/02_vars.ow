@@ -1,0 +1,19 @@
+// Phase 2: Variables (let/var), arithmetic expressions, string ops, and NSLog output
+let a = 10
+var b = 20
+let sum = a + b * 2
+var diff = (a + b) * 2 - 5
+
+let pi = 3.14
+let area = pi * 2.0 * 2.0
+
+let greeting = "Hello, " + "owift!"
+var id = 42 // Tests SafeIdent protection against Objective-C 'id' keyword
+
+b = b + 5
+let summary = "sum=${sum}, diff=${diff}, b=${b}, id=${id}"
+
+print(greeting)
+print(summary)
+print(sum)
+print(area)

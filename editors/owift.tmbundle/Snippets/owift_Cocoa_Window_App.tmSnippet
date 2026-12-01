@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>content</key>
+	<string>import Cocoa
+
+class WindowDelegate: NSObject, NSWindowDelegate {
+    func windowWillClose(notification: id) {
+        NSApp.terminate(nil)
+    }
+}
+
+let app = NSApplication.sharedApplication()
+app.setActivationPolicy(NSApplicationActivationPolicyRegular)
+
+let rect = NSMakeRect(0.0, 0.0, ${1:420.0}, ${2:220.0})
+let mask = NSTitledWindowMask | NSClosableWindowMask | NSMiniaturizableWindowMask
+let win = NSWindow(contentRect: rect, styleMask: mask, backing: NSBackingStoreBuffered, defer: false)
+win.title = "${3:owift App}"
+win.center()
+
+let delegate = WindowDelegate()
+win.delegate = delegate
+win.makeKeyAndOrderFront(nil)
+app.activateIgnoringOtherApps(true)
+app.run()</string>
+	<key>name</key>
+	<string>owift Cocoa Window App</string>
+	<key>scope</key>
+	<string>source.owift</string>
+	<key>tabTrigger</key>
+	<string>cocoaapp</string>
+	<key>uuid</key>
+	<string>6AF8648E-46E7-56BD-9B43-79D90E14187E</string>
+</dict>
+</plist>

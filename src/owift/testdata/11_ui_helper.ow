@@ -1,0 +1,54 @@
+// Reusable minimal Cocoa UI helper unit
+import Cocoa
+
+class OwiftDefaultWindowDelegate: NSObject, NSWindowDelegate {
+    func windowWillClose(notification: id) {
+        NSApp.terminate(nil)
+    }
+}
+
+func createWindow(title: String, width: Double, height: Double) -> NSWindow {
+    let app = NSApplication.sharedApplication()
+    app.setActivationPolicy(NSApplicationActivationPolicyRegular)
+
+    let rect = NSMakeRect(0.0, 0.0, width, height)
+    let mask = NSTitledWindowMask | NSClosableWindowMask | NSMiniaturizableWindowMask | NSResizableWindowMask
+    let win = NSWindow(contentRect: rect, styleMask: mask, backing: NSBackingStoreBuffered, defer: false)
+    win.title = title
+    win.center()
+    return win
+}
+
+func addLabel(win: NSWindow, text: String, x: Double, y: Double, w: Double, h: Double) -> NSTextField {
+    let label = NSTextField(frame: NSMakeRect(x, y, w, h))
+    label.stringValue = text
+    label.bezeled = false
+    label.drawsBackground = false
+    label.editable = false
+    label.selectable = false
+    label.alignment = NSCenterTextAlignment
+    win.contentView().addSubview(label)
+    return label
+}
+
+func addButton(win: NSWindow, title: String, target: id, action: SEL, x: Double, y: Double, w: Double, h: Double) -> NSButton {
+    let btn = NSButton(frame: NSMakeRect(x, y, w, h))
+    btn.title = title
+    btn.bezelStyle = NSRoundedBezelStyle
+    btn.target = target
+    btn.action = action
+    win.contentView().addSubview(btn)
+    return btn
+}
+
+func runWindowApp(win: NSWindow) {
+    let app = NSApplication.sharedApplication()
+    // Attach default close-to-quit delegate if user did not set a custom delegate
+    let defaultDel = OwiftDefaultWindowDelegate()
+    if win.delegate() == nil {
+        win.delegate = defaultDel
+    }
+    win.makeKeyAndOrderFront(nil)
+    app.activateIgnoringOtherApps(true)
+    app.run()
+}

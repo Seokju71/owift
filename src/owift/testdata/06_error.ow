@@ -1,0 +1,6 @@
+// Phase 6: Intentional Cocoa method typo to verify #line reverse error mapping
+import Cocoa
+
+let win = NSWindow()
+// Line 6 intentionally calls a non-existent selector 'setTitl:' instead of 'setTitle:'
+win.setTitl("Hello Mavericks")

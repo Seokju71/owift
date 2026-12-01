@@ -1,0 +1,37 @@
+// Cocoa GUI Window App: opens a window and terminates immediately when closed.
+import Cocoa
+
+class WindowDelegate: NSObject, NSWindowDelegate {
+    func windowWillClose(notification: id) {
+        print("Window closed -> terminating app")
+        NSApp.terminate(nil)
+    }
+}
+
+let app = NSApplication.sharedApplication()
+app.setActivationPolicy(NSApplicationActivationPolicyRegular)
+
+let rect = NSMakeRect(0.0, 0.0, 420.0, 220.0)
+let mask = NSTitledWindowMask | NSClosableWindowMask | NSMiniaturizableWindowMask
+let win = NSWindow(contentRect: rect, styleMask: mask, backing: NSBackingStoreBuffered, defer: false)
+win.title = "owift Cocoa Window"
+win.center()
+
+// Add a simple centered label inside the window
+let labelRect = NSMakeRect(20.0, 90.0, 380.0, 40.0)
+let label = NSTextField(frame: labelRect)
+label.stringValue = "Hello from owift! Close this window to quit."
+label.bezeled = false
+label.drawsBackground = false
+label.editable = false
+label.selectable = false
+label.alignment = NSCenterTextAlignment
+win.contentView().addSubview(label)
+
+// Keep strong reference to delegate in main scope while app.run() runs
+let delegate = WindowDelegate()
+win.delegate = delegate
+
+win.makeKeyAndOrderFront(nil)
+app.activateIgnoringOtherApps(true)
+app.run()

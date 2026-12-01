@@ -1,0 +1,55 @@
+// Phase 3: Control flow (if/else, for loops) and user-defined recursive functions
+
+func fib(n: Int) -> Int {
+    if n <= 1 {
+        return n
+    }
+    return fib(n - 1) + fib(n - 2)
+}
+
+func classify(v: Int) -> String {
+    if v < 0 {
+        return "negative"
+    } else if v == 0 {
+        return "zero"
+    } else {
+        return "positive"
+    }
+}
+
+func logHeader(title: String) {
+    print("=== ${title} ===")
+}
+
+logHeader("Phase 3: Functions & Control Flow")
+
+// Condition-based for loop (compiled to while (i <= 10))
+var i = 0
+var sum = 0
+for i <= 10 {
+    sum = sum + i
+    i = i + 1
+}
+print("sum(0..10)=${sum}")
+
+// Infinite for loop with break/continue
+var n = 0
+var oddSum = 0
+for {
+    n = n + 1
+    if n > 10 {
+        break
+    }
+    if n % 2 == 0 {
+        continue
+    }
+    oddSum = oddSum + n
+}
+print("oddSum(1..10)=${oddSum}")
+
+// Recursive function call
+let f10 = fib(10)
+print("fib(10)=${f10}")
+
+// if / else if / else function
+print("classify(-3)=${classify(-3)}, classify(0)=${classify(0)}, classify(7)=${classify(7)}")

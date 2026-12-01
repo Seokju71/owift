@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>content</key>
+	<string>for ${1:item} in ${2:items} {
+    $0
+}</string>
+	<key>name</key>
+	<string>owift For-In Loop</string>
+	<key>scope</key>
+	<string>source.owift</string>
+	<key>tabTrigger</key>
+	<string>forin</string>
+	<key>uuid</key>
+	<string>151F892E-1842-537D-9088-41C7B9027F54</string>
+</dict>
+</plist>

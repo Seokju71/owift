@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>content</key>
+	<string>class ${1:ClassName}: ${2:NSObject} {
+    var ${3:prop}: ${4:String} = ""
+
+    func ${5:method}() {
+        $0
+    }
+}</string>
+	<key>name</key>
+	<string>owift Class</string>
+	<key>scope</key>
+	<string>source.owift</string>
+	<key>tabTrigger</key>
+	<string>class</string>
+	<key>uuid</key>
+	<string>E8D3C716-803C-5061-B3E8-DC24C4438258</string>
+</dict>
+</plist>
