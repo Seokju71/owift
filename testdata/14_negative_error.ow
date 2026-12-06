@@ -1,0 +1,19 @@
+// Negative syntax & lexer error test cases (Stage 1)
+import audio.dsp as d
+import *
+using audio.dsp
+
+func bad_cases(a: i32, b: i32, c: i32) -> Void {
+    let y*: i32 = 0;
+    let z = foo*;
+    let badTuple = t.0;
+    let chained = a < b < c;
+    let tern = a > 0 ? 1 : 2;
+    let emptyDict = [:];
+    let nestedOpt: i64?? = nil;
+    let badBit = a & b;
+    let shortParam = $0;
+    defer {
+        let k = 1;
+    };
+}

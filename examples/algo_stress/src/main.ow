@@ -1,0 +1,151 @@
+// Comprehensive Pure-Owift Algorithm & Data Structure Stress Test
+// Covers: Recursion, Loops, Bitwise, Tuples, Mutable Lists (Bubble Sort + Binary Search),
+// Dictionaries (Word Frequency Counter), Higher-Order Multi-Statement Closures,
+// Custom Class Linked List, and defer LIFO — 100% pure Owift (no @objc!).
+
+class Node* : NSObject {
+    var val: i64;
+    var next: Node?;
+}
+
+func fib*(n: i64) -> i64 {
+    if n <= 1 {
+        return n;
+    }
+    return fib(n - 1) + fib(n - 2);
+}
+
+func gcd*(a: i64, b: i64) -> i64 {
+    var x: i64 = a;
+    var y: i64 = b;
+    while y != 0 {
+        let t: i64 = x % y;
+        x = y;
+        y = t;
+    }
+    return x;
+}
+
+func popcount*(n: ui64) -> i64 {
+    var x: ui64 = n;
+    var c: i64 = 0;
+    while x != 0 {
+        x = x bitand (x - 1);
+        c += 1;
+    }
+    return c;
+}
+
+func divmod*(a: i64, b: i64) -> (i64, i64) {
+    return (a / b, a % b);
+}
+
+func apply_twice*(fn: (i64) -> i64, x: i64) -> i64 {
+    return fn(fn(x));
+}
+
+func map_sum*(arr: [i64], fn: (i64) -> i64) -> i64 {
+    var total: i64 = 0;
+    for v in arr {
+        total += fn(v);
+    }
+    return total;
+}
+
+func bubble_sort*(var arr: [i64]) -> Void {
+    let n: i64 = arr.count as i64;
+    for i in 0..<n {
+        for j in 0..<(n - 1 - i) {
+            if arr[j] > arr[j + 1] {
+                let tmp: i64 = arr[j];
+                arr[j] = arr[j + 1];
+                arr[j + 1] = tmp;
+            }
+        }
+    }
+}
+
+func next_key*(var counter: [i64]) -> String {
+    counter[0] += 1;
+    return "owift";
+}
+
+func binary_search*(arr: [i64], target: i64) -> i64 {
+    var lo: i64 = 0;
+    var hi: i64 = (arr.count as i64) - 1;
+    while lo <= hi {
+        let mid: i64 = lo + ((hi - lo) shr 1);
+        let mv: i64 = arr[mid];
+        if mv == target {
+            return mid;
+        }
+        if mv < target {
+            lo = mid + 1;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    return -1;
+}
+
+func main() -> Void {
+    defer {
+        print("defer: all stress tests completed cleanly");
+    }
+
+    // 1. Recursion, GCD, Bitwise, Tuple destructuring
+    let f15 = fib(15);
+    let g = gcd(1071, 462);
+    let bits = popcount(0xF0F0F0F0);
+    let (q, rem) = divmod(12345, 67);
+    print("math: fib(15)=${f15}, gcd=${g}, popcount=${bits}, divmod=(${q},${rem})");
+
+    // 2. Mutable List + append + in-place Bubble Sort via `var` parameter + Binary Search
+    var nums: [i64] = [42, 7, 19, 3, 99, 15];
+    nums.append(28);
+    bubble_sort(nums);
+    let n: i64 = nums.count as i64;
+    let idx28 = binary_search(nums, 28);
+    let idxMiss = binary_search(nums, 50);
+    print("sort: first=${nums[0]}, last=${nums[n - 1]}, count=${n}, bsearch(28)=${idx28}, bsearch(50)=${idxMiss}");
+
+    // 3. Mutable Dictionary frequency counter + single-eval `??` verification
+    let words: [String] = ["go", "owift", "c", "owift", "objc", "owift"];
+    var freq = Dict<String, i64>{};
+    for w in words {
+        let prev: i64 = freq[w] ?? 0;
+        freq[w] = prev + 1;
+    }
+    var keyCalls: [i64] = [0];
+    let owiftCount: i64 = freq[next_key(keyCalls)] ?? 0;
+    let missingCount: i64 = freq["rust"] ?? 0;
+    print("dict: keys=${freq.count}, owift=${owiftCount}, rust=${missingCount}, key_eval_count=${keyCalls[0]}");
+
+    // 4. Higher-order functions + multi-statement closure
+    let square_plus_one = (v: i64) -> i64 {
+        let sq: i64 = v * v;
+        return sq + 1;
+    };
+    let twice = apply_twice(square_plus_one, 2);
+    let mapped = map_sum([1, 2, 3, 4], square_plus_one);
+    print("closure: apply_twice(2)=${twice}, map_sum([1..4])=${mapped}");
+
+    // 5. Custom Class Linked List (ARC managed)
+    let n1 = Node();
+    let n2 = Node();
+    let n3 = Node();
+    n1.val = 10;
+    n2.val = 20;
+    n3.val = 30;
+    n1.next = n2;
+    n2.next = n3;
+    n3.next = nil;
+
+    var cur: Node? = n1;
+    var listSum: i64 = 0;
+    while cur != nil {
+        listSum += cur.val;
+        cur = cur.next;
+    }
+    print("linked_list: sum=${listSum}");
+}

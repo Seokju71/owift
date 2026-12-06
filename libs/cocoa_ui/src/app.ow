@@ -1,0 +1,50 @@
+import cocoa_ui.compat as compat
+
+class AppWindow* : NSObject {
+    var raw: NSWindow?;
+    var retainedControls: [NSObject]?;
+
+    func keep*(obj: NSObject) -> Void {
+        if self.retainedControls == nil {
+            var arr: [NSObject] = [obj];
+            self.retainedControls = arr;
+            return;
+        }
+        @objc {
+            NSMutableArray *m = (NSMutableArray *)self.retainedControls;
+            [m addObject:obj];
+        }
+    }
+
+    func show*() -> Void {
+        self.raw.makeKeyAndOrderFront(nil);
+        NSApp.activateIgnoringOtherApps(true);
+    }
+}
+
+class _CocoaAppDelegate : NSObject, NSApplicationDelegate {
+    var mainWin: AppWindow?;
+
+    override func applicationShouldTerminateAfterLastWindowClosed(sender: NSApplication) -> bool {
+        return true;
+    }
+
+    override func applicationDidFinishLaunching(notification: NSNotification) -> Void {
+        self.mainWin.show();
+    }
+}
+
+func window*(title: String, w: f64, h: f64) -> AppWindow {
+    let aw = AppWindow();
+    aw.raw = compat.make_safe_window(title, w, h);
+    return aw;
+}
+
+func run*(win: AppWindow) -> Void {
+    let app = NSApplication.sharedApplication();
+    app.setActivationPolicy(NSApplicationActivationPolicyRegular);
+    let del = _CocoaAppDelegate();
+    del.mainWin = win;
+    app.setDelegate(del);
+    app.run();
+}

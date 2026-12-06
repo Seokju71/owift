@@ -1,0 +1,14 @@
+# owift.toml for @noarc DSP Core Prototype
+[package]
+name = "dsp_core"
+entry = "src/main.ow"
+
+[build]
+macos_min = "10.9"
+arch = "x86_64"
+frameworks = ["Foundation"]
+
+[c_libs]
+include_dirs = []
+lib_dirs = []
+libs = []

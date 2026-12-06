@@ -1,0 +1,56 @@
+import cocoa_ui.app as app
+
+class Label* : NSObject {
+    var raw: NSTextField?;
+
+    func setText*(text: String) -> Void {
+        self.raw.setStringValue(text);
+    }
+
+    func text*() -> String {
+        return self.raw.stringValue();
+    }
+}
+
+class Button* : NSObject {
+    var raw: NSButton?;
+    var onTap: (() -> Void)?;
+
+    func _handleTap*(sender: NSObject?) -> Void {
+        if self.onTap != nil {
+            self.onTap();
+        }
+    }
+}
+
+func label*(win: app.AppWindow, text: String, x: f64, y: f64, w: f64, h: f64) -> Label {
+    let tf = NSTextField(frame: NSMakeRect(x, y, w, h));
+    tf.setStringValue(text);
+    tf.setAlignment(NSTextAlignmentCenter);
+    tf.setFont(NSFont.systemFontOfSize(24.0));
+    tf.setBezeled(false);
+    tf.setDrawsBackground(false);
+    tf.setEditable(false);
+    tf.setSelectable(false);
+    win.raw.contentView().addSubview(tf);
+
+    let lbl = Label();
+    lbl.raw = tf;
+    return lbl;
+}
+
+func button*(win: app.AppWindow, title: String, x: f64, y: f64, w: f64, h: f64, onClick: () -> Void) -> Button {
+    let btn = Button();
+    btn.onTap = onClick;
+
+    let rawBtn = NSButton(frame: NSMakeRect(x, y, w, h));
+    rawBtn.setTitle(title);
+    rawBtn.setBezelStyle(NSBezelStyleRounded);
+    rawBtn.setTarget(btn);
+    rawBtn.setAction(@sel(_handleTap:));
+    win.raw.contentView().addSubview(rawBtn);
+
+    btn.raw = rawBtn;
+    win.keep(btn);
+    return btn;
+}

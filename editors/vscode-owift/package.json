@@ -1,0 +1,42 @@
+{
+  "name": "owift",
+  "displayName": "Owift Language",
+  "description": "Syntax highlighting, snippets, and language configuration for Owift (.ow)",
+  "version": "0.2.5",
+  "publisher": "owift",
+  "icon": "icon.png",
+  "engines": {
+    "vscode": "^1.70.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "owift",
+        "aliases": [
+          "Owift",
+          "owift"
+        ],
+        "extensions": [
+          ".ow"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "owift",
+        "scopeName": "source.owift",
+        "path": "./syntaxes/owift.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "owift",
+        "path": "./snippets/owift.code-snippets"
+      }
+    ]
+  }
+}

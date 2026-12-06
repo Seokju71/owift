@@ -1,0 +1,47 @@
+{
+  "Owift Main": {
+    "prefix": "main",
+    "body": [
+      "func main() -> Void {",
+      "    $0",
+      "}"
+    ],
+    "description": "Owift entry point main()"
+  },
+  "Exported Function": {
+    "prefix": "func*",
+    "body": [
+      "func ${1:name}*(${2:params}) -> ${3:Void} {",
+      "    $0",
+      "}"
+    ],
+    "description": "Exported Owift function"
+  },
+  "@noarc DSP Function": {
+    "prefix": "noarc",
+    "body": [
+      "@noarc func ${1:process}*(${2:x: f32}) -> ${3:f32} {",
+      "    return ${0:x};",
+      "}"
+    ],
+    "description": "Real-time @noarc pure-C function"
+  },
+  "POD Object": {
+    "prefix": "object",
+    "body": [
+      "object ${1:Name}* {",
+      "    var ${2:x}: ${3:f64};",
+      "}"
+    ],
+    "description": "100% pure POD value-type object"
+  },
+  "Raw @objc Block": {
+    "prefix": "objc",
+    "body": [
+      "@objc {",
+      "    $0",
+      "}"
+    ],
+    "description": "Raw Objective-C/C block"
+  }
+}

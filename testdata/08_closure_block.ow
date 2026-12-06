@@ -1,0 +1,9 @@
+func test_closures*() -> Void {
+    let add = (x: i32, y: i32) -> i32 { x + y };
+    let safe = ([weak self] v: i32) -> Void {
+        let d = Dict<String, i32>{"k": v};
+        let empty = Dict<String, i32>{};
+        let arr = [1, 2, 3];
+        let x = arr[0] ?? 0;
+    };
+}

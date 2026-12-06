@@ -1,0 +1,6 @@
+func test_types*(a: i64, b: ui64, f: double) -> String {
+    let n: int = a as isize + 10;
+    let u: uint = b as usize;
+    let s: String = "a=${a}, b=${b}, n=${n}, u=${u}, f=${f}";
+    return s;
+}

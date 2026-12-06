@@ -1,0 +1,16 @@
+# owift.toml for Owift Counter App
+[package]
+name = "counter_app"
+entry = "src/main.ow"
+
+[build]
+macos_min = "10.9"
+arch = "x86_64"
+frameworks = ["Foundation", "AppKit"]
+
+[dependencies]
+cocoa_ui = "../../libs/cocoa_ui"
+
+[bundle]
+name = "OwiftCounter"
+identifier = "com.owift.counter"

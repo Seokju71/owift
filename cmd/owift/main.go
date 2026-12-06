@@ -1,0 +1,494 @@
+package main
+
+import (
+	_ "embed"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"owift/internal/analyzer"
+	"owift/internal/ast"
+	"owift/internal/bridge"
+	"owift/internal/codegen"
+	"owift/internal/compiler"
+	"owift/internal/config"
+	"owift/internal/diagnostic"
+	"owift/internal/parser"
+)
+
+const owiftVersion = "v0.2.5"
+
+//go:embed templates/owift.toml
+var tmplOwiftToml string
+
+//go:embed templates/main.ow
+var tmplMainOw string
+
+const tmplNewLibOw = `// Library module template
+func add*(a: i64, b: i64) -> i64 {
+    return a + b;
+}
+`
+
+const tmplRunSh = `#!/usr/bin/env bash
+set -euo pipefail
+
+APP_BUNDLE="%s.app"
+BIN_NAME="%s"
+
+find_owift() {
+    if [[ -n "${OWIFT_BIN:-}" && -x "$OWIFT_BIN" ]]; then
+        echo "$OWIFT_BIN"
+        return 0
+    fi
+    if command -v owift >/dev/null 2>&1; then
+        command -v owift
+        return 0
+    fi
+    local dir="$PWD"
+    while [[ "$dir" != "/" ]]; do
+        if [[ -x "$dir/bin/owift" ]]; then
+            echo "$dir/bin/owift"
+            return 0
+        fi
+        dir="$(dirname "$dir")"
+    done
+    return 1
+}
+
+OWIFT="$(find_owift || true)"
+
+if [[ "${1:-}" == "--app" ]]; then
+    if [[ -z "$OWIFT" ]]; then
+        echo "owift binary not found (set OWIFT_BIN or add owift to PATH)" >&2
+        exit 1
+    fi
+    "$OWIFT" build --app
+    exec open "$APP_BUNDLE"
+fi
+
+if [[ -x "./$BIN_NAME" && "${1:-}" == "--bin" ]]; then
+    exec "./$BIN_NAME"
+fi
+
+if [[ -n "$OWIFT" ]]; then
+    exec "$OWIFT" run "$@"
+fi
+
+if [[ -x "./$BIN_NAME" ]]; then
+    exec "./$BIN_NAME"
+fi
+
+echo "owift binary not found and ./$BIN_NAME not built yet." >&2
+exit 1
+`
+
+func main() {
+	if err := runCLI(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func runCLI(args []string) error {
+	if len(args) == 0 {
+		printUsage()
+		return nil
+	}
+
+	switch args[0] {
+	case "init":
+		return cmdInit(".")
+	case "new":
+		return cmdNew(".", args[1:])
+	case "check":
+		_, _, _, singleFile := parseBuildFlags(args[1:])
+		return cmdCheck(".", singleFile)
+	case "version":
+		return cmdVersion()
+	case "build":
+		release, verbose, appBundle, singleFile := parseBuildFlags(args[1:])
+		outPath, err := cmdBuild(".", release, verbose, false, appBundle, singleFile)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Built: %s\n", outPath)
+		return nil
+	case "run":
+		buildArgs, progArgs := splitPassThroughArgs(args[1:])
+		release, verbose, _, singleFile := parseBuildFlags(buildArgs)
+		binPath, err := cmdBuild(".", release, verbose, true, false, singleFile)
+		if err != nil {
+			return err
+		}
+		cmd := exec.Command(binPath, progArgs...)
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+		cmd.Stdin = os.Stdin
+		return cmd.Run()
+	case "clean":
+		return cmdClean(".")
+	case "--rebuild-cache":
+		return cmdRebuildCache("10.9")
+	case "-h", "--help", "help":
+		printUsage()
+		return nil
+	default:
+		return fmt.Errorf("unknown command %q (try: init, build, run, clean, --rebuild-cache)", args[0])
+	}
+}
+
+func printUsage() {
+	fmt.Printf("owift %s — Swift-style to Objective-C/C transpiler\n\n", owiftVersion)
+	fmt.Println("Usage:")
+	fmt.Println("  owift init")
+	fmt.Println("  owift new   <name> [--lib]")
+	fmt.Println("  owift check [file.ow]")
+	fmt.Println("  owift build [--debug | --release] [--app] [--verbose] [file.ow]")
+	fmt.Println("  owift run   [--debug | --release] [--verbose] [file.ow]")
+	fmt.Println("  owift clean")
+	fmt.Println("  owift version")
+	fmt.Println("  owift --rebuild-cache")
+}
+
+func splitPassThroughArgs(args []string) (buildArgs, progArgs []string) {
+	for i, a := range args {
+		if a == "--" {
+			return args[:i], args[i+1:]
+		}
+	}
+	return args, nil
+}
+
+func parseBuildFlags(args []string) (release, verbose, appBundle bool, singleFile string) {
+	for _, a := range args {
+		switch a {
+		case "--release":
+			release = true
+		case "--debug":
+			release = false
+		case "--verbose":
+			verbose = true
+		case "--app":
+			appBundle = true
+		default:
+			if strings.HasSuffix(a, ".ow") {
+				singleFile = a
+			}
+		}
+	}
+	return release, verbose, appBundle, singleFile
+}
+
+func cmdInit(root string) error {
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		absRoot = root
+	}
+	dirName := filepath.Base(absRoot)
+	pkgName := sanitizePkgName(dirName)
+
+	tomlPath := filepath.Join(root, "owift.toml")
+	srcDir := filepath.Join(root, "src")
+	mainPath := filepath.Join(srcDir, "main.ow")
+	runShPath := filepath.Join(root, "run.sh")
+
+	if err := os.MkdirAll(srcDir, 0o755); err != nil {
+		return err
+	}
+	if _, err := os.Stat(tomlPath); os.IsNotExist(err) {
+		tomlContent := strings.Replace(tmplOwiftToml, `name = "hello_owift"`, fmt.Sprintf(`name = %q`, pkgName), 1)
+		tomlContent += fmt.Sprintf("\n[bundle]\nname = %q\nidentifier = %q\n", dirName, "com.owift."+strings.ReplaceAll(pkgName, "_", "-"))
+		if err := os.WriteFile(tomlPath, []byte(tomlContent), 0o644); err != nil {
+			return err
+		}
+	}
+	if _, err := os.Stat(mainPath); os.IsNotExist(err) {
+		if err := os.WriteFile(mainPath, []byte(tmplMainOw), 0o644); err != nil {
+			return err
+		}
+	}
+	if _, err := os.Stat(runShPath); os.IsNotExist(err) {
+		sh := fmt.Sprintf(tmplRunSh, dirName, pkgName)
+		if err := os.WriteFile(runShPath, []byte(sh), 0o755); err != nil {
+			return err
+		}
+	}
+	fmt.Printf("Initialized owift project (owift.toml, src/main.ow, run.sh)\n")
+	return nil
+}
+
+func sanitizePkgName(name string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(name) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' {
+			b.WriteRune(r)
+		} else if r == '-' || r == ' ' {
+			b.WriteByte('_')
+		}
+	}
+	out := strings.Trim(b.String(), "_")
+	if out == "" {
+		return "hello_owift"
+	}
+	if out[0] >= '0' && out[0] <= '9' {
+		return "app_" + out
+	}
+	return out
+}
+
+func cmdNew(root string, args []string) error {
+	var target string
+	isLib := false
+	for _, a := range args {
+		if a == "--lib" {
+			isLib = true
+		} else if !strings.HasPrefix(a, "-") && target == "" {
+			target = a
+		}
+	}
+	if target == "" {
+		return fmt.Errorf("usage: owift new <name> [--lib]")
+	}
+
+	ext := filepath.Ext(target)
+	if ext == "" {
+		target += ".ow"
+	} else if ext != ".ow" {
+		return fmt.Errorf("unsupported file extension %q (use .ow or omit extension)", ext)
+	}
+
+	fullPath := target
+	if !filepath.IsAbs(fullPath) {
+		fullPath = filepath.Join(root, target)
+	}
+	if _, err := os.Stat(fullPath); err == nil {
+		return fmt.Errorf("file %s already exists", target)
+	}
+	if err := os.MkdirAll(filepath.Dir(fullPath), 0o755); err != nil {
+		return err
+	}
+
+	content := tmplMainOw
+	if isLib {
+		content = tmplNewLibOw
+	}
+	if err := os.WriteFile(fullPath, []byte(content), 0o644); err != nil {
+		return err
+	}
+	fmt.Printf("Created %s\n", target)
+	return nil
+}
+
+func cmdVersion() error {
+	clangPath := compiler.ResolveClangPath("")
+	sdkOut, err := exec.Command("xcrun", "--show-sdk-path").Output()
+	sdk := strings.TrimSpace(string(sdkOut))
+	if err != nil || sdk == "" {
+		sdk = "(unknown)"
+	}
+	fmt.Printf("owift %s\nclang: %s\nsdk:   %s\n", owiftVersion, clangPath, sdk)
+	return nil
+}
+
+func cmdCheck(root, singleFile string) error {
+	analysis, _, _, _, _, _, _, err := analyzeProject(root, singleFile)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("OK: checked %d module(s) with 0 errors\n", analysis.Modules.Len())
+	return nil
+}
+
+func cmdClean(root string) error {
+	buildDir := filepath.Join(root, ".owift-build")
+	if err := os.RemoveAll(buildDir); err != nil {
+		return err
+	}
+	if cfg, err := config.LoadFile(filepath.Join(root, "owift.toml")); err == nil {
+		_ = os.Remove(filepath.Join(root, cfg.Package.Name))
+		appName := cfg.Bundle.Name
+		if appName == "" {
+			appName = cfg.Package.Name
+		}
+		_ = os.RemoveAll(filepath.Join(root, appName+".app"))
+	}
+	fmt.Println("Cleaned .owift-build/ and build outputs")
+	return nil
+}
+
+func cmdRebuildCache(macOSMin string) error {
+	dir, err := bridge.DefaultCacheDir()
+	if err != nil {
+		return err
+	}
+	reg := bridge.NewRegistry("12.0", macOSMin)
+	bridge.ApplyBuiltins(reg)
+	path, err := bridge.SaveCache(dir, reg)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Rebuilt Cocoa bridge cache: %s\n", path)
+	return nil
+}
+
+func analyzeProject(root, singleFile string) (*analyzer.Result, *config.Config, string, *bridge.Registry, *diagnostic.Bag, map[string]string, string, error) {
+	var cfg *config.Config
+	var cfgRaw string
+	type sourceEntry struct {
+		logicalPath string
+		diskPath    string
+	}
+	var entries []sourceEntry
+	var entryModName string
+
+	if singleFile != "" {
+		cfg = config.Default()
+		base := strings.TrimSuffix(filepath.Base(singleFile), ".ow")
+		cfg.Package.Name = base
+		cfg.Package.Entry = singleFile
+		entries = append(entries, sourceEntry{logicalPath: singleFile, diskPath: singleFile})
+		entryModName = analyzer.DeriveModuleName(singleFile)
+	} else {
+		tomlPath := filepath.Join(root, "owift.toml")
+		rawBytes, err := os.ReadFile(tomlPath)
+		if err != nil {
+			return nil, nil, "", nil, nil, nil, "", fmt.Errorf("failed to read owift.toml: %w", err)
+		}
+		cfgRaw = string(rawBytes)
+		cfg, err = config.Parse(cfgRaw)
+		if err != nil {
+			return nil, nil, "", nil, nil, nil, "", err
+		}
+		entryModName = analyzer.DeriveModuleName(cfg.Package.Entry)
+
+		// Collect shared dependency modules from [dependencies]
+		for depName, depRel := range cfg.Dependencies {
+			depRoot := depRel
+			if !filepath.IsAbs(depRoot) {
+				depRoot = filepath.Join(root, depRel)
+			}
+			depSrc := filepath.Join(depRoot, "src")
+			if _, err := os.Stat(depSrc); err != nil {
+				return nil, nil, "", nil, nil, nil, "", fmt.Errorf("dependency %q src directory not found at %s", depName, depSrc)
+			}
+			err = filepath.WalkDir(depSrc, func(p string, d fs.DirEntry, walkErr error) error {
+				if walkErr != nil {
+					return walkErr
+				}
+				if !d.IsDir() && strings.HasSuffix(p, ".ow") {
+					relInside, _ := filepath.Rel(depSrc, p)
+					logical := filepath.ToSlash(filepath.Join(depName, relInside))
+					entries = append(entries, sourceEntry{logicalPath: logical, diskPath: p})
+				}
+				return nil
+			})
+			if err != nil {
+				return nil, nil, "", nil, nil, nil, "", err
+			}
+		}
+
+		srcRoot := filepath.Join(root, "src")
+		if _, err := os.Stat(srcRoot); err == nil {
+			err = filepath.WalkDir(srcRoot, func(p string, d fs.DirEntry, walkErr error) error {
+				if walkErr != nil {
+					return walkErr
+				}
+				if !d.IsDir() && strings.HasSuffix(p, ".ow") {
+					rel, rErr := filepath.Rel(root, p)
+					if rErr != nil {
+						rel = p
+					}
+					entries = append(entries, sourceEntry{logicalPath: rel, diskPath: p})
+				}
+				return nil
+			})
+			if err != nil {
+				return nil, nil, "", nil, nil, nil, "", err
+			}
+		} else {
+			entries = append(entries, sourceEntry{logicalPath: cfg.Package.Entry, diskPath: filepath.Join(root, cfg.Package.Entry)})
+		}
+	}
+
+	bag := diagnostic.NewBag()
+	sources := make(map[string]string, len(entries))
+	parsedFiles := make([]*ast.File, 0, len(entries))
+
+	for _, ent := range entries {
+		full := ent.diskPath
+		if !filepath.IsAbs(full) {
+			full = filepath.Join(root, full)
+		}
+		data, err := os.ReadFile(full)
+		if err != nil {
+			return nil, nil, "", nil, nil, nil, "", err
+		}
+		srcText := string(data)
+		sources[ent.logicalPath] = srcText
+		parsedFiles = append(parsedFiles, parser.Parse(ent.logicalPath, srcText, bag))
+	}
+
+	if bag.HasErrors() {
+		return nil, nil, "", nil, bag, sources, "", fmt.Errorf("%s", bag.Render(sources))
+	}
+
+	reg := bridge.NewRegistry("12.0", cfg.Build.MacOSMin)
+	bridge.ApplyBuiltins(reg)
+	analysis := analyzer.NewChecker(bag, reg).CheckFiles(parsedFiles)
+	if bag.HasErrors() {
+		return nil, nil, "", nil, bag, sources, "", fmt.Errorf("%s", bag.Render(sources))
+	}
+	return analysis, cfg, cfgRaw, reg, bag, sources, entryModName, nil
+}
+
+func cmdBuild(root string, release, verbose, isRun, appBundle bool, singleFile string) (string, error) {
+	analysis, cfg, cfgRaw, reg, bag, sources, entryModName, err := analyzeProject(root, singleFile)
+	if err != nil {
+		return "", err
+	}
+
+	sm := diagnostic.NewSourceMap()
+	gen := codegen.NewGenerator(sm, analysis)
+	gen.Bridge = reg
+	gen.Frameworks = cfg.Build.Frameworks
+	var units []*codegen.GeneratedUnit
+	analysis.Modules.Range(func(name string, mod *analyzer.ModuleInfo) bool {
+		isEntry := name == entryModName
+		units = append(units, gen.GenerateModule(mod, isEntry))
+		return true
+	})
+
+	buildDir := filepath.Join(root, ".owift-build")
+	outBin := filepath.Join(buildDir, cfg.Package.Name)
+	if !isRun && !appBundle {
+		outBin = filepath.Join(root, cfg.Package.Name)
+	}
+	res, err := compiler.Build(units, compiler.Options{
+		BuildDir:  buildDir,
+		OutputBin: outBin,
+		Release:   release,
+		Verbose:   verbose,
+		Config:    cfg,
+		ConfigRaw: cfgRaw,
+		SourceMap: sm,
+		Sources:   sources,
+	}, bag)
+	if verbose && res != nil && res.RawStderr != "" {
+		fmt.Fprintln(os.Stderr, "--- clang raw stderr ---")
+		fmt.Fprintln(os.Stderr, res.RawStderr)
+	}
+	if err != nil {
+		if bag.HasErrors() {
+			return "", fmt.Errorf("%s\n%w", bag.Render(sources), err)
+		}
+		return "", err
+	}
+	if appBundle {
+		return compiler.CreateAppBundle(root, outBin, cfg)
+	}
+	return outBin, nil
+}

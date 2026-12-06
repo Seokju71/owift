@@ -1,0 +1,15 @@
+# owift.toml
+[package]
+name = "hello_owift"
+entry = "src/main.ow"
+
+[build]
+macos_min = "10.9"
+# arch options: "x86_64" (10.9+), "arm64" (11.0+), "universal" (x86_64 + arm64 via lipo)
+arch = "x86_64"
+frameworks = ["Foundation"]
+
+[c_libs]
+include_dirs = []
+lib_dirs = []
+libs = []

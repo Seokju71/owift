@@ -1,0 +1,21 @@
+object Vec2* {
+    var x: f64;
+    var y: f64;
+
+    func lengthSq*() -> f64 {
+        return self.x * self.x + self.y * self.y;
+    }
+
+    mutating func translate*(dx: f64, dy: f64) -> Void {
+        self.x += dx;
+        self.y += dy;
+    }
+}
+
+@noarc func process_dsp*(buf: @cPtr, frames: i32, cb: @cFn(f32) -> f32) -> Void {
+    for i in 0..<frames {
+        let _ = i;
+    }
+}
+
+extern "C" func tanhf(x: f32) -> f32;

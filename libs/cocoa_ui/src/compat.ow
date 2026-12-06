@@ -1,0 +1,19 @@
+// macOS version-safe AppKit constants and baseline helpers (10.9+ compatible)
+
+func default_window_style*() -> usize {
+    return NSWindowStyleMaskTitled bitor NSWindowStyleMaskClosable bitor NSWindowStyleMaskMiniaturizable;
+}
+
+func make_safe_window*(title: String, w: f64, h: f64) -> NSWindow {
+    let win = NSWindow(
+        contentRect: NSMakeRect(0.0, 0.0, w, h),
+        styleMask: default_window_style(),
+        backing: NSBackingStoreBuffered,
+        defer: false
+    );
+    // Prevent AppKit from over-releasing NSWindow under ARC when closed
+    win.setReleasedWhenClosed(false);
+    win.setTitle(title);
+    win.center();
+    return win;
+}

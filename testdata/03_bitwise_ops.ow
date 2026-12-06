@@ -1,0 +1,5 @@
+func mask_and_shift*(a: ui32, b: ui32, c: ui32) -> ui32 {
+    let shifted = a shl 2 bitand 0xFF;
+    let combined = shifted bitor (bitnot b xor c);
+    return combined shr 1;
+}

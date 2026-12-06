@@ -1,0 +1,27 @@
+import cocoa_ui.app as app
+import cocoa_ui.controls as ui
+
+func main() -> Void {
+    let win = app.window("Owift Counter", 320.0, 180.0);
+    let label = ui.label(win, "Count: 0", 20.0, 105.0, 280.0, 40.0);
+    var count: i32 = 0;
+
+    let incBtn = ui.button(win, "Click +1", 45.0, 35.0, 110.0, 34.0, () -> Void {
+        count += 1;
+        label.setText("Count: ${count}");
+    });
+
+    ui.button(win, "Reset", 165.0, 35.0, 110.0, 34.0, () -> Void {
+        count = 0;
+        label.setText("Count: 0");
+    });
+
+    if NSProcessInfo.processInfo().environment()["OWIFT_GUI_SMOKE"] != nil {
+        incBtn._handleTap(nil);
+        incBtn._handleTap(nil);
+        print("Smoke label text: ${label.text()}");
+        return;
+    }
+
+    app.run(win);
+}

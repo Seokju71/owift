@@ -1,0 +1,20 @@
+extern "C" func expf(x: f32) -> f32;
+extern "C" func tanhf(x: f32) -> f32;
+
+object FilterState* {
+    var a0: f32;
+    var b1: f32;
+    var z1: f32;
+    var gain: f32;
+}
+
+@noarc func calc_coeff*(cutoff_norm: f32) -> f32 {
+    let b1: f32 = expf(-6.2831853 as f32 * cutoff_norm);
+    return b1;
+}
+
+@noarc func step_sample*(x: f32, a0: f32, b1: f32, z1: f32, gain: f32) -> f32 {
+    let scaled: f32 = x * gain;
+    let filtered: f32 = scaled * a0 + z1 * b1;
+    return tanhf(filtered);
+}

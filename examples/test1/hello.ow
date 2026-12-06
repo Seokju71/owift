@@ -1,0 +1,11 @@
+func greet*(name: String) -> String {
+    return "Hello from Owift, ${name}!";
+}
+
+func main() -> Void {
+	
+	var x : int = 10;
+    let msg = greet("macOS");
+    print(msg);
+	print(x);
+}

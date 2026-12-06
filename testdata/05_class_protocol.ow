@@ -1,0 +1,32 @@
+protocol AudioRenderable* : NSObject {
+    func render*(frames: i32) -> Void;
+}
+
+class BaseEngine* : NSObject {
+    var rate: f64;
+
+    init(rate: f64) {
+        super.init();
+        self.rate = rate;
+    }
+
+    func start*() -> Void {
+        return;
+    }
+
+    deinit {
+        return;
+    }
+}
+
+class AppDelegate* : BaseEngine, NSApplicationDelegate, AudioRenderable {
+    weak var delegate: NSObject?;
+
+    override func start*() -> Void {
+        super.start();
+    }
+
+    func render*(frames: i32) -> Void {
+        return;
+    }
+}

@@ -1,0 +1,19 @@
+enum Mode* : i32 {
+    case idle = 0;
+    case running = 1;
+    case stopped = 2;
+}
+
+func test_defer*() -> i32 {
+    let x = 1;
+    defer {
+        let cleanup = x + 1;
+        if cleanup > 0 {
+            let inner = 2;
+        }
+    }
+    @objc {
+        NSLog(@"mode=%d", ${x});
+    }
+    return x;
+}

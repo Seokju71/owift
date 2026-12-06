@@ -1,0 +1,29 @@
+import audio.dsp as dsp
+
+func main() -> Void {
+    let b1: f32 = dsp.calc_coeff(0.1 as f32);
+    let a0: f32 = 1.0 as f32 - b1;
+    var z1: f32 = 0.0 as f32;
+    let gain: f32 = 1.5 as f32;
+
+    // Process an 8-sample impulse/step buffer through the @noarc DSP core
+    for i in 0..<8 {
+        z1 = dsp.step_sample(1.0 as f32, a0, b1, z1, gain);
+    }
+
+    // Pass POD FilterState by value across a GCD queue boundary (thread-safe value copy)
+    var outSample: f32 = 0.0 as f32;
+    @objc {
+        _ow_audio_dsp_FilterState state = { .a0 = ${a0}, .b1 = ${b1}, .z1 = ${z1}, .gain = ${gain} };
+        dispatch_queue_t q = dispatch_queue_create("owift.dsp.worker", DISPATCH_QUEUE_SERIAL);
+        __block float workerOut = 0.0f;
+        dispatch_sync(q, ^{
+            // Value-copied POD struct inside worker thread
+            workerOut = _ow_audio_dsp_step_sample(1.0f, state.a0, state.b1, state.z1, state.gain);
+        });
+        ${outSample} = workerOut;
+    }
+
+    let summary = "DSP core verified: step8=${z1}, worker_step9=${outSample}";
+    print(summary);
+}

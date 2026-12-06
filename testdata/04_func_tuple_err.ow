@@ -1,0 +1,22 @@
+func load_pair*(id: i64) -> (String?, NSError?) {
+    return ("ok", nil);
+}
+
+func consume*(t: (String?, NSError?)) -> i64 {
+    let first = t._0;
+    let err = t._1;
+    if err != nil {
+        return -1;
+    }
+    if let s = first {
+        print(s);
+    }
+    return 0;
+}
+
+func run_tuples*() -> i64 {
+    let (val, err) = load_pair(1);
+    let direct = load_pair(2)._0;
+    let nested = consume(load_pair(3));
+    return nested;
+}

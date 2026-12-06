@@ -1,0 +1,12 @@
+# owift.toml for AppKit GUI Prototype
+[package]
+name = "owift_gui"
+entry = "src/main.ow"
+
+[build]
+macos_min = "10.9"
+arch = "x86_64"
+frameworks = ["Foundation", "AppKit"]
+
+[dependencies]
+cocoa_ui = "../../libs/cocoa_ui"

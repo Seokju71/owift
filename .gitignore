@@ -1,0 +1,24 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Owift build artifacts & binaries
+/bin/
+.owift-build/
+*.app/
+*.o
+*.dSYM/
+
+# Go test / coverage artifacts
+*.test
+*.out
+coverage.*
+
+# Editor / IDE temporary files
+/.vscode/
+/.idea/
+*.swp
+*.swo
+*~
