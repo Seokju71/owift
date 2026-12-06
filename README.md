@@ -1,1 +1,130 @@
-# owift
+<p align="center">
+  <img src="assets/owl_icon.png" alt="Owift Owl Icon" width="120" />
+</p>
+
+<h1 align="center">Owift (v0.2.5)</h1>
+
+<p align="center">
+  <strong>Swift-style syntax transpiled to pure Objective-C (<code>.h</code>/<code>.m</code>) and C</strong><br />
+  Targeting macOS 10.9 Mavericks through modern macOS with <code>-fobjc-arc</code>, real-time <code>@noarc</code> DSP boundaries, and zero external Go dependencies.
+</p>
+
+---
+
+## Overview
+
+**Owift** is a statically-checked language and transpiler written in Go (`go 1.20+`, standard library only) that compiles Swift-like `.ow` source files into clean Objective-C / C code built with Apple Clang.
+
+It is designed for writing native macOS CLI tools, AppKit GUI apps, and lock-free/ARC-free real-time audio/DSP kernels in one cohesive language.
+
+### Key Features
+
+- **Clean & Predictable Syntax:** Explicit semicolons (`;`), keyword bitwise operators (`bitand`, `bitor`, `xor`, `bitnot`, `shl`, `shr`), 10-level Pratt parser, and no ambiguous trailing closures or ternary operators.
+- **POD `object` vs ARC `class` & `protocol`:**
+  - `object`: 100% pure Plain Old Data C `struct` value types with `Vec2()`, `Vec2(x: 1.0, y: 2.0)`, `Vec2(1.0, 2.0)` constructors and `mutating func` support.
+  - `class` & `protocol`: Single inheritance (`override`, `super.init()`, `deinit`), explicit protocol conformance, and Cocoa delegates (`NSApplicationDelegate`).
+- **Real-Time `@noarc` Boundaries:** Compile-time enforcement banning ARC allocations, `String`, collections, `@objc`, and `defer` inside `@noarc` functions and `object` methods — guaranteeing zero `objc_retain`/`objc_release`/`objc_msgSend` symbols in DSP object files.
+- **Built-in Safe Standard Primitives (no `@objc` needed):**
+  - **Strings:** `+`, `==`, `!=`, `${expr:spec}` 64-bit safe interpolation, `length()`, `slice()`, `split()`, `replace()`, `trim()`, `toInt() -> i64?`, `toFloat() -> f64?`.
+  - **Collections:** `[T]` and `Dict<K, V>` with bounds/nil-safe `isEmpty`, `contains`, `first`, `last`, `append`, `pop`, `removeAt`, `insert`, `clear`, `join`, `has`, `remove`, `keys`, `values`, plus `var` in-place mutability checks.
+  - **CLI & File I/O:** `args() -> [String]`, `readFile(path) -> (String?, NSError?)`, `writeFile(path, text) -> (bool, NSError?)`, `fileExists(path) -> bool`.
+  - **Pure C Math & Timing (`@noarc`-compatible):** `min`, `max`, `abs`, `clamp`, `nowMs`, `sleepMs`.
+- **Tuple Returns & Value Optionals:** Native C `struct` tuple returns (`_ow_tuple_*`) even when containing ARC objects, plus stack-allocated tagged optionals (`_ow_opt_*`) usable with `if let`, `??`, and `!`.
+- **Cocoa Bridge & `.app` Bundling:** `.bridgesupport` XML + `builtins.go` Cocoa mapping, `@objc { ... }` raw blocks with `${val}` substitution, `owift build --app` macOS bundle packager with built-in Owl icon, and in-memory Source Map diagnostics (`^~~~`) without `#line` directives.
+
+---
+
+## Quick Start
+
+### Prerequisites
+
+- **macOS 12+** host (for building the Go transpiler)
+- **Go 1.20+**
+- **Xcode / Command Line Tools** (Apple Clang at `/usr/bin/clang`)
+- *Target binaries* compiled by `owift` support **macOS 10.9+** (`x86_64`), **macOS 11.0+** (`arm64`), or `universal` (`lipo`).
+
+### Build the Transpiler
+
+```bash
+git clone https://github.com/Seokju71/owift.git
+cd owift
+make build     # outputs bin/owift
+make test      # runs all unit and Clang end-to-end tests
+```
+
+### Create and Run an Owift Project
+
+```bash
+mkdir hello_owift && cd hello_owift
+/path/to/owift/bin/owift init
+./run.sh
+```
+
+Other useful CLI commands:
+
+```bash
+owift new my_tool                  # create a standalone .ow file
+owift check src/main.ow            # fast frontend type/safety check (no Clang)
+owift run -- arg1 arg2             # pass CLI arguments to args()
+owift build --release              # emit binary to ./<name>
+owift build --app                  # package as macOS ./<AppName>.app
+owift version                      # show owift, Apple Clang, and SDK info
+```
+
+---
+
+## Example
+
+```owift
+object Vec2* {
+    var x: f64;
+    var y: f64;
+
+    func lengthSq*() -> f64 {
+        return self.x * self.x + self.y * self.y;
+    }
+
+    mutating func translate*(dx: f64, dy: f64) -> Void {
+        self.x += dx;
+        self.y += dy;
+    }
+}
+
+@noarc func gain_stage*(sample: f32) -> f32 {
+    return clamp(sample * (1.5 as f32), -1.0 as f32, 1.0 as f32);
+}
+
+func main() -> Void {
+    var v = Vec2(x: 3.0, y: 4.0);
+    v.translate(1.0, 2.0);
+
+    let parsed = "42".toInt() ?? 0;
+    let clipped = gain_stage(-0.9 as f32);
+    print("lenSq=${v.lengthSq():.1f}, parsed=${parsed}, dsp=${clipped:.2f}");
+}
+```
+
+---
+
+## Repository Structure
+
+| Path | Description |
+| :--- | :--- |
+| `cmd/owift/` | CLI entrypoint (`init`, `new`, `check`, `build`, `run`, `clean`, `version`) and embedded templates |
+| `internal/` | Lexer, Pratt parser, `.bridgesupport` resolver, semantic analyzer, Obj-C/C codegen, Clang driver, `.app` bundler |
+| `libs/cocoa_ui/` | Shared 2-layer Cocoa UI wrapper library (`compat.ow`, `app.ow`, `controls.ow`) |
+| `examples/` | Sample projects (`dsp_core`, `algo_stress`, `gui_app`, `counter_app`) |
+| `editors/` | VS Code extension (`owift-0.2.5.vsix` / `vscode-owift`) and TextMate bundle (`Owift.tmbundle`) |
+| `testdata/` | Verification spikes and end-to-end test fixtures |
+
+---
+
+## Documentation
+
+- [MANUAL.md](MANUAL.md) — Language syntax, built-in APIs, CLI usage, and AI coding guide
+- [SPEC_NOTES.md](SPEC_NOTES.md) — Implementation notes and design boundaries
+- [@Plan/Owift-V0-2-5.md](@Plan/Owift-V0-2-5.md) — v0.2.5 architecture and language specification
+
+## License
+
+See [LICENSE](LICENSE).
