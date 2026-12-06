@@ -551,3 +551,69 @@ func main() -> Void {
 		t.Fatalf("got output:\n%s\nwant substring:\n%s", string(out), want)
 	}
 }
+
+func TestDeferMutatesOuterVarEndToEnd(t *testing.T) {
+	src := `
+func work() -> i64 {
+    var cleaned: i64 = 0;
+    var label: String? = "held";
+    {
+        defer {
+            cleaned += 1;
+            label = nil;
+        }
+        cleaned += 10;
+    }
+    if label == nil {
+        cleaned += 100;
+    }
+    return cleaned;
+}
+
+func main() -> Void {
+    var mainFlag: bool = false;
+    {
+        defer {
+            mainFlag = true;
+        }
+    }
+    print("work=${work()}|mainFlag=${mainFlag}");
+}
+`
+	bag := diagnostic.NewBag()
+	f := parser.Parse("src/defer_mut_e2e.ow", src, bag)
+	if bag.HasErrors() {
+		t.Fatalf("parse errors: %v", bag.Err())
+	}
+	res := analyzer.NewChecker(bag, nil).CheckFiles([]*ast.File{f})
+	if bag.HasErrors() {
+		t.Fatalf("analyzer errors: %v", bag.Err())
+	}
+
+	sm := diagnostic.NewSourceMap()
+	gen := codegen.NewGenerator(sm, res)
+	mod, _ := res.Modules.Get("defer_mut_e2e")
+	unit := gen.GenerateModule(mod, true)
+
+	tmp := t.TempDir()
+	outBin := filepath.Join(tmp, "defer_mut_e2e_bin")
+	_, err := Build([]*codegen.GeneratedUnit{unit}, Options{
+		BuildDir:  filepath.Join(tmp, ".owift-build"),
+		OutputBin: outBin,
+		Config:    config.Default(),
+		SourceMap: sm,
+		Sources:   map[string]string{"src/defer_mut_e2e.ow": src},
+	}, bag)
+	if err != nil {
+		t.Fatalf("build failed: %v\ndiags:\n%v\nsource:\n%s", err, bag.Err(), unit.Source)
+	}
+
+	out, err := exec.Command(outBin).CombinedOutput()
+	if err != nil {
+		t.Fatalf("run failed: %v\n%s", err, string(out))
+	}
+	want := "work=111|mainFlag=YES"
+	if !strings.Contains(string(out), want) {
+		t.Fatalf("got output:\n%s\nwant substring:\n%s", string(out), want)
+	}
+}

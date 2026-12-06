@@ -2085,7 +2085,7 @@ func collectClosureMutatedVars(blk *ast.BlockStmt) map[string]bool {
 			walkExpr(n.Cond, inClosure)
 			walkStmt(n.Body, inClosure)
 		case *ast.DeferStmt:
-			walkStmt(n.Body, inClosure)
+			walkStmt(n.Body, true)
 		}
 	}
 
