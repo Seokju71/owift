@@ -217,3 +217,131 @@ func test*() -> Void {
 	}
 }
 
+func TestAnalyzerInoutSafetyRules(t *testing.T) {
+	// Valid inout usage in @noarc + forwarding
+	okSrc := `
+object FilterState {
+    var z1: f32;
+}
+
+@noarc func inner(s: inout FilterState, x: f32) -> f32 {
+    s.z1 = x;
+    return s.z1;
+}
+
+@noarc func outer(s: inout FilterState, x: f32) -> f32 {
+    return inner(&s, x);
+}
+
+func main() -> Void {
+    var st = FilterState(z1: 0.0);
+    let _ = outer(&st, 1.0);
+}
+`
+	okBag := diagnostic.NewBag()
+	okFile := parser.Parse("inout_ok.ow", okSrc, okBag)
+	if okBag.HasErrors() {
+		t.Fatalf("unexpected parse errors: %v", okBag.Err())
+	}
+	NewChecker(okBag, nil).CheckFiles([]*ast.File{okFile})
+	if okBag.HasErrors() {
+		t.Fatalf("expected valid inout code to pass, got:\n%s", okBag.Render(map[string]string{"inout_ok.ow": okSrc}))
+	}
+
+	// Invalid inout usages: let passed as inout, missing &, unexpected &, closure capture
+	badSrc := `
+object FilterState {
+    var z1: f32;
+}
+
+func takeInout(s: inout FilterState) -> Void {
+    let cb = () -> Void {
+        s.z1 = 1.0;
+    };
+}
+
+func takeVal(x: f32) -> Void {}
+
+func main() -> Void {
+    let ro = FilterState(z1: 0.0);
+    var rw = FilterState(z1: 0.0);
+    var v: f32 = 1.0;
+    takeInout(&ro);
+    takeInout(rw);
+    takeVal(&v);
+}
+`
+	badBag := diagnostic.NewBag()
+	badFile := parser.Parse("inout_bad.ow", badSrc, badBag)
+	if badBag.HasErrors() {
+		t.Fatalf("unexpected parse errors: %v", badBag.Err())
+	}
+	NewChecker(badBag, nil).CheckFiles([]*ast.File{badFile})
+	rendered := badBag.Render(map[string]string{"inout_bad.ow": badSrc})
+	for _, want := range []string{
+		"inout parameter 's' cannot be captured by a closure",
+		"cannot pass immutable value 'ro' as inout argument",
+		"parameter 's' is inout and requires '&'",
+		"unexpected '&' for non-inout parameter 'x'",
+	} {
+		if !strings.Contains(rendered, want) {
+			t.Errorf("expected diagnostic containing %q, got:\n%s", want, rendered)
+		}
+	}
+}
+
+func TestAnalyzerCSliceSafetyRules(t *testing.T) {
+	okSrc := `
+object FilterState {
+    var z1: f32;
+}
+
+@noarc func process_block(state: inout FilterState, var buf: @cSlice<f32>) -> Void {
+    for i in 0..<buf.count {
+        buf[i] = buf[i] * 0.5 + state.z1;
+        state.z1 = buf[i];
+    }
+}
+
+@noarc func wrap(raw: @cPtr, n: i64) -> @cSlice<f32> {
+    return @cSlice<f32>(ptr: raw, count: n);
+}
+`
+	okBag := diagnostic.NewBag()
+	okFile := parser.Parse("cslice_ok.ow", okSrc, okBag)
+	if okBag.HasErrors() {
+		t.Fatalf("unexpected parse errors: %v", okBag.Err())
+	}
+	NewChecker(okBag, nil).CheckFiles([]*ast.File{okFile})
+	if okBag.HasErrors() {
+		t.Fatalf("expected valid @cSlice code to pass, got:\n%s", okBag.Render(map[string]string{"cslice_ok.ow": okSrc}))
+	}
+
+	badSrc := `
+func badArc(buf: @cSlice<String>) -> Void {}
+
+func badCapture(buf: @cSlice<f32>) -> Void {
+    buf[0] = 1.0;
+    let cb = () -> Void {
+        let _ = buf.count;
+    };
+}
+`
+	badBag := diagnostic.NewBag()
+	badFile := parser.Parse("cslice_bad.ow", badSrc, badBag)
+	if badBag.HasErrors() {
+		t.Fatalf("unexpected parse errors: %v", badBag.Err())
+	}
+	NewChecker(badBag, nil).CheckFiles([]*ast.File{badFile})
+	rendered := badBag.Render(map[string]string{"cslice_bad.ow": badSrc})
+	for _, want := range []string{
+		"@cSlice element type cannot contain ARC objects",
+		"cannot mutate immutable collection 'buf'",
+		"@cSlice view 'buf' cannot be captured by a closure",
+	} {
+		if !strings.Contains(rendered, want) {
+			t.Errorf("expected diagnostic containing %q, got:\n%s", want, rendered)
+		}
+	}
+}
+

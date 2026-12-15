@@ -1,0 +1,386 @@
+# Owift Language Specification & AI Programming Reference (`owift-SPEC.md`)
+
+> **Target Audience:** AI coding agents and developers writing production Owift (`.ow`) programs.  
+> **Scope:** Complete, implementation-verified specification of Owift (v0.2.5 + `f32` contextual literal inference, `inout`/`&`, and `@cSlice<T>`).  
+> **Compilation Target:** Objective-C (`.h`/`.m`) + C hybrid compiled with Apple Clang (`/usr/bin/clang`, `-fobjc-arc`, `macos_min = "10.9"`+).
+
+---
+
+## 1. Quick-Start Rules for AI Agents (Hard Constraints)
+
+Violating any rule below causes an immediate compile error. Never assume Swift, C, or Go conventions where Owift differs:
+
+| Forbidden | Required Owift Syntax | Reason |
+| :--- | :--- | :--- |
+| `let x = 1` | `let x = 1;` | Every non-block statement requires `;`. |
+| `if a { ... };`, `defer { ... };`, `@objc { ... };` | No `;` after block statements; no empty `;;` | Trailing `;` after block statements and empty `;` are syntax errors. |
+| `a & b`, `a \| b`, `a ^ b`, `~a`, `a << 2`, `a >> 1` | `a bitand b`, `a bitor b`, `a xor b`, `bitnot a`, `a shl 2`, `a shr 1` | C bitwise operators are banned outside `@objc { ... }`. Unary `&var` is ONLY for `inout` arguments. |
+| `let x*: i32 = 0;`, `foo*()` | `func foo*() -> i32 { ... }` | Export suffix `*` is only allowed immediately (no space) after top-level or direct type-member declaration names. |
+| `t.0`, `pair().1` | `t._0`, `pair()._1`, or `let (a, b) = pair();` | Tuple fields are named `_0`, `_1`, ... |
+| `cond ? a : b` | `if cond { ... } else { ... }` | Ternary operator does not exist. |
+| `a < b < c`, `a = b = c`, `if a = b` | `a < b && b < c`; separate statements | Chained comparisons and assignment expressions are forbidden. |
+| `[:]` | `Dict<String, i64>{}` | Empty dictionary requires explicit `Dict<K, V>{}`. |
+| `{ $0 + 1 }`, `fn { ... }` | `(x: i64) -> i64 { x + 1 }` | Shorthand `$0` and trailing closures do not exist. |
+| `i64??` | `i64?` | Nested optionals are forbidden. |
+| `import *`, `using a.b`, `import a.b as c` | `import a.b` or `import a.b as ab` | No wildcard imports, no `using`, aliases must be >= 2 characters. |
+| `String`, `[T]`, `class`, `print` inside `object` or `@noarc` | Pure POD primitives, `object`, `enum`, `@cPtr`, `@cSlice<T>`, `@cFn`, `extern "C"`, `@noarc` | `object` is 100% pure POD C `struct`; `@noarc` guarantees zero ARC/ObjC runtime calls. |
+| `takeInout(&letVal)` or `takeInout(varVal)` | `var v = ...; takeInout(&v);` | `inout` requires mutable `var` (or `inout`) and explicit `&` at call site. |
+| Capturing `inout` or `@cSlice<T>` in a closure | Use synchronously; pass POD `object` by value across async boundaries | `inout` and `@cSlice<T>` are non-escaping views. |
+| Writing to non-`var` `buf: @cSlice<f32>` or `arr: [i64]` | `var buf: @cSlice<f32>` / `var arr: [i64]` | Parameters are read-only unless marked `var` (for collections/`@cSlice`) or `inout`. |
+| Assuming `protocol P` inherits `NSObject` | `protocol P* : NSObject` | No implicit `<NSObject>` inheritance. |
+
+---
+
+## 2. CLI & Project Configuration (`owift.toml`)
+
+### 2.1 CLI Commands
+```bash
+owift init                                # Create owift.toml, src/main.ow, run.sh
+owift new   <name> [--lib]                # Create a standalone .ow file
+owift check [file.ow]                     # Fast parse + semantic/safety check (no Clang)
+owift build [--debug | --release] [--app] [--verbose] [file.ow]
+owift run   [--debug | --release] [--verbose] [file.ow] [-- <prog_args...>]
+owift clean                               # Remove .owift-build/, ./<name>, ./<App>.app
+owift version                             # Print version, Clang path, macOS SDK
+owift --rebuild-cache                     # Rebuild Cocoa .bridgesupport cache
+```
+- **Single-file mode:** Pass a `.ow` file directly (`owift run hello.ow`, `owift check hello.ow`) without needing `owift.toml`.
+- **Project mode:** Run from a directory containing `owift.toml`. All `.ow` files under `src/` and `[dependencies]` are compiled together.
+- **Compiler:** Prefers Apple Clang (`/usr/bin/clang`); override via `OWIFT_CLANG`.
+- **Build outputs:** `owift run` builds inside `.owift-build/`; `owift build` places the final binary at `./<package.name>`; `owift build --app` creates `./<bundle.name>.app`.
+
+### 2.2 `owift.toml` Format
+Uses a strict lightweight parser (no duplicate sections/keys, no `[[table_array]]`, no float/date literals):
+```toml
+[package]
+name = "my_app"
+entry = "src/main.ow"
+
+[build]
+macos_min = "10.9"                        # arm64 requires >= "11.0"
+arch = "x86_64"                           # "x86_64" | "arm64" | "universal"
+frameworks = ["Foundation", "AppKit"]     # Auto-adds #import <Fw/Fw.h> to generated headers
+
+[c_libs]
+include_dirs = []
+lib_dirs = []
+libs = []
+
+[dependencies]
+cocoa_ui = "../../libs/cocoa_ui"
+
+[bundle]
+name = "MyApp"
+identifier = "com.owift.myapp"
+# icon = "assets/app.png"                 # Optional (.icns or .png auto-converted)
+```
+
+---
+
+## 3. Lexical Rules, Keywords & Directives
+
+### 3.1 Comments & Literals
+- Line comments: `// ...`
+- Block comments: `/* ... */`
+- Integers: decimal (`42`, `1_000_000`), hex (`0xFF`), binary (`0b1010`), octal (`0o755`).
+- Floats: `3.14`, `1_000.5`, `1e-5`. Default type is `f64`, with automatic contextual narrowing to `f32` (`float` literal `...f`) whenever expected type is `f32` (see Section 5.2).
+- Strings: `"hello"`, with interpolation `"x=${x}, pi=${pi:.2f}"`.
+- Booleans & nil: `true`, `false`, `nil`.
+
+### 3.2 Hard Keywords
+`func`, `let`, `var`, `class`, `object`, `protocol`, `enum`, `case`, `mutating`, `inout`, `override`, `defer`, `extern`, `as`, `in`, `if`, `else`, `for`, `while`, `return`, `break`, `continue`, `nil`, `true`, `false`, `self`, `Self`, `super`, `weak`, `unowned`, `import`, `bitand`, `bitor`, `xor`, `bitnot`, `shl`, `shr`.
+
+### 3.3 `@` Directives
+- `@objc { ... }`: Raw Objective-C/C block (6-state scanner safely ignores braces inside comments/strings/chars; supports `${var}` substitution).
+- `@noarc`: Marks a function as ARC-free / real-time safe.
+- `@cPtr`: Opaque C pointer (`void *`).
+- `@cSlice<T>`: Non-owning C buffer view (`struct { T *ptr; int64_t len; }`).
+- `@cStr`: C string (`const char *`).
+- `@cFn(Args...) -> Ret`: Pure C function pointer (`Ret (*)(Args...)`).
+- `@sel(selectorName:)`: Objective-C selector literal (`@selector(selectorName:)`).
+
+---
+
+## 4. Modules, Visibility (`*`) & Imports
+
+- **Module naming:** Relative path under `src/` with `/`, `-`, `.` replaced by `_` (leading digit gets `m_` prefix). E.g. `src/audio/dsp-core.ow` → module `audio_dsp_core`.
+- **Symbol mangling:** Top-level symbols compile to `_ow_<module>_<Symbol>`.
+- **Export visibility (`*`):** Append `*` directly to a top-level or direct member declaration name (`func foo*`, `object Vec2*`, `var rate*`) to export it in the `.h` header. Non-exported symbols are `static` / module-private.
+- **Imports & Aliases:**
+  ```owift
+  import math_util
+  import audio.dsp as dsp
+  ```
+  - Circular imports are rejected via DAG check.
+  - Aliases are module-only, file-scoped, >= 2 chars, and cannot be shadowed by local/module symbols.
+  - Member resolution priority for `X.Y`: `1. Module/Alias` → `2. Type` → `3. Variable`.
+
+---
+
+## 5. Type System & Contextual Float Inference
+
+### 5.1 Built-in Types
+| Owift Type | Soft Alias | C / Obj-C Mapping | Interpolation `${...}` |
+| :--- | :--- | :--- | :--- |
+| `i8` / `ui8` | - | `int8_t` / `uint8_t` | `%d` / `%u` |
+| `i16` / `ui16` | - | `int16_t` / `uint16_t` | `%d` / `%u` |
+| `i32` / `ui32` | - | `int32_t` / `uint32_t` | `%d` / `%u` |
+| `i64` / `ui64` | - | `int64_t` / `uint64_t` | `%lld` / `%llu` |
+| `isize` / `usize` | `int` / `uint` | `NSInteger` / `NSUInteger` | `%ld` / `%lu` |
+| `f32` / `f64` | `float` / `double` | `float` / `double` | `%f` |
+| `bool` | - | `BOOL` (`YES` / `NO`) | `%@` (`YES` / `NO`) |
+| `String` | - | `NSString *` | `%@` |
+| `Void` | - | `void` | - |
+| `[T]` | - | `NSArray *` / `NSMutableArray *` (if `var`) | `%@` |
+| `Dict<K, V>` | - | `NSDictionary *` / `NSMutableDictionary *` (if `var`) | `%@` |
+| `(T0, T1, ...)` | - | `_ow_tuple_<Sanitized>` C `struct` | - |
+| `T?` | - | `_ow_opt_<T>` (value types) / nullable pointer (ref types) | - |
+| `@cPtr` / `@cStr` | - | `void *` / `const char *` | `%p` / `%s` |
+| `@cSlice<T>` | - | `_ow_cslice_<T>` (`{ T *ptr; int64_t len; }`) | - |
+| `@cFn(A) -> R` | - | `R (*)(A)` | `%p` |
+
+### 5.2 Contextual `f32` Float Literal Inference
+Float literals default to `f64`, **except** when the expected type is `f32` (`float`, `f32?`), in which case codegen automatically emits single-precision C `float` literals (`...f`) without needing `as f32`:
+- Variable/constant declarations: `let a: f32 = 1.0 - b1;`, `var z: f32 = -0.5;`
+- Assignments & compound assignments: `z = 0.0;`, `z += 0.25;`, `buf[i] = x * 0.5;`
+- Function, `object` method, `class` method, and single-expr closure returns: `return 1.0 - c;`, `return (0.25, 0.25);` for `(f32, f64)`
+- Binary arithmetic/comparison/coalesce with an `f32` operand: `out < 0.5`, `x * 0.5 + 0.25`
+- Function arguments, `object` constructor fields, and `object` method arguments expecting `f32`: `calc(0.1)`, `FilterState(a0: 0.75, b1: 0.25)`, `st.step(1.0)`
+
+Explicit casting (`expr as Type`) remains available for conversions between typed variables (e.g. `i64Var as f32`).
+
+---
+
+## 6. Operator Precedence (10-Level Pratt Parser)
+
+Highest (1) to lowest (10):
+1. **Postfix:** `()`, `[]`, `.`, `?.`, `!` (left-assoc; `t._0` valid, `t.0` invalid)
+2. **Unary:** `-`, `+`, `!`, `bitnot`, `&` (right-assoc; `&ident` is `inout` address-of only)
+3. **Cast:** `as` (left-assoc)
+4. **Multiplicative / Shift / Bit-And:** `*`, `/`, `%`, `shl`, `shr`, `bitand` (left-assoc)
+5. **Additive / Bit-Or / Bit-Xor:** `+`, `-`, `bitor`, `xor` (left-assoc)
+6. **Range:** `..<`, `...` (**non-associative**)
+7. **Comparison:** `<`, `<=`, `>`, `>=`, `==`, `!=` (**non-associative**)
+8. **Logical AND:** `&&` (left-assoc)
+9. **Logical OR:** `||` (left-assoc)
+10. **Nil-Coalescing:** `??` (right-assoc; evaluates LHS exactly once)
+- **Statement-only:** `=`, `+=`, `-=`, `*=`, `/=`, `%=`
+
+---
+
+## 7. Functions, `inout`, Closures, Control Flow & `defer`
+
+### 7.1 Functions & Tuple Returns
+```owift
+func divide*(a: i64, b: i64) -> (i64, bool) {
+    if b == 0 {
+        return (0, false);
+    }
+    return (a / b, true);
+}
+
+let (q, ok) = divide(10, 2);
+let first = divide(10, 2)._0;
+```
+- Tuples compile to native C `struct`s (`_ow_tuple_*`), even when containing ARC objects (`__strong` fields).
+- External parameter labels are supported (`func resize*(withWidth w: i32, height h: i32) -> Void`).
+
+### 7.2 `inout` Parameters & `&` Pass-by-Pointer
+```owift
+@noarc func bump*(acc: inout f32, delta: f32) -> Void {
+    acc += delta;
+}
+
+@noarc func step*(state: inout FilterState, x: f32) -> f32 {
+    state.z1 = state.a0 * x + state.z1 * state.b1;
+    return state.z1;
+}
+
+@noarc func process*(state: inout FilterState, x: f32) -> f32 {
+    state.reset();              // mutating method passes `state` pointer directly
+    return step(&state, x);     // forwarding inout -> inout passes `state` without &&
+}
+
+// Call site:
+var st = FilterState(a0: 0.5, b1: 0.5, z1: 0.0);
+let out = process(&st, 1.0);
+```
+- Compiles to C pointer parameter (`T * name`). Inside the function, field access uses `->`, scalar reads/writes dereference `(*name)`, and forwarding `&param` passes the pointer directly.
+- **Safety rules:**
+  - Call site MUST prefix with `&`; passing `&` to non-`inout` is an error.
+  - Operand of `&` MUST be a mutable `var` or `inout` (passing `let` is a compile error).
+  - `inout` parameters **cannot be captured by closures** (non-escaping guarantee).
+
+### 7.3 Closures
+```owift
+let add = (x: i64, y: i64) -> i64 { x + y };       // Single-expression implicit return
+let cb = ([weak self] v: i32) -> Void {
+    print("v=${v}");
+};
+```
+- Capture list supports `[weak self]` and `[unowned self]`.
+- Closures are forbidden inside `@noarc` functions.
+
+### 7.4 Control Flow, `if let`, `for`, `while`, `defer`
+```owift
+if let val = maybeNum {
+    print("got ${val}");
+} else {
+    print("none");
+}
+
+for i in 0..<10 {
+    if i == 5 { continue; }
+    if i == 8 { break; }
+}
+
+for item in items {
+    print("${item}");
+}
+
+defer {
+    print("runs on scope exit in LIFO order");
+}
+```
+- `defer` is forbidden inside `@noarc` functions.
+
+---
+
+## 8. Types: `object`, `class`, `protocol`, `enum`
+
+### 8.1 `object` (100% Pure POD Value Type)
+```owift
+object Vec2* {
+    var x: f64;
+    var y: f64;
+
+    func lengthSq*() -> f64 {
+        return self.x * self.x + self.y * self.y;
+    }
+
+    mutating func translate*(dx: f64, dy: f64) -> Void {
+        self.x += dx;
+        self.y += dy;
+    }
+}
+```
+- Compiles to a plain C `struct` + C functions (`_ow_<mod>_Vec2_<method>`).
+- Constructors: `Vec2()` (zero-init), `Vec2(x: 3.0, y: 4.0)` (labeled; omitted fields zero-initialized), `Vec2(3.0, 4.0)` (positional).
+- `mutating func` requires a mutable `var` or `inout` receiver (calling on `let` is a compile error).
+- Strictly POD: no ARC fields/calls, no inheritance, no protocol conformance.
+
+### 8.2 `class`, `protocol` & `enum`
+```owift
+enum Mode* : i32 {
+    case idle = 0;
+    case running = 1;
+}
+
+protocol Renderable* : NSObject {
+    func render*(frames: i32) -> Void;
+}
+
+class AppDelegate* : NSObject, NSApplicationDelegate, Renderable {
+    weak var owner: NSObject?;
+
+    override func applicationDidFinishLaunching(notification: NSNotification) -> Void {
+        // ...
+    }
+
+    func render*(frames: i32) -> Void {
+        // ...
+    }
+
+    deinit {
+        return;
+    }
+}
+```
+- `class`: single inheritance + multiple protocols, ARC reference semantics, `weak`/`unowned` properties, mandatory `override` on superclass overrides, `deinit`.
+- `protocol`: explicit conformance checking for user-defined protocols; no implicit `<NSObject>`.
+- `enum`: maps 1:1 to `NS_ENUM`.
+
+---
+
+## 9. Real-Time DSP & C Interop (`@noarc`, `@cSlice<T>`, `extern "C"`, `@objc`)
+
+### 9.1 `@noarc` Functions
+```owift
+extern "C" func expf(x: f32) -> f32;
+extern "C" func tanhf(x: f32) -> f32;
+
+@noarc func calc_coeff*(cutoff_norm: f32) -> f32 {
+    return expf(-6.2831853 * cutoff_norm);
+}
+```
+- **Forbidden inside `@noarc`:** `String` literals/interpolation, `[T]`/`Dict`, `class`, closures, `defer`, `@objc { ... }`, `print`/`nslog`/`args`/`readFile`/`writeFile`/`fileExists`, and calling non-`@noarc` Owift functions.
+- **Allowed inside `@noarc`:** Primitives, POD `object`, `inout`, `@cSlice<T>`, `@cPtr`, `@cStr`, `@cFn`, `extern "C"`, other `@noarc` functions, and pure-C built-ins (`min`, `max`, `abs`, `clamp`, `nowMs`, `sleepMs`).
+
+### 9.2 `@cSlice<T>` (Zero-Overhead C Buffer View)
+```owift
+@noarc func process_block*(state: inout FilterState, var buf: @cSlice<f32>) -> Void {
+    for i in 0..<buf.count {
+        let x: f32 = buf[i];
+        buf[i] = x * state.a0 + 0.25;
+        state.z1 = buf[i];
+    }
+}
+
+@noarc func wrap_buffer*(raw: @cPtr, n: i64) -> @cSlice<f32> {
+    return @cSlice<f32>(ptr: raw, count: n);
+}
+```
+- Compiles to stack value struct `typedef struct { T *ptr; int64_t len; } _ow_cslice_<T>;` (16 bytes, zero ARC/boxing).
+- Properties & indexing:
+  - `buf.count` (`i64`) → `((buf).len)`
+  - `buf.ptr` (`@cPtr`) → `((buf).ptr)`
+  - `buf[i]` → `((buf).ptr[(i)])` (direct C pointer indexing; writing requires `var buf: @cSlice<T>`).
+- **Safety rules:**
+  - Element type `T` cannot contain ARC objects (`@cSlice<String>` is a compile error).
+  - Non-escaping: `@cSlice<T>` variables cannot be captured by closures.
+
+### 9.3 `@objc { ... }` Raw Escape Hatch
+```owift
+func dispatch_audio(raw: @cPtr, n: i64) -> Void {
+    @objc {
+        // Native C/Obj-C syntax (including &, |, <<, Cocoa selectors)
+        NSLog(@"frames=%lld", (long long)${n});
+    }
+}
+```
+
+---
+
+## 10. Built-in Functions & Standard Methods
+
+### 10.1 Global Built-ins
+- **Output (ARC):** `print(expr)` (`stdout` via `printf`), `nslog(expr)` (`stderr` via `NSLog`).
+- **CLI & File I/O (ARC):**
+  - `args() -> [String]`
+  - `readFile(path: String) -> (String?, NSError?)`
+  - `writeFile(path: String, text: String) -> (bool, NSError?)`
+  - `fileExists(path: String) -> bool`
+- **Math & Time (`@noarc`-safe, pure C):**
+  - `min(a, b)`, `max(a, b)`, `abs(x)`, `clamp(x, lo, hi)`
+  - `nowMs() -> i64` (monotonic ms), `sleepMs(ms: i64) -> Void`
+
+### 10.2 `String` Operators & Methods
+- Operators: `+` (nil-safe concat), `==`, `!=` (content equality).
+- Interpolation format specifiers: `${x:.2f}`, `${n:04d}`, `${n:02X}`, `${x:e}`, `${x:g}`, `${s:10s}`, etc.
+- Methods: `length()`, `isEmpty()`, `contains(sub)`, `startsWith(p)`, `endsWith(s)`, `indexOf(sub)` (`-1` if not found), `slice(start, len)`, `substringFrom(i)`, `substringTo(i)`, `replace(old, new)`, `remove(target)`, `split(sep) -> [String]`, `trim()`, `upper()`, `lower()`, `toInt() -> i64?`, `toFloat() -> f64?`.
+
+### 10.3 Collection Methods
+- **Array `[T]`:** `count`, `isEmpty()`, `contains(v)`, `first()`, `last()`, `join(sep)` (on `[String]`); mutating (requires `var`): `append(v)`, `pop()`, `removeAt(i)`, `insert(i, v)`, `clear()`, `arr[i] = v`.
+- **Dict `Dict<K, V>`:** `count`, `isEmpty()`, `has(k)`, `keys()`, `values()`; mutating (requires `var`): `remove(k)`, `clear()`, `dict[k] = v`.
+- Out-of-bounds/nil accesses are bounds-checked and return safe defaults (`0`/`nil`) rather than crashing.
+
+---
+
+## 11. Cocoa Bridge & Diagnostics
+
+- **Cocoa Bridge:** Classes/methods registered in `.bridgesupport` / `internal/bridge/builtins.go` (e.g. `NSApplication.sharedApplication()`, `NSWindow(...)`, `NSButton(...)`, `NSTextField(...)`, `win.setTitle(...)`, `@sel(onClick:)`) can be called directly in pure Owift syntax. Unbridged APIs can be wrapped in `@objc { ... }`.
+- **Diagnostic Origin Tags:** Clang errors are mapped back to `.ow` positions via in-memory Source Map (no `#line` directives) and tagged as:
+  - `[owift:objc-raw]`: Error inside user `@objc { ... }` block
+  - `[owift:ffi-mismatch]`: `extern "C"` signature mismatch
+  - `[owift:internal-bug]`: Codegen/Clang mismatch in generated `.m`
+  - `[owift:objc-linker]`: Missing framework or C library in `owift.toml`

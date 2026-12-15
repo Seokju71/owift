@@ -179,3 +179,181 @@ func demo*() -> Void {
 	}
 }
 
+func TestCodegenFloat32ContextualLiteralInference(t *testing.T) {
+	src := `
+object FilterState {
+    var a0: f32;
+    var b1: f32;
+    func step(x: f32) -> f32 {
+        return self.a0 * x + 0.125;
+    }
+}
+
+func calc(c: f32) -> f32 {
+    return 1.0 - c;
+}
+
+func pair() -> (f32, f64) {
+    return (0.25, 0.25);
+}
+
+func main() -> Void {
+    let b1: f32 = calc(0.1);
+    let a0: f32 = 1.0 - b1;
+    var z: f32 = -0.5;
+    z += 0.25;
+    let d: f64 = 2.5;
+    var st = FilterState(a0: 0.75, b1: 0.25);
+    let out: f32 = st.step(1.0);
+    if out < 0.5 {
+        z = 0.0;
+    }
+}
+`
+	bag := diagnostic.NewBag()
+	f := parser.Parse("src/dsp.ow", src, bag)
+	if bag.HasErrors() {
+		t.Fatalf("parse errors: %v", bag.Err())
+	}
+	res := analyzer.NewChecker(bag, nil).CheckFiles([]*ast.File{f})
+	if bag.HasErrors() {
+		t.Fatalf("analyzer errors: %v", bag.Err())
+	}
+	gen := NewGenerator(diagnostic.NewSourceMap(), res)
+	mod, _ := res.Modules.Get("dsp")
+	unit := gen.GenerateModule(mod, false)
+
+	checks := []string{
+		"((self.a0 * x) + 0.125f)",
+		"return (1.0f - c);",
+		"._0 = 0.25f",
+		"._1 = 0.25",
+		"_ow_dsp_calc(0.1f)",
+		"float a0 = (1.0f - b1);",
+		"float z = (-(0.5f));",
+		"z += 0.25f;",
+		"double d = 2.5;",
+		".a0 = 0.75f, .b1 = 0.25f",
+		"_ow_dsp_FilterState_step(st, 1.0f)",
+		"(out < 0.5f)",
+		"z = 0.0f;",
+	}
+	for _, want := range checks {
+		if !strings.Contains(unit.Source, want) {
+			t.Errorf("missing %q in generated source:\n%s", want, unit.Source)
+		}
+	}
+}
+
+func TestCodegenInoutPointerAndForwarding(t *testing.T) {
+	src := `
+object FilterState {
+    var a0: f32;
+    var z1: f32;
+    mutating func reset() -> Void {
+        self.z1 = 0.0;
+    }
+}
+
+@noarc func bump(acc: inout f32, delta: f32) -> Void {
+    acc += delta;
+}
+
+@noarc func step(state: inout FilterState, x: f32) -> f32 {
+    state.z1 = state.a0 * x;
+    return state.z1;
+}
+
+@noarc func process(state: inout FilterState, x: f32) -> f32 {
+    state.reset();
+    return step(&state, x);
+}
+
+func main() -> Void {
+    var st = FilterState(a0: 0.5, z1: 0.0);
+    var acc: f32 = 1.0;
+    bump(&acc, 0.25);
+    let _ = process(&st, acc);
+}
+`
+	bag := diagnostic.NewBag()
+	f := parser.Parse("src/inout_dsp.ow", src, bag)
+	if bag.HasErrors() {
+		t.Fatalf("parse errors: %v", bag.Err())
+	}
+	res := analyzer.NewChecker(bag, nil).CheckFiles([]*ast.File{f})
+	if bag.HasErrors() {
+		t.Fatalf("analyzer errors: %v", bag.Err())
+	}
+	gen := NewGenerator(diagnostic.NewSourceMap(), res)
+	mod, _ := res.Modules.Get("inout_dsp")
+	unit := gen.GenerateModule(mod, false)
+
+	checks := []string{
+		"static void _ow_inout_dsp_bump(float * acc, float delta)",
+		"(*acc) += delta;",
+		"static float _ow_inout_dsp_step(_ow_inout_dsp_FilterState * state, float x)",
+		"state->z1 = (state->a0 * x);",
+		"return state->z1;",
+		"_ow_inout_dsp_FilterState_reset(state);",
+		"return _ow_inout_dsp_step(state, x);",
+		"_ow_inout_dsp_bump((&(acc)), 0.25f);",
+		"_ow_inout_dsp_process((&(st)), acc);",
+	}
+	for _, want := range checks {
+		if !strings.Contains(unit.Source, want) {
+			t.Errorf("missing %q in generated source:\n%s", want, unit.Source)
+		}
+	}
+}
+
+func TestCodegenCSliceViewAndDSPBlock(t *testing.T) {
+	src := `
+object FilterState* {
+    var a0: f32;
+    var z1: f32;
+}
+
+@noarc func process_block*(state: inout FilterState, var buf: @cSlice<f32>) -> Void {
+    for i in 0..<buf.count {
+        let x: f32 = buf[i];
+        buf[i] = x * state.a0 + 0.25;
+        state.z1 = buf[i];
+    }
+}
+
+@noarc func make_view*(raw: @cPtr, n: i64) -> @cSlice<f32> {
+    return @cSlice<f32>(ptr: raw, count: n);
+}
+`
+	bag := diagnostic.NewBag()
+	f := parser.Parse("src/dsp_buf.ow", src, bag)
+	if bag.HasErrors() {
+		t.Fatalf("parse errors: %v", bag.Err())
+	}
+	res := analyzer.NewChecker(bag, nil).CheckFiles([]*ast.File{f})
+	if bag.HasErrors() {
+		t.Fatalf("analyzer errors: %v", bag.Err())
+	}
+	gen := NewGenerator(diagnostic.NewSourceMap(), res)
+	mod, _ := res.Modules.Get("dsp_buf")
+	unit := gen.GenerateModule(mod, false)
+
+	if !strings.Contains(unit.Header, "typedef struct { float *ptr; int64_t len; } _ow_cslice_f32;") {
+		t.Errorf("missing _ow_cslice_f32 typedef in header:\n%s", unit.Header)
+	}
+	checks := []string{
+		"void _ow_dsp_buf_process_block(_ow_dsp_buf_FilterState * state, _ow_cslice_f32 buf)",
+		"((buf).len)",
+		"float x = ((buf).ptr[(i)]);",
+		"(buf).ptr[(i)] = ((x * state->a0) + 0.25f);",
+		"state->z1 = ((buf).ptr[(i)]);",
+		"return (_ow_cslice_f32){ .ptr = (float *)(raw), .len = (int64_t)(n) };",
+	}
+	for _, want := range checks {
+		if !strings.Contains(unit.Source, want) {
+			t.Errorf("missing %q in generated source:\n%s", want, unit.Source)
+		}
+	}
+}
+

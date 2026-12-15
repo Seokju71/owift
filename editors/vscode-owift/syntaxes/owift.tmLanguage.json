@@ -56,7 +56,7 @@
       "patterns": [
         {
           "name": "storage.modifier.attribute.owift",
-          "match": "@(objc|noarc|cPtr|cStr|cFn|sel)\\b"
+          "match": "@(objc|noarc|cPtr|cSlice|cStr|cFn|sel)\\b"
         }
       ]
     },
@@ -92,7 +92,7 @@
         },
         {
           "name": "keyword.declaration.owift",
-          "match": "\\b(func|let|var|class|object|protocol|enum|case|mutating|override|weak|unowned)\\b"
+          "match": "\\b(func|let|var|class|object|protocol|enum|case|mutating|inout|override|weak|unowned)\\b"
         },
         {
           "name": "keyword.operator.word.owift",

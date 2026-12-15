@@ -293,7 +293,7 @@ func (l *Lexer) scanAtKeyword(noSpace bool) token.Token {
 	l.diags.ErrorWithHint(
 		startPos,
 		fmt.Sprintf("unknown '@%s' directive", name),
-		"supported '@' directives are @objc, @noarc, @cPtr, @cStr, @cFn",
+		"supported '@' directives are @objc, @noarc, @cPtr, @cSlice, @cStr, @cFn",
 	)
 	return token.Token{
 		Kind:          token.ILLEGAL,
@@ -729,6 +729,9 @@ func (l *Lexer) scanOperatorOrPunct(noSpace bool) token.Token {
 		if l.peek() == '&' {
 			l.advance()
 			return makeTok(token.AND_AND, "&&")
+		}
+		if isIdentStart(l.peek()) {
+			return makeTok(token.AMP, "&")
 		}
 		l.diags.ErrorWithHint(startPos, "C bitwise operator '&' is not allowed", "use keyword 'bitand' instead")
 		return makeTok(token.ILLEGAL, "&")

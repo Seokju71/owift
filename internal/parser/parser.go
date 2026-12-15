@@ -448,13 +448,19 @@ func (p *Parser) parseParamList() []ast.Param {
 			name = second.Literal
 		}
 		p.expect(token.COLON)
+		isInout := false
+		if p.cur().Kind == token.INOUT {
+			isInout = true
+			p.advance()
+		}
 		typ := p.parseType()
 		params = append(params, ast.Param{
-			Pos:   paramPos,
-			IsVar: isVar,
-			Label: label,
-			Name:  name,
-			Type:  typ,
+			Pos:     paramPos,
+			IsVar:   isVar,
+			IsInout: isInout,
+			Label:   label,
+			Name:    name,
+			Type:    typ,
 		})
 		if p.cur().Kind == token.COMMA {
 			p.advance()
@@ -804,6 +810,13 @@ func (p *Parser) parsePrimaryType() ast.TypeExpr {
 	case token.AT_CPTR, token.AT_CSTR:
 		tok := p.advance()
 		return &ast.NamedType{Pos: tok.Pos, Name: tok.Literal}
+
+	case token.AT_CSLICE:
+		start := p.advance()
+		p.expect(token.LT)
+		elem := p.parseType()
+		p.expect(token.GT)
+		return &ast.CSliceType{Pos: start.Pos, Elem: elem}
 
 	case token.AT_CFN:
 		start := p.advance()
@@ -1188,7 +1201,7 @@ func (p *Parser) parseExpr(minPrec int) ast.Expr {
 func (p *Parser) parsePrefixExpr() ast.Expr {
 	tok := p.cur()
 	switch tok.Kind {
-	case token.MINUS, token.PLUS, token.BANG, token.BITNOT:
+	case token.MINUS, token.PLUS, token.BANG, token.BITNOT, token.AMP:
 		op := p.advance()
 		operand := p.parseExpr(precUnary - 1) // right-associative unary
 		return &ast.UnaryExpr{Pos: op.Pos, Op: op.Kind, Operand: operand}
@@ -1219,6 +1232,36 @@ func (p *Parser) parsePrefixExpr() ast.Expr {
 
 	case token.STRING_START:
 		return p.parseInterpString()
+
+	case token.AT_CSLICE:
+		start := p.advance()
+		p.expect(token.LT)
+		elem := p.parseType()
+		p.expect(token.GT)
+		args := p.parseCallArgs()
+		var ptrExpr, countExpr ast.Expr
+		for i, a := range args {
+			switch a.Label {
+			case "ptr":
+				ptrExpr = a.Value
+			case "count", "len":
+				countExpr = a.Value
+			case "":
+				if i == 0 && ptrExpr == nil {
+					ptrExpr = a.Value
+				} else if countExpr == nil {
+					countExpr = a.Value
+				}
+			}
+		}
+		if ptrExpr == nil || countExpr == nil {
+			p.diags.ErrorWithHint(
+				start.Pos,
+				"@cSlice initializer requires ptr and count arguments",
+				"use @cSlice<T>(ptr: rawPtr, count: len) or @cSlice<T>(rawPtr, len)",
+			)
+		}
+		return &ast.CSliceInitExpr{Pos: start.Pos, Elem: elem, Ptr: ptrExpr, Count: countExpr}
 
 	case token.SELF:
 		p.advance()
@@ -1474,9 +1517,11 @@ func (p *Parser) parseDictLit() *ast.DictLit {
 	return lit
 }
 
-func (p *Parser) parseCallExpr(callee ast.Expr) *ast.CallExpr {
-	openTok := p.advance() // '('
-	call := &ast.CallExpr{Pos: openTok.Pos, Callee: callee}
+func (p *Parser) parseCallArgs() []ast.CallArg {
+	var args []ast.CallArg
+	if _, ok := p.expect(token.LPAREN); !ok {
+		return args
+	}
 	for p.cur().Kind != token.RPAREN && p.cur().Kind != token.EOF {
 		argPos := p.cur().Pos
 		label := ""
@@ -1485,7 +1530,7 @@ func (p *Parser) parseCallExpr(callee ast.Expr) *ast.CallExpr {
 			p.advance() // ':'
 		}
 		val := p.parseExpr(precNone)
-		call.Args = append(call.Args, ast.CallArg{Pos: argPos, Label: label, Value: val})
+		args = append(args, ast.CallArg{Pos: argPos, Label: label, Value: val})
 		if p.cur().Kind == token.COMMA {
 			p.advance()
 		} else {
@@ -1493,7 +1538,12 @@ func (p *Parser) parseCallExpr(callee ast.Expr) *ast.CallExpr {
 		}
 	}
 	p.expect(token.RPAREN)
-	return call
+	return args
+}
+
+func (p *Parser) parseCallExpr(callee ast.Expr) *ast.CallExpr {
+	openPos := p.cur().Pos
+	return &ast.CallExpr{Pos: openPos, Callee: callee, Args: p.parseCallArgs()}
 }
 
 func (p *Parser) parseIndexExpr(obj ast.Expr) *ast.IndexExpr {

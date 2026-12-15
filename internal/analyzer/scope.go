@@ -30,6 +30,7 @@ type Symbol struct {
 	Exported bool
 	NoARC    bool
 	IsLet    bool
+	IsInout  bool
 	Type     ast.TypeExpr
 	Decl     ast.Decl
 	Pos      token.Pos

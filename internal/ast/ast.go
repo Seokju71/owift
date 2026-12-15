@@ -47,11 +47,12 @@ func (f *File) Span() token.Pos {
 // --- Parameters & Auxiliary Structs ---
 
 type Param struct {
-	Pos   token.Pos
-	IsVar bool   // true for mutable collection parameter `var arr: [T]`
-	Label string // optional external label (empty if none, "_" if omitted)
-	Name  string
-	Type  TypeExpr
+	Pos     token.Pos
+	IsVar   bool   // true for mutable collection parameter `var arr: [T]`
+	IsInout bool   // true for pass-by-pointer parameter `state: inout FilterState`
+	Label   string // optional external label (empty if none, "_" if omitted)
+	Name    string
+	Type    TypeExpr
 }
 
 type EnumCase struct {
@@ -249,6 +250,14 @@ type ArrayType struct {
 
 func (t *ArrayType) Span() token.Pos { return t.Pos }
 func (t *ArrayType) typeNode()       {}
+
+type CSliceType struct {
+	Pos  token.Pos
+	Elem TypeExpr
+}
+
+func (t *CSliceType) Span() token.Pos { return t.Pos }
+func (t *CSliceType) typeNode()       {}
 
 type DictType struct {
 	Pos   token.Pos
@@ -520,6 +529,16 @@ type ArrayLit struct {
 
 func (e *ArrayLit) Span() token.Pos { return e.Pos }
 func (e *ArrayLit) exprNode()       {}
+
+type CSliceInitExpr struct {
+	Pos   token.Pos
+	Elem  TypeExpr
+	Ptr   Expr
+	Count Expr
+}
+
+func (e *CSliceInitExpr) Span() token.Pos { return e.Pos }
+func (e *CSliceInitExpr) exprNode()       {}
 
 type DictLit struct {
 	Pos       token.Pos

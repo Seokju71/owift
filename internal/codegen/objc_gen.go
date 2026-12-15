@@ -30,9 +30,12 @@ type Generator struct {
 	Frameworks   []string
 	tupleDefs    *util.OrderedMap[string, *ast.TupleType]
 	optDefs      *util.OrderedMap[string, ast.TypeExpr]
+	csliceDefs   *util.OrderedMap[string, ast.TypeExpr]
 	deferCounter int
 	curRetCType   string
+	curRetType    ast.TypeExpr
 	blockVars     map[string]bool
+	inoutVars     map[string]bool
 	inCMain       bool
 	inMutatingObj bool
 }
@@ -48,8 +51,9 @@ func NewGenerator(sm *diagnostic.SourceMap, analysis *analyzer.Result) *Generato
 		sm:        sm,
 		analysis:  analysis,
 		Bridge:    reg,
-		tupleDefs: util.NewOrderedMap[string, *ast.TupleType](),
-		optDefs:   util.NewOrderedMap[string, ast.TypeExpr](),
+		tupleDefs:  util.NewOrderedMap[string, *ast.TupleType](),
+		optDefs:    util.NewOrderedMap[string, ast.TypeExpr](),
+		csliceDefs: util.NewOrderedMap[string, ast.TypeExpr](),
 	}
 }
 
@@ -95,6 +99,7 @@ func (w *lineWriter) String() string {
 func (g *Generator) GenerateModule(mod *analyzer.ModuleInfo, isEntry bool) *GeneratedUnit {
 	g.tupleDefs = util.NewOrderedMap[string, *ast.TupleType]()
 	g.optDefs = util.NewOrderedMap[string, ast.TypeExpr]()
+	g.csliceDefs = util.NewOrderedMap[string, ast.TypeExpr]()
 	g.deferCounter = 0
 
 	// Pre-scan module for tuple and value-optional types so typedefs are emitted in .h
@@ -151,6 +156,12 @@ func (g *Generator) GenerateModule(mod *analyzer.ModuleInfo, isEntry bool) *Gene
 		return true
 	})
 
+	// Emit non-owning C slice view structs
+	g.csliceDefs.Range(func(name string, elem ast.TypeExpr) bool {
+		h.writeln(fmt.Sprintf("typedef struct { %s *ptr; int64_t len; } %s;", g.cType(mod, elem), name))
+		return true
+	})
+
 	// Emit tuple C structs (_0, _1, ... with __strong for ARC fields)
 	g.tupleDefs.Range(func(name string, tt *ast.TupleType) bool {
 		h.writeln("typedef struct {")
@@ -160,7 +171,7 @@ func (g *Generator) GenerateModule(mod *analyzer.ModuleInfo, isEntry bool) *Gene
 		h.writeln(fmt.Sprintf("} %s;", name))
 		return true
 	})
-	if g.optDefs.Len() > 0 || g.tupleDefs.Len() > 0 {
+	if g.optDefs.Len() > 0 || g.csliceDefs.Len() > 0 || g.tupleDefs.Len() > 0 {
 		h.writeln("")
 	}
 
@@ -271,6 +282,9 @@ func (g *Generator) collectSyntheticTypes(mod *analyzer.ModuleInfo) {
 			}
 		case *ast.ArrayType:
 			visitType(n.Elem)
+		case *ast.CSliceType:
+			visitType(n.Elem)
+			g.csliceDefs.Set(analyzer.CSliceStructName(n.Elem, mod.Name), n.Elem)
 		case *ast.DictType:
 			visitType(n.Key)
 			visitType(n.Value)
@@ -282,6 +296,42 @@ func (g *Generator) collectSyntheticTypes(mod *analyzer.ModuleInfo) {
 		}
 	}
 
+	var visitExpr func(e ast.Expr)
+	visitExpr = func(e ast.Expr) {
+		if e == nil {
+			return
+		}
+		switch n := e.(type) {
+		case *ast.CSliceInitExpr:
+			visitType(n.Elem)
+			g.csliceDefs.Set(analyzer.CSliceStructName(n.Elem, mod.Name), n.Elem)
+			visitExpr(n.Ptr)
+			visitExpr(n.Count)
+		case *ast.UnaryExpr:
+			visitExpr(n.Operand)
+		case *ast.BinaryExpr:
+			visitExpr(n.Left)
+			visitExpr(n.Right)
+		case *ast.CastExpr:
+			visitType(n.Type)
+			visitExpr(n.Expr)
+		case *ast.CallExpr:
+			visitExpr(n.Callee)
+			for _, a := range n.Args {
+				visitExpr(a.Value)
+			}
+		case *ast.TupleExpr:
+			for _, el := range n.Elems {
+				visitExpr(el)
+			}
+		case *ast.MemberExpr:
+			visitExpr(n.Object)
+		case *ast.IndexExpr:
+			visitExpr(n.Object)
+			visitExpr(n.Index)
+		}
+	}
+
 	var visitStmt func(s ast.Stmt)
 	visitStmt = func(s ast.Stmt) {
 		if s == nil {
@@ -290,6 +340,14 @@ func (g *Generator) collectSyntheticTypes(mod *analyzer.ModuleInfo) {
 		switch n := s.(type) {
 		case *ast.VarDecl:
 			visitType(n.Type)
+			visitExpr(n.Init)
+		case *ast.AssignStmt:
+			visitExpr(n.Target)
+			visitExpr(n.Value)
+		case *ast.ExprStmt:
+			visitExpr(n.Expr)
+		case *ast.ReturnStmt:
+			visitExpr(n.Value)
 		case *ast.BlockStmt:
 			for _, st := range n.Stmts {
 				visitStmt(st)
@@ -553,31 +611,45 @@ func (g *Generator) emitImplDecl(m *lineWriter, mod *analyzer.ModuleInfo, d ast.
 	case *ast.FuncDecl:
 		isStatic := !n.Exported
 		g.curRetCType = g.cType(mod, n.ReturnType)
+		g.curRetType = n.ReturnType
 		m.writelnMapped(n.Pos, diagnostic.OriginInternalBug, g.funcSignature(mod, n, isStatic)+" {")
 		localTypes := make(map[string]ast.TypeExpr)
+		g.inoutVars = make(map[string]bool)
 		for _, p := range n.Params {
 			localTypes[p.Name] = p.Type
+			if p.IsInout {
+				g.inoutVars[p.Name] = true
+			}
 		}
 		g.blockVars = collectClosureMutatedVars(n.Body)
 		g.emitBlockStmts(m, mod, n.Body, "    ", localTypes)
 		g.blockVars = nil
+		g.inoutVars = nil
 		m.writeln("}")
 		m.writeln("")
 		g.curRetCType = ""
+		g.curRetType = nil
 
 	case *ast.ObjectDecl:
 		for _, mem := range n.Members {
 			if fn, ok := mem.(*ast.FuncDecl); ok {
 				isStatic := !n.Exported || !fn.Exported
+				g.curRetType = fn.ReturnType
 				m.writelnMapped(fn.Pos, diagnostic.OriginInternalBug, g.objectMethodSignature(mod, n.Name, fn, isStatic)+" {")
 				localTypes := make(map[string]ast.TypeExpr)
 				localTypes["self"] = &ast.NamedType{Name: n.Name}
+				g.inoutVars = make(map[string]bool)
 				for _, p := range fn.Params {
 					localTypes[p.Name] = p.Type
+					if p.IsInout {
+						g.inoutVars[p.Name] = true
+					}
 				}
 				g.inMutatingObj = fn.Mutating
 				g.emitBlockStmts(m, mod, fn.Body, "    ", localTypes)
 				g.inMutatingObj = false
+				g.inoutVars = nil
+				g.curRetType = nil
 				m.writeln("}")
 				m.writeln("")
 			}
@@ -589,13 +661,20 @@ func (g *Generator) emitImplDecl(m *lineWriter, mod *analyzer.ModuleInfo, d ast.
 		for _, mem := range n.Members {
 			switch mm := mem.(type) {
 			case *ast.FuncDecl:
+				g.curRetType = mm.ReturnType
 				m.writelnMapped(mm.Pos, diagnostic.OriginInternalBug, g.objcMethodHeader(mod, mm)+" {")
 				localTypes := make(map[string]ast.TypeExpr)
 				localTypes["self"] = &ast.NamedType{Name: n.Name}
+				g.inoutVars = make(map[string]bool)
 				for _, p := range mm.Params {
 					localTypes[p.Name] = p.Type
+					if p.IsInout {
+						g.inoutVars[p.Name] = true
+					}
 				}
 				g.emitBlockStmts(m, mod, mm.Body, "    ", localTypes)
+				g.inoutVars = nil
+				g.curRetType = nil
 				m.writeln("}")
 			case *ast.DeinitDecl:
 				m.writelnMapped(mm.Pos, diagnostic.OriginInternalBug, "- (void)dealloc {")
@@ -667,7 +746,7 @@ func (g *Generator) emitStmt(w *lineWriter, mod *analyzer.ModuleInfo, stmt ast.S
 		}
 
 		if s.Init != nil {
-			initCode := g.emitExpr(mod, s.Init, localTypes)
+			initCode := g.emitExprExpected(mod, s.Init, s.Type, localTypes)
 			if isMutArr {
 				if al, ok := s.Init.(*ast.ArrayLit); ok && len(al.Elems) == 0 {
 					initCode = "[NSMutableArray array]"
@@ -705,8 +784,15 @@ func (g *Generator) emitStmt(w *lineWriter, mod *analyzer.ModuleInfo, stmt ast.S
 		if idxExpr, ok := s.Target.(*ast.IndexExpr); ok {
 			objCode := g.emitExpr(mod, idxExpr.Object, localTypes)
 			idxCode := g.emitExpr(mod, idxExpr.Index, localTypes)
-			valCode := g.emitExpr(mod, s.Value, localTypes)
 			objT := g.inferExprType(mod, idxExpr.Object, localTypes)
+
+			if csT, isCSlice := objT.(*ast.CSliceType); isCSlice {
+				valCode := g.emitExprExpected(mod, s.Value, csT.Elem, localTypes)
+				w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s(%s).ptr[(%s)] %s %s;", indent, objCode, idxCode, s.Op.String(), valCode))
+				return
+			}
+
+			valCode := g.emitExpr(mod, s.Value, localTypes)
 
 			var finalVal string
 			if s.Op == token.ASSIGN {
@@ -728,7 +814,8 @@ func (g *Generator) emitStmt(w *lineWriter, mod *analyzer.ModuleInfo, stmt ast.S
 				w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s%s = %s;", indent, rawLHS, finalVal))
 			}
 		} else {
-			w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s%s %s %s;", indent, g.emitExpr(mod, s.Target, localTypes), s.Op.String(), g.emitExpr(mod, s.Value, localTypes)))
+			targetT := g.inferExprType(mod, s.Target, localTypes)
+			w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s%s %s %s;", indent, g.emitExpr(mod, s.Target, localTypes), s.Op.String(), g.emitExprExpected(mod, s.Value, targetT, localTypes)))
 		}
 
 	case *ast.ExprStmt:
@@ -737,9 +824,9 @@ func (g *Generator) emitStmt(w *lineWriter, mod *analyzer.ModuleInfo, stmt ast.S
 	case *ast.ReturnStmt:
 		if s.Value != nil {
 			if tup, ok := s.Value.(*ast.TupleExpr); ok && g.curRetCType != "" {
-				w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%sreturn (%s)%s;", indent, g.curRetCType, g.emitExpr(mod, tup, localTypes)))
+				w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%sreturn (%s)%s;", indent, g.curRetCType, g.emitExprExpected(mod, tup, g.curRetType, localTypes)))
 			} else {
-				w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%sreturn %s;", indent, g.emitExpr(mod, s.Value, localTypes)))
+				w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%sreturn %s;", indent, g.emitExprExpected(mod, s.Value, g.curRetType, localTypes)))
 			}
 		} else {
 			if g.inCMain {
@@ -874,7 +961,83 @@ func (g *Generator) emitRawObjC(w *lineWriter, raw *ast.RawObjCStmt, indent stri
 	}
 }
 
+func isFloat32Type(t ast.TypeExpr) bool {
+	for t != nil {
+		if opt, ok := t.(*ast.OptionalType); ok {
+			t = opt.Inner
+			continue
+		}
+		break
+	}
+	nt, ok := t.(*ast.NamedType)
+	if !ok {
+		return false
+	}
+	if nt.Name == "f32" {
+		return true
+	}
+	if canon, ok := token.CanonicalSoftType(nt.Name); ok && canon == "f32" {
+		return true
+	}
+	return false
+}
+
+func (g *Generator) resolveCallParamTypes(mod *analyzer.ModuleInfo, callee ast.Expr, localTypes map[string]ast.TypeExpr) []ast.TypeExpr {
+	extractDeclParams := func(sym *analyzer.Symbol) []ast.TypeExpr {
+		if sym == nil {
+			return nil
+		}
+		switch d := sym.Decl.(type) {
+		case *ast.FuncDecl:
+			out := make([]ast.TypeExpr, len(d.Params))
+			for i, p := range d.Params {
+				out[i] = p.Type
+			}
+			return out
+		case *ast.ExternFuncDecl:
+			out := make([]ast.TypeExpr, len(d.Params))
+			for i, p := range d.Params {
+				out[i] = p.Type
+			}
+			return out
+		}
+		if ft, ok := sym.Type.(*ast.FuncType); ok {
+			return ft.Params
+		}
+		return nil
+	}
+
+	switch c := callee.(type) {
+	case *ast.IdentExpr:
+		if localTypes != nil {
+			if ft, ok := localTypes[c.Name].(*ast.FuncType); ok {
+				return ft.Params
+			}
+		}
+		if sym, ok := mod.Scope.Lookup(c.Name); ok {
+			return extractDeclParams(sym)
+		}
+	case *ast.MemberExpr:
+		if objID, ok := c.Object.(*ast.IdentExpr); ok && g.analysis != nil {
+			tModName := objID.Name
+			if resolved, isAlias := mod.Aliases[objID.Name]; isAlias {
+				tModName = resolved
+			}
+			if targetMod, ok := g.analysis.Modules.Get(tModName); ok {
+				if sym, ok := targetMod.Scope.Lookup(c.Member); ok {
+					return extractDeclParams(sym)
+				}
+			}
+		}
+	}
+	return nil
+}
+
 func (g *Generator) emitExpr(mod *analyzer.ModuleInfo, expr ast.Expr, localTypes map[string]ast.TypeExpr) string {
+	return g.emitExprExpected(mod, expr, nil, localTypes)
+}
+
+func (g *Generator) emitExprExpected(mod *analyzer.ModuleInfo, expr ast.Expr, expected ast.TypeExpr, localTypes map[string]ast.TypeExpr) string {
 	if expr == nil {
 		return ""
 	}
@@ -882,7 +1045,11 @@ func (g *Generator) emitExpr(mod *analyzer.ModuleInfo, expr ast.Expr, localTypes
 	case *ast.IntLit:
 		return strings.ReplaceAll(e.Raw, "_", "")
 	case *ast.FloatLit:
-		return strings.ReplaceAll(e.Raw, "_", "")
+		lit := strings.ReplaceAll(e.Raw, "_", "")
+		if isFloat32Type(expected) && !strings.HasSuffix(lit, "f") && !strings.HasSuffix(lit, "F") {
+			return lit + "f"
+		}
+		return lit
 	case *ast.BoolLit:
 		if e.Value {
 			return "YES"
@@ -900,6 +1067,9 @@ func (g *Generator) emitExpr(mod *analyzer.ModuleInfo, expr ast.Expr, localTypes
 		}
 		return "self"
 	case *ast.IdentExpr:
+		if g.inoutVars != nil && g.inoutVars[e.Name] {
+			return fmt.Sprintf("(*%s)", SafeLocalIdent(e.Name))
+		}
 		if localTypes != nil {
 			if _, isLocal := localTypes[e.Name]; isLocal {
 				return SafeLocalIdent(e.Name)
@@ -920,15 +1090,41 @@ func (g *Generator) emitExpr(mod *analyzer.ModuleInfo, expr ast.Expr, localTypes
 		return fmt.Sprintf("@selector(%s)", e.Name)
 
 	case *ast.UnaryExpr:
+		if e.Op == token.AMP {
+			if id, ok := e.Operand.(*ast.IdentExpr); ok && g.inoutVars != nil && g.inoutVars[id.Name] {
+				return SafeLocalIdent(id.Name)
+			}
+			return fmt.Sprintf("(&(%s))", g.emitExpr(mod, e.Operand, localTypes))
+		}
 		op := e.Op.String()
 		if e.Op == token.BITNOT {
 			op = "~"
 		}
-		return fmt.Sprintf("(%s(%s))", op, g.emitExpr(mod, e.Operand, localTypes))
+		var opExpected ast.TypeExpr
+		if e.Op == token.MINUS || e.Op == token.PLUS {
+			opExpected = expected
+		}
+		return fmt.Sprintf("(%s(%s))", op, g.emitExprExpected(mod, e.Operand, opExpected, localTypes))
 
 	case *ast.BinaryExpr:
-		l := g.emitExpr(mod, e.Left, localTypes)
-		r := g.emitExpr(mod, e.Right, localTypes)
+		leftExpected := expected
+		rightExpected := expected
+		switch e.Op {
+		case token.EQ, token.NEQ, token.LT, token.LTE, token.GT, token.GTE:
+			// Comparison result is bool, so don't propagate outer expected type.
+			leftExpected = nil
+			rightExpected = nil
+		}
+		leftT := g.inferExprType(mod, e.Left, localTypes)
+		rightT := g.inferExprType(mod, e.Right, localTypes)
+		if isFloat32Type(leftT) {
+			rightExpected = leftT
+		}
+		if isFloat32Type(rightT) {
+			leftExpected = rightT
+		}
+		l := g.emitExprExpected(mod, e.Left, leftExpected, localTypes)
+		r := g.emitExprExpected(mod, e.Right, rightExpected, localTypes)
 		switch e.Op {
 		case token.BITAND:
 			return fmt.Sprintf("((%s) & (%s))", l, r)
@@ -977,7 +1173,7 @@ func (g *Generator) emitExpr(mod *analyzer.ModuleInfo, expr ast.Expr, localTypes
 		}
 
 	case *ast.CastExpr:
-		return fmt.Sprintf("((%s)(%s))", g.cType(mod, e.Type), g.emitExpr(mod, e.Expr, localTypes))
+		return fmt.Sprintf("((%s)(%s))", g.cType(mod, e.Type), g.emitExprExpected(mod, e.Expr, e.Type, localTypes))
 
 	case *ast.MemberExpr:
 		// Module alias or module-qualified symbol: `dsp.render` -> `_ow_audio_dsp_render`
@@ -997,9 +1193,20 @@ func (g *Generator) emitExpr(mod *analyzer.ModuleInfo, expr ast.Expr, localTypes
 			if _, isDict := objT.(*ast.DictType); isDict {
 				return fmt.Sprintf("((NSUInteger)[%s count])", g.emitExpr(mod, e.Object, localTypes))
 			}
+			if _, isCSlice := objT.(*ast.CSliceType); isCSlice {
+				return fmt.Sprintf("((%s).len)", g.emitExpr(mod, e.Object, localTypes))
+			}
+		}
+		if e.Member == "ptr" {
+			if _, isCSlice := g.inferExprType(mod, e.Object, localTypes).(*ast.CSliceType); isCSlice {
+				return fmt.Sprintf("((%s).ptr)", g.emitExpr(mod, e.Object, localTypes))
+			}
 		}
 		if se, ok := e.Object.(*ast.SelfExpr); ok && !se.IsSuper && g.inMutatingObj {
 			return fmt.Sprintf("self->%s", SafeLocalIdent(e.Member))
+		}
+		if id, ok := e.Object.(*ast.IdentExpr); ok && g.inoutVars != nil && g.inoutVars[id.Name] {
+			return fmt.Sprintf("%s->%s", SafeLocalIdent(id.Name), SafeLocalIdent(e.Member))
 		}
 		return fmt.Sprintf("%s.%s", g.emitExpr(mod, e.Object, localTypes), e.Member)
 
@@ -1130,13 +1337,21 @@ func (g *Generator) emitExpr(mod *analyzer.ModuleInfo, expr ast.Expr, localTypes
 			}
 		}
 		callee := g.emitExpr(mod, e.Callee, localTypes)
+		paramTypes := g.resolveCallParamTypes(mod, e.Callee, localTypes)
 		args := make([]string, len(e.Args))
 		for i, a := range e.Args {
-			args[i] = g.emitExpr(mod, a.Value, localTypes)
+			var pType ast.TypeExpr
+			if i < len(paramTypes) {
+				pType = paramTypes[i]
+			}
+			args[i] = g.emitExprExpected(mod, a.Value, pType, localTypes)
 		}
 		return fmt.Sprintf("%s(%s)", callee, strings.Join(args, ", "))
 
 	case *ast.IndexExpr:
+		if _, isCSlice := g.inferExprType(mod, e.Object, localTypes).(*ast.CSliceType); isCSlice {
+			return fmt.Sprintf("((%s).ptr[(%s)])", g.emitExpr(mod, e.Object, localTypes), g.emitExpr(mod, e.Index, localTypes))
+		}
 		raw := g.emitRawIndexAccess(mod, e, localTypes)
 		if elemT := g.indexedElemType(mod, e, localTypes); elemT != nil {
 			if unbox, isPrim := isBoxablePrimitive(elemT); isPrim {
@@ -1162,6 +1377,13 @@ func (g *Generator) emitExpr(mod *analyzer.ModuleInfo, expr ast.Expr, localTypes
 		}
 		return fmt.Sprintf("@[%s]", strings.Join(elems, ", "))
 
+	case *ast.CSliceInitExpr:
+		structName := analyzer.CSliceStructName(e.Elem, mod.Name)
+		elemCType := g.cType(mod, e.Elem)
+		ptrCode := g.emitExpr(mod, e.Ptr, localTypes)
+		countCode := g.emitExpr(mod, e.Count, localTypes)
+		return fmt.Sprintf("(%s){ .ptr = (%s *)(%s), .len = (int64_t)(%s) }", structName, elemCType, ptrCode, countCode)
+
 	case *ast.DictLit:
 		entries := make([]string, len(e.Entries))
 		for i, ent := range e.Entries {
@@ -1172,9 +1394,21 @@ func (g *Generator) emitExpr(mod *analyzer.ModuleInfo, expr ast.Expr, localTypes
 		return fmt.Sprintf("@{%s}", strings.Join(entries, ", "))
 
 	case *ast.TupleExpr:
+		var tupleExpected *ast.TupleType
+		if tt, ok := expected.(*ast.TupleType); ok {
+			tupleExpected = tt
+		} else if opt, ok := expected.(*ast.OptionalType); ok {
+			if tt, ok := opt.Inner.(*ast.TupleType); ok {
+				tupleExpected = tt
+			}
+		}
 		fields := make([]string, len(e.Elems))
 		for i, el := range e.Elems {
-			fields[i] = fmt.Sprintf("._%d = %s", i, g.emitExpr(mod, el, localTypes))
+			var elemExpected ast.TypeExpr
+			if tupleExpected != nil && i < len(tupleExpected.Elems) {
+				elemExpected = tupleExpected.Elems[i]
+			}
+			fields[i] = fmt.Sprintf("._%d = %s", i, g.emitExprExpected(mod, el, elemExpected, localTypes))
 		}
 		return fmt.Sprintf("{ %s }", strings.Join(fields, ", "))
 
@@ -1199,7 +1433,7 @@ func (g *Generator) emitExpr(mod *analyzer.ModuleInfo, expr ast.Expr, localTypes
 				if ret == "void" {
 					return fmt.Sprintf("^%s(%s) { %s; }", ret, paramStr, g.emitExpr(mod, es.Expr, closureTypes))
 				}
-				return fmt.Sprintf("^%s(%s) { return %s; }", ret, paramStr, g.emitExpr(mod, es.Expr, closureTypes))
+				return fmt.Sprintf("^%s(%s) { return %s; }", ret, paramStr, g.emitExprExpected(mod, es.Expr, e.ReturnType, closureTypes))
 			}
 		}
 		// Multi-statement closure body
@@ -1382,6 +1616,9 @@ func (g *Generator) customFormatSpecForType(t ast.TypeExpr, exprCode, rawFmt str
 
 func (g *Generator) paramCDecl(mod *analyzer.ModuleInfo, p ast.Param) string {
 	name := SafeLocalIdent(p.Name)
+	if p.IsInout {
+		return g.cType(mod, p.Type) + " * " + name
+	}
 	if p.IsVar {
 		if _, isArr := p.Type.(*ast.ArrayType); isArr {
 			return "NSMutableArray * " + name
@@ -1440,7 +1677,11 @@ func (g *Generator) objcMethodHeader(mod *analyzer.ModuleInfo, fn *ast.FuncDecl)
 		} else if label == "" {
 			label = p.Name
 		}
-		parts = append(parts, fmt.Sprintf("%s:(%s)%s", label, g.cType(mod, p.Type), SafeLocalIdent(p.Name)))
+		pCType := g.cType(mod, p.Type)
+		if p.IsInout {
+			pCType += " *"
+		}
+		parts = append(parts, fmt.Sprintf("%s:(%s)%s", label, pCType, SafeLocalIdent(p.Name)))
 	}
 	return fmt.Sprintf("- (%s)%s", ret, strings.Join(parts, " "))
 }
@@ -1547,6 +1788,9 @@ func (g *Generator) cType(mod *analyzer.ModuleInfo, t ast.TypeExpr) string {
 	case *ast.ArrayType:
 		return "NSArray *" // Type erasure (never NSArray<T>*)
 
+	case *ast.CSliceType:
+		return analyzer.CSliceStructName(n.Elem, mod.Name)
+
 	case *ast.DictType:
 		return "NSDictionary *" // Type erasure (never NSDictionary<K,V>*)
 
@@ -1580,6 +1824,9 @@ func (g *Generator) cStructFieldType(mod *analyzer.ModuleInfo, t ast.TypeExpr) s
 }
 
 func (g *Generator) isValueType(mod *analyzer.ModuleInfo, t ast.TypeExpr) bool {
+	if _, isCSlice := t.(*ast.CSliceType); isCSlice {
+		return true
+	}
 	nt, ok := t.(*ast.NamedType)
 	if !ok {
 		return false
@@ -1752,14 +1999,23 @@ func (g *Generator) emitObjectInitCall(mod *analyzer.ModuleInfo, objMod string, 
 		return fmt.Sprintf("(%s){ 0 }", mangled)
 	}
 	var fieldNames []string
+	fieldTypes := make(map[string]ast.TypeExpr)
 	for _, m := range obj.Members {
 		if vd, ok := m.(*ast.VarDecl); ok {
-			fieldNames = append(fieldNames, SafeLocalIdent(vd.Name))
+			safeName := SafeLocalIdent(vd.Name)
+			fieldNames = append(fieldNames, safeName)
+			fieldTypes[safeName] = vd.Type
 		}
 	}
 	var inits []string
 	for i, a := range args {
-		val := g.emitExpr(mod, a.Value, localTypes)
+		var fType ast.TypeExpr
+		if a.Label != "" {
+			fType = fieldTypes[SafeLocalIdent(a.Label)]
+		} else if i < len(fieldNames) {
+			fType = fieldTypes[fieldNames[i]]
+		}
+		val := g.emitExprExpected(mod, a.Value, fType, localTypes)
 		if a.Label != "" {
 			inits = append(inits, fmt.Sprintf(".%s = %s", SafeLocalIdent(a.Label), val))
 		} else if i < len(fieldNames) {
@@ -1789,16 +2045,22 @@ func (g *Generator) emitObjectMethodCall(mod *analyzer.ModuleInfo, obj ast.Expr,
 
 	recv := g.emitExpr(mod, obj, localTypes)
 	_, isSelf := obj.(*ast.SelfExpr)
+	objID, isObjID := obj.(*ast.IdentExpr)
+	isInoutObj := isObjID && g.inoutVars != nil && g.inoutVars[objID.Name]
 	var selfArg string
 	if targetFn.Mutating {
 		if isSelf && g.inMutatingObj {
 			selfArg = "self"
+		} else if isInoutObj {
+			selfArg = SafeLocalIdent(objID.Name)
 		} else {
 			selfArg = fmt.Sprintf("&(%s)", recv)
 		}
 	} else {
 		if isSelf && g.inMutatingObj {
 			selfArg = "(*self)"
+		} else if isInoutObj {
+			selfArg = fmt.Sprintf("(*%s)", SafeLocalIdent(objID.Name))
 		} else {
 			selfArg = recv
 		}
@@ -1806,8 +2068,12 @@ func (g *Generator) emitObjectMethodCall(mod *analyzer.ModuleInfo, obj ast.Expr,
 
 	callArgs := make([]string, 0, 1+len(args))
 	callArgs = append(callArgs, selfArg)
-	for _, a := range args {
-		callArgs = append(callArgs, g.emitExpr(mod, a.Value, localTypes))
+	for i, a := range args {
+		var pType ast.TypeExpr
+		if i < len(targetFn.Params) {
+			pType = targetFn.Params[i].Type
+		}
+		callArgs = append(callArgs, g.emitExprExpected(mod, a.Value, pType, localTypes))
 	}
 	fnSym := fmt.Sprintf("%s_%s", MangleSymbol(objMod, objDecl.Name), method)
 	return fmt.Sprintf("%s(%s)", fnSym, strings.Join(callArgs, ", ")), true
@@ -2166,6 +2432,8 @@ func (g *Generator) indexedElemType(mod *analyzer.ModuleInfo, idx *ast.IndexExpr
 	switch ct := objT.(type) {
 	case *ast.ArrayType:
 		return ct.Elem
+	case *ast.CSliceType:
+		return ct.Elem
 	case *ast.DictType:
 		return ct.Value
 	}
@@ -2346,6 +2614,8 @@ func (g *Generator) inferExprType(mod *analyzer.ModuleInfo, expr ast.Expr, local
 				return t
 			}
 		}
+	case *ast.CSliceInitExpr:
+		return &ast.CSliceType{Pos: e.Pos, Elem: e.Elem}
 	case *ast.IndexExpr:
 		return g.indexedElemType(mod, e, localTypes)
 	case *ast.MemberExpr:
@@ -2356,6 +2626,14 @@ func (g *Generator) inferExprType(mod *analyzer.ModuleInfo, expr ast.Expr, local
 			}
 			if _, isDict := objT.(*ast.DictType); isDict {
 				return &ast.NamedType{Name: "usize"}
+			}
+			if _, isCSlice := objT.(*ast.CSliceType); isCSlice {
+				return &ast.NamedType{Name: "i64"}
+			}
+		}
+		if e.Member == "ptr" {
+			if _, isCSlice := g.inferExprType(mod, e.Object, localTypes).(*ast.CSliceType); isCSlice {
+				return &ast.NamedType{Name: "@cPtr"}
 			}
 		}
 		objT := g.inferExprType(mod, e.Object, localTypes)

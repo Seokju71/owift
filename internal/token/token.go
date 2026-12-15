@@ -40,6 +40,7 @@ const (
 	GT          // >
 	GTE         // >=
 	AND_AND     // &&
+	AMP         // & (unary inout address-of)
 	OR_OR       // ||
 	BANG        // !
 	QUESTION    // ?
@@ -62,8 +63,9 @@ const (
 	// @ low-level namespace tokens
 	AT_OBJC  // @objc
 	AT_NOARC // @noarc
-	AT_CPTR  // @cPtr
-	AT_CSTR  // @cStr
+	AT_CPTR   // @cPtr
+	AT_CSLICE // @cSlice
+	AT_CSTR   // @cStr
 	AT_CFN   // @cFn
 	AT_SEL   // @sel
 
@@ -77,6 +79,7 @@ const (
 	ENUM
 	CASE
 	MUTATING
+	INOUT
 	OVERRIDE
 	DEFER
 	EXTERN
@@ -137,6 +140,7 @@ var kindNames = map[Kind]string{
 	GT:           ">",
 	GTE:          ">=",
 	AND_AND:      "&&",
+	AMP:          "&",
 	OR_OR:        "||",
 	BANG:         "!",
 	QUESTION:     "?",
@@ -158,6 +162,7 @@ var kindNames = map[Kind]string{
 	AT_OBJC:      "@objc",
 	AT_NOARC:     "@noarc",
 	AT_CPTR:      "@cPtr",
+	AT_CSLICE:    "@cSlice",
 	AT_CSTR:      "@cStr",
 	AT_CFN:       "@cFn",
 	AT_SEL:       "@sel",
@@ -170,6 +175,7 @@ var kindNames = map[Kind]string{
 	ENUM:         "enum",
 	CASE:         "case",
 	MUTATING:     "mutating",
+	INOUT:        "inout",
 	OVERRIDE:     "override",
 	DEFER:        "defer",
 	EXTERN:       "extern",
@@ -216,6 +222,7 @@ var keywords = map[string]Kind{
 	"enum":     ENUM,
 	"case":     CASE,
 	"mutating": MUTATING,
+	"inout":    INOUT,
 	"override": OVERRIDE,
 	"defer":    DEFER,
 	"extern":   EXTERN,
@@ -248,8 +255,9 @@ var keywords = map[string]Kind{
 var atKeywords = map[string]Kind{
 	"objc":  AT_OBJC,
 	"noarc": AT_NOARC,
-	"cPtr":  AT_CPTR,
-	"cStr":  AT_CSTR,
+	"cPtr":   AT_CPTR,
+	"cSlice": AT_CSLICE,
+	"cStr":   AT_CSTR,
 	"cFn":   AT_CFN,
 	"sel":   AT_SEL,
 }

@@ -290,6 +290,11 @@ func (c *Checker) checkFuncDecl(mod *ModuleInfo, fn *ast.FuncDecl, inObject bool
 			}
 		}
 	}
+	for _, p := range fn.Params {
+		if cs, ok := p.Type.(*ast.CSliceType); ok && c.typeContainsARC(mod, cs.Elem) {
+			c.diags.Errorf(p.Pos, "@cSlice element type cannot contain ARC objects")
+		}
+	}
 	if fn.Body == nil {
 		return
 	}
@@ -298,7 +303,7 @@ func (c *Checker) checkFuncDecl(mod *ModuleInfo, fn *ast.FuncDecl, inObject bool
 		if _, isAlias := mod.Aliases[p.Name]; isAlias {
 			c.diags.Errorf(p.Pos, "name '%s' conflicts with module alias '%s'", p.Name, p.Name)
 		}
-		ss.Current().Define(&Symbol{Name: p.Name, Kind: SymVar, IsLet: !p.IsVar, Type: p.Type, Pos: p.Pos})
+		ss.Current().Define(&Symbol{Name: p.Name, Kind: SymVar, IsLet: !p.IsVar && !p.IsInout, IsInout: p.IsInout, Type: p.Type, Pos: p.Pos})
 	}
 	c.checkBlock(mod, fn.Body, inObject, inNoARC, ss)
 }
@@ -455,6 +460,12 @@ func (c *Checker) checkExpr(mod *ModuleInfo, expr ast.Expr, inObject, inNoARC bo
 		for _, el := range e.Elems {
 			c.checkExpr(mod, el, inObject, inNoARC, ss)
 		}
+	case *ast.CSliceInitExpr:
+		if c.typeContainsARC(mod, e.Elem) {
+			c.diags.Errorf(e.Pos, "@cSlice element type cannot contain ARC objects")
+		}
+		c.checkExpr(mod, e.Ptr, inObject, inNoARC, ss)
+		c.checkExpr(mod, e.Count, inObject, inNoARC, ss)
 	case *ast.DictLit:
 		if inObject || inNoARC {
 			c.diags.Errorf(e.Pos, "dictionary literal (heap/ARC allocation) is forbidden inside %s", ctx)
@@ -467,8 +478,12 @@ func (c *Checker) checkExpr(mod *ModuleInfo, expr ast.Expr, inObject, inNoARC bo
 		if inNoARC {
 			c.diags.Errorf(e.Pos, "closure is forbidden inside @noarc function")
 		}
+		c.checkClosureNoInoutCapture(e.Body, ss)
 		c.checkBlock(mod, e.Body, inObject, inNoARC, ss)
 	case *ast.UnaryExpr:
+		if e.Op == token.AMP {
+			c.checkInoutOperand(mod, e.Pos, e.Operand, ss)
+		}
 		c.checkExpr(mod, e.Operand, inObject, inNoARC, ss)
 	case *ast.BinaryExpr:
 		c.checkExpr(mod, e.Left, inObject, inNoARC, ss)
@@ -609,9 +624,228 @@ func (c *Checker) checkCallExpr(mod *ModuleInfo, call *ast.CallExpr, inObject, i
 		}
 	}
 
+	c.checkInoutCallArgs(mod, call)
+
 	c.checkExpr(mod, call.Callee, inObject, inNoARC, ss)
 	for _, arg := range call.Args {
 		c.checkExpr(mod, arg.Value, inObject, inNoARC, ss)
+	}
+}
+
+func (c *Checker) checkInoutOperand(mod *ModuleInfo, pos token.Pos, operand ast.Expr, ss *ScopeStack) {
+	switch op := operand.(type) {
+	case *ast.IdentExpr:
+		if sym, ok := ss.Current().Lookup(op.Name); ok {
+			if sym.IsLet {
+				c.diags.ErrorWithHint(
+					pos,
+					fmt.Sprintf("cannot pass immutable value '%s' as inout argument", op.Name),
+					"declare it with 'var' instead of 'let'",
+				)
+			}
+			return
+		}
+		if sym, ok := mod.Scope.Lookup(op.Name); ok && sym.Kind == SymVar && sym.IsLet {
+			c.diags.ErrorWithHint(
+				pos,
+				fmt.Sprintf("cannot pass immutable value '%s' as inout argument", op.Name),
+				"declare it with 'var' instead of 'let'",
+			)
+		}
+	case *ast.MemberExpr:
+		// Check root receiver of field chain (e.g. &state.sub)
+		root := op.Object
+		for {
+			if m, ok := root.(*ast.MemberExpr); ok {
+				root = m.Object
+			} else {
+				break
+			}
+		}
+		if id, ok := root.(*ast.IdentExpr); ok {
+			if sym, ok := ss.Current().Lookup(id.Name); ok && sym.IsLet {
+				c.diags.ErrorWithHint(
+					pos,
+					fmt.Sprintf("cannot pass field of immutable value '%s' as inout argument", id.Name),
+					"declare it with 'var' instead of 'let'",
+				)
+			}
+		}
+	default:
+		c.diags.Errorf(pos, "inout '&' operand must be a mutable variable or field")
+	}
+}
+
+func (c *Checker) checkInoutCallArgs(mod *ModuleInfo, call *ast.CallExpr) {
+	var targetFn *ast.FuncDecl
+	switch cal := call.Callee.(type) {
+	case *ast.IdentExpr:
+		if sym, ok := mod.Scope.Lookup(cal.Name); ok {
+			if fn, ok := sym.Decl.(*ast.FuncDecl); ok {
+				targetFn = fn
+			}
+		}
+	case *ast.MemberExpr:
+		if objID, ok := cal.Object.(*ast.IdentExpr); ok {
+			tModName := objID.Name
+			if resolved, isAlias := mod.Aliases[objID.Name]; isAlias {
+				tModName = resolved
+			}
+			if targetMod, ok := c.modules.Get(tModName); ok {
+				if sym, ok := targetMod.Scope.Lookup(cal.Member); ok {
+					if fn, ok := sym.Decl.(*ast.FuncDecl); ok {
+						targetFn = fn
+					}
+				}
+			}
+		}
+	}
+	if targetFn == nil {
+		return
+	}
+	for i, p := range targetFn.Params {
+		if i >= len(call.Args) {
+			break
+		}
+		arg := call.Args[i]
+		u, isAmp := arg.Value.(*ast.UnaryExpr)
+		isAmp = isAmp && u.Op == token.AMP
+		if p.IsInout && !isAmp {
+			c.diags.ErrorWithHint(
+				arg.Pos,
+				fmt.Sprintf("parameter '%s' is inout and requires '&'", p.Name),
+				fmt.Sprintf("pass '&%s' or '&<var>'", p.Name),
+			)
+		} else if !p.IsInout && isAmp {
+			c.diags.Errorf(arg.Pos, "unexpected '&' for non-inout parameter '%s'", p.Name)
+		}
+	}
+}
+
+func (c *Checker) checkClosureNoInoutCapture(blk *ast.BlockStmt, ss *ScopeStack) {
+	if blk == nil {
+		return
+	}
+	var walkExpr func(expr ast.Expr)
+	var walkStmt func(stmt ast.Stmt)
+
+	walkExpr = func(expr ast.Expr) {
+		if expr == nil {
+			return
+		}
+		switch e := expr.(type) {
+		case *ast.IdentExpr:
+			if sym, ok := ss.Current().Lookup(e.Name); ok {
+				if sym.IsInout {
+					c.diags.Errorf(e.Pos, "inout parameter '%s' cannot be captured by a closure", e.Name)
+				} else if _, isCSlice := sym.Type.(*ast.CSliceType); isCSlice {
+					c.diags.Errorf(e.Pos, "@cSlice view '%s' cannot be captured by a closure", e.Name)
+				}
+			}
+		case *ast.UnaryExpr:
+			walkExpr(e.Operand)
+		case *ast.BinaryExpr:
+			walkExpr(e.Left)
+			walkExpr(e.Right)
+		case *ast.CastExpr:
+			walkExpr(e.Expr)
+		case *ast.MemberExpr:
+			walkExpr(e.Object)
+		case *ast.IndexExpr:
+			walkExpr(e.Object)
+			walkExpr(e.Index)
+		case *ast.ForceUnwrapExpr:
+			walkExpr(e.Expr)
+		case *ast.FormattedExpr:
+			walkExpr(e.Expr)
+		case *ast.CallExpr:
+			walkExpr(e.Callee)
+			for _, a := range e.Args {
+				walkExpr(a.Value)
+			}
+		case *ast.TupleExpr:
+			for _, el := range e.Elems {
+				walkExpr(el)
+			}
+		case *ast.ArrayLit:
+			for _, el := range e.Elems {
+				walkExpr(el)
+			}
+		case *ast.CSliceInitExpr:
+			walkExpr(e.Ptr)
+			walkExpr(e.Count)
+		case *ast.DictLit:
+			for _, ent := range e.Entries {
+				walkExpr(ent.Key)
+				walkExpr(ent.Value)
+			}
+		case *ast.InterpStringExpr:
+			for _, part := range e.Parts {
+				walkExpr(part)
+			}
+		case *ast.ClosureExpr:
+			if e.Body != nil {
+				for _, s := range e.Body.Stmts {
+					walkStmt(s)
+				}
+			}
+		}
+	}
+
+	walkStmt = func(stmt ast.Stmt) {
+		if stmt == nil {
+			return
+		}
+		switch s := stmt.(type) {
+		case *ast.VarDecl:
+			walkExpr(s.Init)
+		case *ast.TupleDestructDecl:
+			walkExpr(s.Init)
+		case *ast.AssignStmt:
+			walkExpr(s.Target)
+			walkExpr(s.Value)
+		case *ast.ExprStmt:
+			walkExpr(s.Expr)
+		case *ast.ReturnStmt:
+			walkExpr(s.Value)
+		case *ast.IfStmt:
+			walkExpr(s.Cond)
+			walkExpr(s.IfLetExpr)
+			if s.Then != nil {
+				for _, st := range s.Then.Stmts {
+					walkStmt(st)
+				}
+			}
+			walkStmt(s.Else)
+		case *ast.ForStmt:
+			walkExpr(s.Iter)
+			if s.Body != nil {
+				for _, st := range s.Body.Stmts {
+					walkStmt(st)
+				}
+			}
+		case *ast.WhileStmt:
+			walkExpr(s.Cond)
+			if s.Body != nil {
+				for _, st := range s.Body.Stmts {
+					walkStmt(st)
+				}
+			}
+		case *ast.BlockStmt:
+			for _, st := range s.Stmts {
+				walkStmt(st)
+			}
+		case *ast.DeferStmt:
+			if s.Body != nil {
+				for _, st := range s.Body.Stmts {
+					walkStmt(st)
+				}
+			}
+		}
+	}
+
+	for _, st := range blk.Stmts {
+		walkStmt(st)
 	}
 }
 
@@ -642,6 +876,8 @@ func (c *Checker) typeContainsARC(mod *ModuleInfo, t ast.TypeExpr) bool {
 	switch n := t.(type) {
 	case *ast.ArrayType, *ast.DictType:
 		return true
+	case *ast.CSliceType:
+		return c.typeContainsARC(mod, n.Elem)
 	case *ast.OptionalType:
 		return c.typeContainsARC(mod, n.Inner)
 	case *ast.TupleType:
@@ -766,6 +1002,8 @@ func SanitizeTypeName(t ast.TypeExpr, curMod string) string {
 		return "opt_" + SanitizeTypeName(n.Inner, curMod)
 	case *ast.ArrayType:
 		return "arr_" + SanitizeTypeName(n.Elem, curMod)
+	case *ast.CSliceType:
+		return "cslice_" + SanitizeTypeName(n.Elem, curMod)
 	case *ast.DictType:
 		return "dict_" + SanitizeTypeName(n.Key, curMod) + "_" + SanitizeTypeName(n.Value, curMod)
 	case *ast.TupleType:
@@ -796,4 +1034,9 @@ func TupleStructName(t *ast.TupleType, curMod string) string {
 // OptStructName returns `_ow_opt_<SanitizedType>` for value-type tagged optionals (SPEC §4.3).
 func OptStructName(inner ast.TypeExpr, curMod string) string {
 	return "_ow_opt_" + SanitizeTypeName(inner, curMod)
+}
+
+// CSliceStructName returns `_ow_cslice_<SanitizedType>` for non-owning C buffer views.
+func CSliceStructName(elem ast.TypeExpr, curMod string) string {
+	return "_ow_cslice_" + SanitizeTypeName(elem, curMod)
 }
