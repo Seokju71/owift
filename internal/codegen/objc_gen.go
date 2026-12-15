@@ -150,25 +150,37 @@ func (g *Generator) GenerateModule(mod *analyzer.ModuleInfo, isEntry bool) *Gene
 		h.writeln("")
 	}
 
-	// Emit tagged value-optional structs
+	// Emit tagged value-optional structs (guarded against multi-header redefinition)
 	g.optDefs.Range(func(name string, inner ast.TypeExpr) bool {
+		guard := "_OW_TYPE_" + name
+		h.writeln(fmt.Sprintf("#ifndef %s", guard))
+		h.writeln(fmt.Sprintf("#define %s", guard))
 		h.writeln(fmt.Sprintf("typedef struct { BOOL has_value; %s value; } %s;", g.cType(mod, inner), name))
+		h.writeln("#endif")
 		return true
 	})
 
-	// Emit non-owning C slice view structs
+	// Emit non-owning C slice view structs (guarded against multi-header redefinition)
 	g.csliceDefs.Range(func(name string, elem ast.TypeExpr) bool {
+		guard := "_OW_TYPE_" + name
+		h.writeln(fmt.Sprintf("#ifndef %s", guard))
+		h.writeln(fmt.Sprintf("#define %s", guard))
 		h.writeln(fmt.Sprintf("typedef struct { %s *ptr; int64_t len; } %s;", g.cType(mod, elem), name))
+		h.writeln("#endif")
 		return true
 	})
 
 	// Emit tuple C structs (_0, _1, ... with __strong for ARC fields)
 	g.tupleDefs.Range(func(name string, tt *ast.TupleType) bool {
+		guard := "_OW_TYPE_" + name
+		h.writeln(fmt.Sprintf("#ifndef %s", guard))
+		h.writeln(fmt.Sprintf("#define %s", guard))
 		h.writeln("typedef struct {")
 		for i, el := range tt.Elems {
 			h.writeln(fmt.Sprintf("    %s _%d;", g.cStructFieldType(mod, el), i))
 		}
 		h.writeln(fmt.Sprintf("} %s;", name))
+		h.writeln("#endif")
 		return true
 	})
 	if g.optDefs.Len() > 0 || g.csliceDefs.Len() > 0 || g.tupleDefs.Len() > 0 {
