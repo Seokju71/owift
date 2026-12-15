@@ -1,7 +1,7 @@
 # Owift v0.2.5 언어 문법 매뉴얼 & AI 코딩 가이드 (`MANUAL.md`)
 
 > **대상 독자:** Owift 개발자 및 AI 코딩 에이전트(Vibe Coding 컨텍스트 참조용)  
-> **기준 버전:** Owift v0.2.5 (Stage 0 ~ Stage 4 구현 및 실전 검증 반영본)  
+> **기준 버전:** Owift v0.2.5+ (Stage 0 ~ Stage 4 구현, `f32` 리터럴 문맥 추론, `inout`/`&`, `@cSlice<T>` 반영본)  
 > **출력 타겟:** 순수 Objective-C (`.h`/`.m`) 및 C 하이브리드 (`-fobjc-arc`, `macos_min = "10.9"`+)
 
 ---
@@ -14,7 +14,7 @@ Swift/C/Objective-C 습관으로 코드를 작성하면 컴파일 에러가 발�
 | :--- | :--- | :--- |
 | `let x = 1` (세미콜론 생략) | `let x = 1;` | 비블록 문장은 `;` 필수 |
 | `defer { ... };` / `@objc { ... };` / `if a { ... };` | `defer { ... }` / `@objc { ... }` | 블록 문장 뒤에 `;` 금지, 빈 문장 `;;` 금지 |
-| `a & b`, `a \| b`, `a ^ b`, `~a`, `a << 2`, `a >> 1` | `a bitand b`, `a bitor b`, `a xor b`, `bitnot a`, `a shl 2`, `a shr 1` | 일반 `.ow` 모드에서 C 비트 기호 금지 |
+| `a & b`, `a \| b`, `a ^ b`, `~a`, `a << 2`, `a >> 1` | `a bitand b`, `a bitor b`, `a xor b`, `bitnot a`, `a shl 2`, `a shr 1` | 일반 `.ow` 모드에서 C 비트 기호 금지 (단항 `&var`는 `inout` 전달 전용) |
 | `let z = foo*;` / `let y*: i32 = 0;` | `func foo*() -> i32 { ... }` | `*`는 최상위/타입 멤버 선언 직후(공백 없이)에만 허용 |
 | `t.0`, `load().1` | `t._0`, `load()._1` 또는 `let (a, b) = load();` | 숫자 점 접근(`.0`) 금지, `_0` 인덱스만 허용 |
 | `cond ? a : b` | `if cond { ... } else { ... }` | 삼항 연산자 제거됨 |
@@ -23,8 +23,9 @@ Swift/C/Objective-C 습관으로 코드를 작성하면 컴파일 에러가 발�
 | `$0 + 1` (축약 클로저) | `(x: i32) -> i32 { x + 1 }` | `$0` 및 후행 클로저 제거됨 |
 | `i64??` (중첩 옵셔널) | `i64?` | v0.2.5에서 중첩 옵셔널 금지 |
 | `import *` / `using audio.dsp` / `import audio.dsp as d` | `import audio.dsp` 또는 `import audio.dsp as dsp` | 와일드카드/`using`/1자 별칭 금지 |
-| `object` 내부에 `String`, `class`, `[T]`, `print(...)` | 원시 타입/다른 `object`/`enum`/`@cPtr`/`@cStr`/`@cFn`만 사용 | `object`는 **100% 순수 POD 값 타입** |
-| `@noarc` 내부에 `String`, `defer`, `@objc { ... }` | 순수 C 연산, `extern "C"`, `@cFn`, `@noarc` 함수만 호출 | 실시간 DSP 무할당/무ARC 경계 |
+| `object` 내부에 `String`, `class`, `[T]`, `print(...)` | 원시 타입/다른 `object`/`enum`/`@cPtr`/`@cSlice<T>`/`@cStr`/`@cFn`만 사용 | `object`는 **100% 순수 POD 값 타입** |
+| `@noarc` 내부에 `String`, `defer`, `@objc { ... }` | 순수 C 연산, `inout`, `@cSlice<T>`, `extern "C"`, `@cFn`, `@noarc` 함수만 호출 | 실시간 DSP 무할당/무ARC 경계 |
+| `takeInout(&letVal)` / `inout`·`@cSlice` 클로저 캡처 | `var` 변수에만 `&` 전달, 동기 스코프에서만 사용 | `inout`과 `@cSlice<T>`는 비탈출(non-escaping) 뷰 |
 | `protocol Foo`가 자동으로 `NSObject`를 상속할 것이라 가정 | `protocol Foo* : NSObject`처럼 명시 | 암묵 `<NSObject>` 계승 없음 |
 
 ---
@@ -125,12 +126,13 @@ import audio.processing.dsp_filter as dsp_filter
 | `String` | - | `NSString *` | `%@` |
 | `Void` | - | `void` | - |
 | `@cPtr` / `@cStr` | - | `void *` / `const char *` | `%p` / `%s` |
+| `@cSlice<T>` | - | `_ow_cslice_<T>` (`{ T *ptr; int64_t len; }`) | - |
 | `@cFn(Args) -> R` | - | `R (*)(Args)` | `%p` |
 
-### 3.2 캐스팅, 문자열 연산 및 보간
+### 3.2 캐스팅, `f32` 문맥 추론, 문자열 연산 및 보간
 ```owift
 let n: i32 = 10 as i32;
-let f: f32 = 0.5 as f32;          // 부동소수점 리터럴은 기본 f64이므로 f32 전달 시 as f32 명시
+let f: f32 = 0.5;                 // 기대 타입이 f32이면 리터럴이 자동으로 0.5f로 추론됨
 let pi: f64 = 3.1315;
 let msg = "n=${n}, pi=${pi:.2f}, pad=${n:04d}, hex=${n:02X}";
 
@@ -230,7 +232,7 @@ let elapsed = nowMs() - t0;
 | 단계 | 연산자 | 결합성 | 비고 |
 | :--- | :--- | :--- | :--- |
 | **1** | `()`, `[]`, `.`, `?.`, `!` | 좌결합 | `t._0` 허용, `t.0` 금지 |
-| **2** | `-`, `!`, `+`, `bitnot` | 우결합 | `bitnot -x` → `(~(-x))` |
+| **2** | `-`, `!`, `+`, `bitnot`, `&` | 우결합 | `bitnot -x` → `(~(-x))`, `&var`는 `inout` 전용 |
 | **3** | `as` | 좌결합 | 단항 직후 (`a as i32 + b`) |
 | **4** | `*`, `/`, `%`, `shl`, `shr`, `bitand` | 좌결합 | 비트 연산은 생성 C에서 괄호 강제 |
 | **5** | `+`, `-`, `bitor`, `xor` | 좌결합 | |
@@ -344,7 +346,7 @@ class AppDelegate* : NSObject, NSApplicationDelegate, AudioRenderable {
 
 ---
 
-## 7. 저수준 FFI 및 실시간 DSP (`@noarc`, `extern "C"`, `@objc`)
+## 7. 저수준 FFI 및 실시간 DSP (`@noarc`, `inout`, `@cSlice<T>`, `extern "C"`, `@objc`)
 
 ### 7.1 `@noarc` 실시간 DSP 함수
 ```owift
@@ -355,10 +357,46 @@ extern "C" func tanhf(x: f32) -> f32;
 }
 ```
 - `@noarc` 내부 금지: ARC 타입/리터럴/보간, `print`, 배열/딕셔너리, 클로저, 비-`@noarc` Owift 함수 호출, `@objc { ... }`, `defer`.
-- 허용: 순수 C 연산, POD `object`, 다른 `@noarc` 함수, `extern "C"`, `@cFn`.
+- 허용: 순수 C 연산, POD `object`, `inout`, `@cSlice<T>`, 다른 `@noarc` 함수, `extern "C"`, `@cFn`.
 - `-O2` 빌드 목적 파일(`.o`)에 `objc_retain`/`objc_release`/`objc_msgSend`/`objc_autoreleasePool*` 심볼이 0건임을 보장합니다.
 
-### 7.2 `@objc { ... }` 원시 블록
+### 7.2 `inout` 파라미터와 `&` 주소 전달
+```owift
+@noarc func step*(state: inout FilterState, x: f32) -> f32 {
+    state.z1 = state.a0 * x + state.z1 * state.b1;
+    return state.z1;
+}
+
+@noarc func process*(state: inout FilterState, x: f32) -> f32 {
+    state.reset();              // mutating 메서드는 state 포인터 직접 전달
+    return step(&state, x);     // inout -> inout 포워딩 (&& 중복 없음)
+}
+
+var st = FilterState(a0: 0.5, b1: 0.5, z1: 0.0);
+let out = process(&st, 1.0);
+```
+- C 포인터(`T * name`)로 생성되며, 함수 내부에서 필드 접근은 `->`, 스칼라 읽기/쓰기는 `(*name)`으로 자동 변환됩니다.
+- 불변(`let`) 변수 전달, `&` 누락, 비-`inout` 파라미터에 `&` 사용, 클로저 내부의 `inout` 캡처는 모두 정적 컴파일 에러로 차단됩니다.
+
+### 7.3 `@cSlice<T>` 비소유 C 버퍼 뷰
+```owift
+@noarc func process_block*(state: inout FilterState, var buf: @cSlice<f32>) -> Void {
+    for i in 0..<buf.count {
+        let x: f32 = buf[i];
+        buf[i] = x * state.a0 + 0.25;
+        state.z1 = buf[i];
+    }
+}
+
+@noarc func wrap*(raw: @cPtr, n: i64) -> @cSlice<f32> {
+    return @cSlice<f32>(ptr: raw, count: n);
+}
+```
+- 스택 값 타입 구조체(`typedef struct { T *ptr; int64_t len; } _ow_cslice_<T>;`)로 생성되어 ARC/박싱 없이 C `float *` 루프와 동일한 성능을 냅니다.
+- `buf.count`(`i64`), `buf.ptr`(`@cPtr`), `buf[i]` 직접 인덱싱을 지원합니다. 원소 쓰기(`buf[i] = ...`)에는 `var buf: @cSlice<T>`가 필요합니다.
+- ARC 원소 타입(`@cSlice<String>` 등) 및 클로저 캡처는 컴파일 에러로 금지됩니다.
+
+### 7.4 `@objc { ... }` 원시 블록
 ```owift
 func log_value(x: i64) -> Void {
     @objc {
@@ -371,13 +409,13 @@ func log_value(x: i64) -> Void {
 
 ---
 
-## 8. 현재 버전(v0.2.5) 실전 주의사항 & 워크어라운드
+## 8. 현재 버전(v0.2.5+) 실전 주의사항 & 워크어라운드
 
-실제 프로젝트(`examples/dsp_core`, `examples/gui_app`) 작성 시 참고할 현재 구현 경계입니다(상세 로드맵은 [SPEC_NOTES.md](file:///Users/sjhome/Downloads/OwiftProject/SPEC_NOTES.md) 참고):
+실제 프로젝트(`examples/dsp_core`, `examples/gui_app`) 작성 시 참고할 현재 구현 경계입니다(상세 스펙은 [owift-SPEC.md](owift-SPEC.md), 로드맵은 [SPEC_NOTES.md](../SPEC_NOTES.md) 참고):
 
-1. **POD `object` 생성자:** `Vec2()`, `Vec2(x: 1.0, y: 2.0)`, `Vec2(1.0, 2.0)` 및 `v.lengthSq()`/`v.translate(...)` 메서드를 순수 Owift(`@noarc` 포함)에서 직접 사용할 수 있습니다. (단, C 포인터로 주소를 직접 넘겨야 하는 저수준 GCD/C 콜백 경계만 `@objc`를 사용합니다.)
+1. **POD `object` 생성자, `inout`, `@cSlice<T>`:** `Vec2()`, `Vec2(x: 1.0, y: 2.0)` 생성자와 `mutating` 메서드, `inout`/`&` 포인터 전달, `@cSlice<T>` 버퍼 뷰를 `@noarc` 포함 순수 Owift에서 직접 사용할 수 있습니다. (GCD/CoreAudio 콜백 등록 등 원시 C 런타임 경계만 `@objc`를 사용합니다.)
 2. **Cocoa API & `@sel(...)`:** `NSWindow(...)`, `NSTextField(...)`, `NSButton(...)` 생성자와 메서드 호출(`win.setTitle(...)`, `NSApplication.sharedApplication()`), 셀렉터 리터럴(`@sel(onIncrement:)`)을 순수 Owift 문법으로 직접 사용할 수 있습니다(`bridge/builtins.go`에 없는 Cocoa 심볼만 `@objc { ... }` 블록으로 작성).
-3. **`f32` 리터럴 캐스팅:** 부동소수점 리터럴(`0.1`)은 기본 `f64`이므로, `f32` 파라미터나 변수에 대입할 때는 `0.1 as f32`로 명시 캐스팅합니다.
+3. **`f32` 리터럴 문맥 추론:** 부동소수점 리터럴(`0.1`)은 기본 `f64`이지만, 변수 선언(`let x: f32 = 0.1;`), 대입, `return`, `f32` 연산/비교, 함수/`object` 인자 등 기대 타입이 `f32`인 문맥에서는 자동으로 `0.1f`로 추론됩니다. 변수 간 형 변환(`i64Var as f32`)에만 `as` 캐스팅을 사용하면 됩니다.
 4. **에러 출처 태그 해석:** Clang 빌드 에러는 `#line` 없이 인메모리 Source Map으로 `.ow` 파일 위치에 역매핑되며 아래 4종 태그로 분류됩니다:
    - `[owift:objc-raw]`: `@objc { ... }` 블록 내부 사용자 C/Obj-C 오류
    - `[owift:ffi-mismatch]`: `extern "C"` 선언과 C 헤더/심볼 불일치
