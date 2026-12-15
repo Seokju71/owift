@@ -40,6 +40,7 @@ owift check [file.ow]                     # Clang 없이 문법/타입/의미 �
 owift build [--debug | --release] [--app] [--verbose] [file.ow]
 owift run   [--debug | --release] [--verbose] [file.ow] [-- <args...>]
 owift clean                               # .owift-build/, ./<name>, ./<App>.app 삭제
+owift install [--dir <path>]              # owift 바이너리와 libs/를 ~/.owift (또는 OWIFT_HOME)에 설치
 owift version                             # owift 버전, Apple Clang, macOS SDK 출력
 owift --rebuild-cache                     # Cocoa .bridgesupport gob 캐시 재생성
 ```
@@ -416,7 +417,7 @@ func log_value(x: i64) -> Void {
 
 1. **POD `object` 생성자, `inout`, `@cSlice<T>`:** `Vec2()`, `Vec2(x: 1.0, y: 2.0)` 생성자와 `mutating` 메서드, `inout`/`&` 포인터 전달, `@cSlice<T>` 버퍼 뷰를 `@noarc` 포함 순수 Owift에서 직접 사용할 수 있습니다. (GCD/CoreAudio 콜백 등록 등 원시 C 런타임 경계만 `@objc`를 사용합니다.)
 2. **Cocoa API & `@sel(...)`:** `NSWindow(...)`, `NSTextField(...)`, `NSButton(...)` 생성자와 메서드 호출(`win.setTitle(...)`, `NSApplication.sharedApplication()`), 셀렉터 리터럴(`@sel(onIncrement:)`)을 순수 Owift 문법으로 직접 사용할 수 있습니다(`bridge/builtins.go`에 없는 Cocoa 심볼만 `@objc { ... }` 블록으로 작성).
-3. **`f32` 리터럴 문맥 추론:** 부동소수점 리터럴(`0.1`)은 기본 `f64`이지만, 변수 선언(`let x: f32 = 0.1;`), 대입, `return`, `f32` 연산/비교, 함수/`object` 인자 등 기대 타입이 `f32`인 문맥에서는 자동으로 `0.1f`로 추론됩니다. 변수 간 형 변환(`i64Var as f32`)에만 `as` 캐스팅을 사용하면 됩니다.
+3. **부동소수점 리터럴 문맥 추론 (`f32` 및 Swift 방식 정수 리터럴 승격):** 부동소수점 리터럴(`0.1`)은 기대 타입이 `f32`이면 자동으로 `0.1f`로 추론됩니다. 또한 Swift처럼 `let b: f64 = 4 / 3;` → `(4.0 / 3.0)`, `let c: f32 = 4 / 3;` → `(4.0f / 3.0f)`처럼 부동소수점 문맥의 10진 정수 리터럴도 실수 리터럴로 자동 추론됩니다(타입을 생략한 `let i = 4 / 3;`은 정수 나눗셈 `1` 유지). 변수 간 형 변환(`i64Var as f32`)에만 `as` 캐스팅을 사용하면 됩니다.
 4. **에러 출처 태그 해석:** Clang 빌드 에러는 `#line` 없이 인메모리 Source Map으로 `.ow` 파일 위치에 역매핑되며 아래 4종 태그로 분류됩니다:
    - `[owift:objc-raw]`: `@objc { ... }` 블록 내부 사용자 C/Obj-C 오류
    - `[owift:ffi-mismatch]`: `extern "C"` 선언과 C 헤더/심볼 불일치

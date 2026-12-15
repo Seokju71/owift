@@ -139,3 +139,49 @@ func TestCLINewCheckAndVersion(t *testing.T) {
 		t.Fatalf("cmdVersion failed: %v", err)
 	}
 }
+
+func TestCLIInstallToCustomDir(t *testing.T) {
+	// Create a fake workspace containing libs/cocoa_ui/src/app.ow
+	work := t.TempDir()
+	libFile := filepath.Join(work, "libs", "cocoa_ui", "src", "app.ow")
+	if err := os.MkdirAll(filepath.Dir(libFile), 0o755); err != nil {
+		t.Fatalf("mkdir libs failed: %v", err)
+	}
+	if err := os.WriteFile(libFile, []byte("func ping*() -> i64 { return 1; }\n"), 0o644); err != nil {
+		t.Fatalf("write lib file failed: %v", err)
+	}
+
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd failed: %v", err)
+	}
+	defer func() { _ = os.Chdir(origWD) }()
+	if err := os.Chdir(work); err != nil {
+		t.Fatalf("chdir failed: %v", err)
+	}
+
+	target := filepath.Join(t.TempDir(), "owift-home")
+	if err := cmdInstall([]string{"--dir", target}); err != nil {
+		t.Fatalf("cmdInstall failed: %v", err)
+	}
+
+	binInfo, err := os.Stat(filepath.Join(target, "bin", "owift"))
+	if err != nil {
+		t.Fatalf("installed binary missing: %v", err)
+	}
+	if binInfo.Mode().Perm()&0o111 == 0 {
+		t.Fatalf("installed binary is not executable: mode=%v", binInfo.Mode())
+	}
+	installedLib := filepath.Join(target, "libs", "cocoa_ui", "src", "app.ow")
+	if _, err := os.Stat(installedLib); err != nil {
+		t.Fatalf("installed lib file missing: %v", err)
+	}
+
+	// Verify resolveDependencyRoot finds installed libs via OWIFT_HOME
+	t.Setenv("OWIFT_HOME", target)
+	got := resolveDependencyRoot(work, "cocoa_ui", "cocoa_ui")
+	want := filepath.Join(target, "libs", "cocoa_ui")
+	if got != want {
+		t.Fatalf("resolveDependencyRoot = %q, want %q", got, want)
+	}
+}

@@ -1,8 +1,11 @@
-.PHONY: build test spikes clean
+.PHONY: build install test spikes clean
 
 build:
 	mkdir -p bin
 	go build -o bin/owift ./cmd/owift
+
+install: build
+	./bin/owift install
 
 test:
 	go test -v ./...

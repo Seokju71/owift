@@ -41,6 +41,7 @@ owift check [file.ow]                     # Fast parse + semantic/safety check (
 owift build [--debug | --release] [--app] [--verbose] [file.ow]
 owift run   [--debug | --release] [--verbose] [file.ow] [-- <prog_args...>]
 owift clean                               # Remove .owift-build/, ./<name>, ./<App>.app
+owift install [--dir <path>]              # Install owift binary and libs/ to ~/.owift (or OWIFT_HOME)
 owift version                             # Print version, Clang path, macOS SDK
 owift --rebuild-cache                     # Rebuild Cocoa .bridgesupport cache
 ```
@@ -139,8 +140,9 @@ identifier = "com.owift.myapp"
 | `@cSlice<T>` | - | `_ow_cslice_<T>` (`{ T *ptr; int64_t len; }`) | - |
 | `@cFn(A) -> R` | - | `R (*)(A)` | `%p` |
 
-### 5.2 Contextual `f32` Float Literal Inference
-Float literals default to `f64`, **except** when the expected type is `f32` (`float`, `f32?`), in which case codegen automatically emits single-precision C `float` literals (`...f`) without needing `as f32`:
+### 5.2 Contextual Float Literal Inference (`f32` & Swift-style Integer Literal Promotion)
+- Float literals default to `f64`, **except** when the expected type is `f32` (`float`, `f32?`), in which case codegen automatically emits single-precision C `float` literals (`...f`) without needing `as f32`.
+- Decimal integer literals in a floating-point context follow Swift's `ExpressibleByIntegerLiteral` behavior: `let b: f64 = 4 / 3;` emits `(4.0 / 3.0)` (`1.333333...`), `let c: f32 = 4 / 3;` emits `(4.0f / 3.0f)`, while untyped `let i = 4 / 3;` stays integer division `(4 / 3)` (`1`). Bitwise and `%` modulo operands always remain integer.
 - Variable/constant declarations: `let a: f32 = 1.0 - b1;`, `var z: f32 = -0.5;`
 - Assignments & compound assignments: `z = 0.0;`, `z += 0.25;`, `buf[i] = x * 0.5;`
 - Function, `object` method, `class` method, and single-expr closure returns: `return 1.0 - c;`, `return (0.25, 0.25);` for `(f32, f64)`

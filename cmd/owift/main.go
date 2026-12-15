@@ -3,6 +3,7 @@ package main
 import (
 	_ "embed"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -131,13 +132,15 @@ func runCLI(args []string) error {
 		return cmd.Run()
 	case "clean":
 		return cmdClean(".")
+	case "install":
+		return cmdInstall(args[1:])
 	case "--rebuild-cache":
 		return cmdRebuildCache("10.9")
 	case "-h", "--help", "help":
 		printUsage()
 		return nil
 	default:
-		return fmt.Errorf("unknown command %q (try: init, build, run, clean, --rebuild-cache)", args[0])
+		return fmt.Errorf("unknown command %q (try: init, new, check, build, run, clean, install, version, --rebuild-cache)", args[0])
 	}
 }
 
@@ -150,6 +153,7 @@ func printUsage() {
 	fmt.Println("  owift build [--debug | --release] [--app] [--verbose] [file.ow]")
 	fmt.Println("  owift run   [--debug | --release] [--verbose] [file.ow]")
 	fmt.Println("  owift clean")
+	fmt.Println("  owift install [--dir <path>]")
 	fmt.Println("  owift version")
 	fmt.Println("  owift --rebuild-cache")
 }
@@ -335,6 +339,204 @@ func cmdRebuildCache(macOSMin string) error {
 	return nil
 }
 
+func defaultOwiftHome() (string, error) {
+	if env := strings.TrimSpace(os.Getenv("OWIFT_HOME")); env != "" {
+		return env, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("cannot determine home directory: %w", err)
+	}
+	return filepath.Join(home, ".owift"), nil
+}
+
+func cmdInstall(args []string) error {
+	targetHome, err := defaultOwiftHome()
+	if err != nil {
+		return err
+	}
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--dir", "--prefix":
+			if i+1 >= len(args) {
+				return fmt.Errorf("flag %s requires a directory path", args[i])
+			}
+			i++
+			targetHome = args[i]
+		default:
+			if strings.HasPrefix(args[i], "--dir=") {
+				targetHome = strings.TrimPrefix(args[i], "--dir=")
+			} else if strings.HasPrefix(args[i], "--prefix=") {
+				targetHome = strings.TrimPrefix(args[i], "--prefix=")
+			} else {
+				return fmt.Errorf("unknown install option %q (usage: owift install [--dir <path>])", args[i])
+			}
+		}
+	}
+
+	absTarget, err := filepath.Abs(targetHome)
+	if err != nil {
+		return err
+	}
+	binDir := filepath.Join(absTarget, "bin")
+	dstBin := filepath.Join(binDir, "owift")
+
+	exePath, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("failed to locate running owift binary: %w", err)
+	}
+	if resolved, rErr := filepath.EvalSymlinks(exePath); rErr == nil {
+		exePath = resolved
+	}
+
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		return fmt.Errorf("failed to create %s: %w", binDir, err)
+	}
+	if !sameFilePath(exePath, dstBin) {
+		if err := copyFileAtomic(exePath, dstBin, 0o755); err != nil {
+			return fmt.Errorf("failed to install binary to %s: %w", dstBin, err)
+		}
+	}
+	fmt.Printf("Installed owift binary: %s\n", dstBin)
+
+	// Locate libs/ from current directory or executable's parent (e.g. bin/owift -> ../libs)
+	var srcLibs string
+	candidates := []string{
+		filepath.Join(".", "libs"),
+		filepath.Join(filepath.Dir(exePath), "..", "libs"),
+	}
+	for _, cand := range candidates {
+		if absCand, aErr := filepath.Abs(cand); aErr == nil {
+			if st, sErr := os.Stat(absCand); sErr == nil && st.IsDir() {
+				srcLibs = absCand
+				break
+			}
+		}
+	}
+	if srcLibs != "" {
+		dstLibs := filepath.Join(absTarget, "libs")
+		if !sameFilePath(srcLibs, dstLibs) {
+			if err := copyDir(srcLibs, dstLibs); err != nil {
+				return fmt.Errorf("failed to install libs to %s: %w", dstLibs, err)
+			}
+		}
+		fmt.Printf("Installed libs:         %s\n", dstLibs)
+	}
+
+	if !pathContainsDir(os.Getenv("PATH"), binDir) {
+		fmt.Printf("\nAdd owift to your PATH (e.g. in ~/.zshrc):\n  export PATH=\"%s:$PATH\"\n", binDir)
+	}
+	return nil
+}
+
+func sameFilePath(a, b string) bool {
+	aa, errA := filepath.Abs(a)
+	bb, errB := filepath.Abs(b)
+	if errA != nil || errB != nil {
+		return false
+	}
+	return aa == bb
+}
+
+func pathContainsDir(pathEnv, dir string) bool {
+	cleanDir := filepath.Clean(dir)
+	for _, entry := range filepath.SplitList(pathEnv) {
+		if filepath.Clean(entry) == cleanDir {
+			return true
+		}
+	}
+	return false
+}
+
+func copyFileAtomic(src, dst string, mode fs.FileMode) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+
+	tmp, err := os.CreateTemp(filepath.Dir(dst), ".owift-install-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	if _, err := io.Copy(tmp, in); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := os.Rename(tmpPath, dst); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return nil
+}
+
+func copyDir(src, dst string) error {
+	return filepath.WalkDir(src, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		return copyFileAtomic(p, target, info.Mode().Perm())
+	})
+}
+
+func resolveDependencyRoot(projectRoot, depName, depRel string) string {
+	depRoot := depRel
+	if !filepath.IsAbs(depRoot) {
+		depRoot = filepath.Join(projectRoot, depRel)
+	}
+	if st, err := os.Stat(filepath.Join(depRoot, "src")); err == nil && st.IsDir() {
+		return depRoot
+	}
+	// Fallback: search installed libs directories ($OWIFT_HOME/libs, <exe>/../libs, ~/.owift/libs)
+	var libDirs []string
+	if env := strings.TrimSpace(os.Getenv("OWIFT_HOME")); env != "" {
+		libDirs = append(libDirs, filepath.Join(env, "libs"))
+	}
+	if exe, err := os.Executable(); err == nil {
+		if resolved, rErr := filepath.EvalSymlinks(exe); rErr == nil {
+			exe = resolved
+		}
+		libDirs = append(libDirs, filepath.Join(filepath.Dir(exe), "..", "libs"))
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		libDirs = append(libDirs, filepath.Join(home, ".owift", "libs"))
+	}
+	lookupName := strings.TrimPrefix(depRel, "@std/")
+	if depRel == "@std" {
+		lookupName = depName
+	}
+	for _, ld := range libDirs {
+		cand := filepath.Join(ld, lookupName)
+		if st, err := os.Stat(filepath.Join(cand, "src")); err == nil && st.IsDir() {
+			return cand
+		}
+	}
+	return depRoot
+}
+
 func analyzeProject(root, singleFile string) (*analyzer.Result, *config.Config, string, *bridge.Registry, *diagnostic.Bag, map[string]string, string, error) {
 	var cfg *config.Config
 	var cfgRaw string
@@ -367,10 +569,7 @@ func analyzeProject(root, singleFile string) (*analyzer.Result, *config.Config, 
 
 		// Collect shared dependency modules from [dependencies]
 		for depName, depRel := range cfg.Dependencies {
-			depRoot := depRel
-			if !filepath.IsAbs(depRoot) {
-				depRoot = filepath.Join(root, depRel)
-			}
+			depRoot := resolveDependencyRoot(root, depName, depRel)
 			depSrc := filepath.Join(depRoot, "src")
 			if _, err := os.Stat(depSrc); err != nil {
 				return nil, nil, "", nil, nil, nil, "", fmt.Errorf("dependency %q src directory not found at %s", depName, depSrc)

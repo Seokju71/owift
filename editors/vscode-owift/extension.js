@@ -117,6 +117,8 @@ function findOwiftBinary(workDir) {
   }
 
   const common = [
+    path.join(os.homedir(), '.owift', 'bin', 'owift'),
+    path.join(os.homedir(), '.local', 'bin', 'owift'),
     path.join(os.homedir(), 'go', 'bin', 'owift'),
     '/opt/homebrew/bin/owift',
     '/usr/local/bin/owift',
@@ -182,7 +184,7 @@ function runInOutput(title, owiftBin, args, workDir) {
 
   const env = {
     ...process.env,
-    PATH: `/opt/homebrew/bin:/usr/local/bin:${path.join(os.homedir(), 'go', 'bin')}:${process.env.PATH || ''}`,
+    PATH: `${path.join(os.homedir(), '.owift', 'bin')}:${path.join(os.homedir(), '.local', 'bin')}:/opt/homebrew/bin:/usr/local/bin:${path.join(os.homedir(), 'go', 'bin')}:${process.env.PATH || ''}`,
   };
 
   return new Promise((resolve) => {

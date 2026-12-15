@@ -989,6 +989,27 @@ func isFloat32Type(t ast.TypeExpr) bool {
 	return false
 }
 
+func isFloat64Type(t ast.TypeExpr) bool {
+	for t != nil {
+		if opt, ok := t.(*ast.OptionalType); ok {
+			t = opt.Inner
+			continue
+		}
+		break
+	}
+	nt, ok := t.(*ast.NamedType)
+	if !ok {
+		return false
+	}
+	if nt.Name == "f64" {
+		return true
+	}
+	if canon, ok := token.CanonicalSoftType(nt.Name); ok && canon == "f64" {
+		return true
+	}
+	return false
+}
+
 func (g *Generator) resolveCallParamTypes(mod *analyzer.ModuleInfo, callee ast.Expr, localTypes map[string]ast.TypeExpr) []ast.TypeExpr {
 	extractDeclParams := func(sym *analyzer.Symbol) []ast.TypeExpr {
 		if sym == nil {
@@ -1050,7 +1071,19 @@ func (g *Generator) emitExprExpected(mod *analyzer.ModuleInfo, expr ast.Expr, ex
 	}
 	switch e := expr.(type) {
 	case *ast.IntLit:
-		return strings.ReplaceAll(e.Raw, "_", "")
+		lit := strings.ReplaceAll(e.Raw, "_", "")
+		isDecimal := !strings.HasPrefix(lit, "0x") && !strings.HasPrefix(lit, "0X") &&
+			!strings.HasPrefix(lit, "0b") && !strings.HasPrefix(lit, "0B") &&
+			!strings.HasPrefix(lit, "0o") && !strings.HasPrefix(lit, "0O")
+		if isDecimal {
+			if isFloat32Type(expected) {
+				return lit + ".0f"
+			}
+			if isFloat64Type(expected) {
+				return lit + ".0"
+			}
+		}
+		return lit
 	case *ast.FloatLit:
 		lit := strings.ReplaceAll(e.Raw, "_", "")
 		if isFloat32Type(expected) && !strings.HasSuffix(lit, "f") && !strings.HasSuffix(lit, "F") {
@@ -1117,18 +1150,29 @@ func (g *Generator) emitExprExpected(mod *analyzer.ModuleInfo, expr ast.Expr, ex
 		leftExpected := expected
 		rightExpected := expected
 		switch e.Op {
-		case token.EQ, token.NEQ, token.LT, token.LTE, token.GT, token.GTE:
-			// Comparison result is bool, so don't propagate outer expected type.
+		case token.EQ, token.NEQ, token.LT, token.LTE, token.GT, token.GTE,
+			token.AND_AND, token.OR_OR,
+			token.BITAND, token.BITOR, token.XOR, token.SHL, token.SHR, token.PERCENT:
+			// Comparison/logical/bitwise/modulo ops must not inherit outer float expected type.
 			leftExpected = nil
 			rightExpected = nil
 		}
-		leftT := g.inferExprType(mod, e.Left, localTypes)
-		rightT := g.inferExprType(mod, e.Right, localTypes)
-		if isFloat32Type(leftT) {
-			rightExpected = leftT
-		}
-		if isFloat32Type(rightT) {
-			leftExpected = rightT
+		switch e.Op {
+		case token.AND_AND, token.OR_OR, token.BITAND, token.BITOR, token.XOR, token.SHL, token.SHR, token.PERCENT:
+			// Keep operands non-float for logical/bitwise/integer-modulo ops.
+		default:
+			leftT := g.inferExprType(mod, e.Left, localTypes)
+			rightT := g.inferExprType(mod, e.Right, localTypes)
+			if isFloat32Type(leftT) {
+				rightExpected = leftT
+			} else if isFloat64Type(leftT) && !isFloat32Type(rightExpected) {
+				rightExpected = leftT
+			}
+			if isFloat32Type(rightT) {
+				leftExpected = rightT
+			} else if isFloat64Type(rightT) && !isFloat32Type(leftExpected) {
+				leftExpected = rightT
+			}
 		}
 		l := g.emitExprExpected(mod, e.Left, leftExpected, localTypes)
 		r := g.emitExprExpected(mod, e.Right, rightExpected, localTypes)

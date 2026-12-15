@@ -398,3 +398,45 @@ extern "C" func vdsp_scale(buf: @cPtr<f32>, n: i64, gain: f32) -> Void;
 	}
 }
 
+func TestCodegenSwiftStyleIntLiteralInFloatContext(t *testing.T) {
+	src := `
+func half(x: f64) -> f64 {
+    return x / 2;
+}
+
+func main() -> Void {
+    let b: f64 = 4 / 3;
+    let c: f32 = 4 / 3;
+    let i = 4 / 3;
+    let h: f64 = half(3);
+    let m: f64 = (7 % 4) + 1;
+}
+`
+	bag := diagnostic.NewBag()
+	f := parser.Parse("src/float_div.ow", src, bag)
+	if bag.HasErrors() {
+		t.Fatalf("parse errors: %v", bag.Err())
+	}
+	res := analyzer.NewChecker(bag, nil).CheckFiles([]*ast.File{f})
+	if bag.HasErrors() {
+		t.Fatalf("analyzer errors: %v", bag.Err())
+	}
+	gen := NewGenerator(diagnostic.NewSourceMap(), res)
+	mod, _ := res.Modules.Get("float_div")
+	unit := gen.GenerateModule(mod, false)
+
+	checks := []string{
+		"return (x / 2.0);",
+		"double b = (4.0 / 3.0);",
+		"float c = (4.0f / 3.0f);",
+		"int64_t i = (4 / 3);",
+		"double h = _ow_float_div_half(3.0);",
+		"double m = ((7 % 4) + 1.0);",
+	}
+	for _, want := range checks {
+		if !strings.Contains(unit.Source, want) {
+			t.Errorf("missing %q in generated source:\n%s", want, unit.Source)
+		}
+	}
+}
+
