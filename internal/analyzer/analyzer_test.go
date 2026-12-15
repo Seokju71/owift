@@ -345,3 +345,38 @@ func badCapture(buf: @cSlice<f32>) -> Void {
 	}
 }
 
+func TestAnalyzerTypedCPtrSafetyRules(t *testing.T) {
+	okSrc := `
+extern "C" func c_fill(buf: @cPtr<f32>, n: i64, val: f32) -> Void;
+
+@noarc func fill_and_wrap(var p: @cPtr<f32>, n: i64) -> @cSlice<f32> {
+    c_fill(p, n, 0.5);
+    p[0] = 1.0;
+    return @cSlice<f32>(ptr: p, count: n);
+}
+`
+	okBag := diagnostic.NewBag()
+	okFile := parser.Parse("cptr_ok.ow", okSrc, okBag)
+	if okBag.HasErrors() {
+		t.Fatalf("unexpected parse errors: %v", okBag.Err())
+	}
+	NewChecker(okBag, nil).CheckFiles([]*ast.File{okFile})
+	if okBag.HasErrors() {
+		t.Fatalf("expected valid @cPtr<T> code to pass, got:\n%s", okBag.Render(map[string]string{"cptr_ok.ow": okSrc}))
+	}
+
+	badSrc := `
+func badArcPtr(p: @cPtr<String>) -> Void {}
+`
+	badBag := diagnostic.NewBag()
+	badFile := parser.Parse("cptr_bad.ow", badSrc, badBag)
+	if badBag.HasErrors() {
+		t.Fatalf("unexpected parse errors: %v", badBag.Err())
+	}
+	NewChecker(badBag, nil).CheckFiles([]*ast.File{badFile})
+	rendered := badBag.Render(map[string]string{"cptr_bad.ow": badSrc})
+	if !strings.Contains(rendered, "@cPtr element type cannot contain ARC objects") {
+		t.Errorf("expected @cPtr ARC error, got:\n%s", rendered)
+	}
+}
+

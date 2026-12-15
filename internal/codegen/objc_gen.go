@@ -285,6 +285,8 @@ func (g *Generator) collectSyntheticTypes(mod *analyzer.ModuleInfo) {
 		case *ast.CSliceType:
 			visitType(n.Elem)
 			g.csliceDefs.Set(analyzer.CSliceStructName(n.Elem, mod.Name), n.Elem)
+		case *ast.CPtrType:
+			visitType(n.Elem)
 		case *ast.DictType:
 			visitType(n.Key)
 			visitType(n.Value)
@@ -789,6 +791,11 @@ func (g *Generator) emitStmt(w *lineWriter, mod *analyzer.ModuleInfo, stmt ast.S
 			if csT, isCSlice := objT.(*ast.CSliceType); isCSlice {
 				valCode := g.emitExprExpected(mod, s.Value, csT.Elem, localTypes)
 				w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s(%s).ptr[(%s)] %s %s;", indent, objCode, idxCode, s.Op.String(), valCode))
+				return
+			}
+			if cpT, isCPtr := objT.(*ast.CPtrType); isCPtr {
+				valCode := g.emitExprExpected(mod, s.Value, cpT.Elem, localTypes)
+				w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s(%s)[(%s)] %s %s;", indent, objCode, idxCode, s.Op.String(), valCode))
 				return
 			}
 
@@ -1349,8 +1356,12 @@ func (g *Generator) emitExprExpected(mod *analyzer.ModuleInfo, expr ast.Expr, ex
 		return fmt.Sprintf("%s(%s)", callee, strings.Join(args, ", "))
 
 	case *ast.IndexExpr:
-		if _, isCSlice := g.inferExprType(mod, e.Object, localTypes).(*ast.CSliceType); isCSlice {
+		objT := g.inferExprType(mod, e.Object, localTypes)
+		if _, isCSlice := objT.(*ast.CSliceType); isCSlice {
 			return fmt.Sprintf("((%s).ptr[(%s)])", g.emitExpr(mod, e.Object, localTypes), g.emitExpr(mod, e.Index, localTypes))
+		}
+		if _, isCPtr := objT.(*ast.CPtrType); isCPtr {
+			return fmt.Sprintf("((%s)[(%s)])", g.emitExpr(mod, e.Object, localTypes), g.emitExpr(mod, e.Index, localTypes))
 		}
 		raw := g.emitRawIndexAccess(mod, e, localTypes)
 		if elemT := g.indexedElemType(mod, e, localTypes); elemT != nil {
@@ -1791,6 +1802,9 @@ func (g *Generator) cType(mod *analyzer.ModuleInfo, t ast.TypeExpr) string {
 	case *ast.CSliceType:
 		return analyzer.CSliceStructName(n.Elem, mod.Name)
 
+	case *ast.CPtrType:
+		return g.cType(mod, n.Elem) + " *"
+
 	case *ast.DictType:
 		return "NSDictionary *" // Type erasure (never NSDictionary<K,V>*)
 
@@ -1825,6 +1839,9 @@ func (g *Generator) cStructFieldType(mod *analyzer.ModuleInfo, t ast.TypeExpr) s
 
 func (g *Generator) isValueType(mod *analyzer.ModuleInfo, t ast.TypeExpr) bool {
 	if _, isCSlice := t.(*ast.CSliceType); isCSlice {
+		return true
+	}
+	if _, isCPtr := t.(*ast.CPtrType); isCPtr {
 		return true
 	}
 	nt, ok := t.(*ast.NamedType)
@@ -2434,6 +2451,8 @@ func (g *Generator) indexedElemType(mod *analyzer.ModuleInfo, idx *ast.IndexExpr
 		return ct.Elem
 	case *ast.CSliceType:
 		return ct.Elem
+	case *ast.CPtrType:
+		return ct.Elem
 	case *ast.DictType:
 		return ct.Value
 	}
@@ -2632,8 +2651,8 @@ func (g *Generator) inferExprType(mod *analyzer.ModuleInfo, expr ast.Expr, local
 			}
 		}
 		if e.Member == "ptr" {
-			if _, isCSlice := g.inferExprType(mod, e.Object, localTypes).(*ast.CSliceType); isCSlice {
-				return &ast.NamedType{Name: "@cPtr"}
+			if cs, isCSlice := g.inferExprType(mod, e.Object, localTypes).(*ast.CSliceType); isCSlice {
+				return &ast.CPtrType{Pos: e.Pos, Elem: cs.Elem}
 			}
 		}
 		objT := g.inferExprType(mod, e.Object, localTypes)

@@ -294,6 +294,9 @@ func (c *Checker) checkFuncDecl(mod *ModuleInfo, fn *ast.FuncDecl, inObject bool
 		if cs, ok := p.Type.(*ast.CSliceType); ok && c.typeContainsARC(mod, cs.Elem) {
 			c.diags.Errorf(p.Pos, "@cSlice element type cannot contain ARC objects")
 		}
+		if cp, ok := p.Type.(*ast.CPtrType); ok && c.typeContainsARC(mod, cp.Elem) {
+			c.diags.Errorf(p.Pos, "@cPtr element type cannot contain ARC objects")
+		}
 	}
 	if fn.Body == nil {
 		return
@@ -878,6 +881,8 @@ func (c *Checker) typeContainsARC(mod *ModuleInfo, t ast.TypeExpr) bool {
 		return true
 	case *ast.CSliceType:
 		return c.typeContainsARC(mod, n.Elem)
+	case *ast.CPtrType:
+		return c.typeContainsARC(mod, n.Elem)
 	case *ast.OptionalType:
 		return c.typeContainsARC(mod, n.Inner)
 	case *ast.TupleType:
@@ -1004,6 +1009,8 @@ func SanitizeTypeName(t ast.TypeExpr, curMod string) string {
 		return "arr_" + SanitizeTypeName(n.Elem, curMod)
 	case *ast.CSliceType:
 		return "cslice_" + SanitizeTypeName(n.Elem, curMod)
+	case *ast.CPtrType:
+		return "cptr_" + SanitizeTypeName(n.Elem, curMod)
 	case *ast.DictType:
 		return "dict_" + SanitizeTypeName(n.Key, curMod) + "_" + SanitizeTypeName(n.Value, curMod)
 	case *ast.TupleType:

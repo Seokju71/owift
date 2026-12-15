@@ -259,6 +259,14 @@ type CSliceType struct {
 func (t *CSliceType) Span() token.Pos { return t.Pos }
 func (t *CSliceType) typeNode()       {}
 
+type CPtrType struct {
+	Pos  token.Pos
+	Elem TypeExpr
+}
+
+func (t *CPtrType) Span() token.Pos { return t.Pos }
+func (t *CPtrType) typeNode()       {}
+
 type DictType struct {
 	Pos   token.Pos
 	Key   TypeExpr

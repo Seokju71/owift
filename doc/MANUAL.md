@@ -125,7 +125,7 @@ import audio.processing.dsp_filter as dsp_filter
 | `bool` | - | `BOOL` (`YES`/`NO`) | `%@` (`@"YES"`/`@"NO"`) |
 | `String` | - | `NSString *` | `%@` |
 | `Void` | - | `void` | - |
-| `@cPtr` / `@cStr` | - | `void *` / `const char *` | `%p` / `%s` |
+| `@cPtr` / `@cPtr<T>` / `@cStr` | - | `void *` / `T *` / `const char *` | `%p` / `%p` / `%s` |
 | `@cSlice<T>` | - | `_ow_cslice_<T>` (`{ T *ptr; int64_t len; }`) | - |
 | `@cFn(Args) -> R` | - | `R (*)(Args)` | `%p` |
 
@@ -393,7 +393,8 @@ let out = process(&st, 1.0);
 }
 ```
 - 스택 값 타입 구조체(`typedef struct { T *ptr; int64_t len; } _ow_cslice_<T>;`)로 생성되어 ARC/박싱 없이 C `float *` 루프와 동일한 성능을 냅니다.
-- `buf.count`(`i64`), `buf.ptr`(`@cPtr`), `buf[i]` 직접 인덱싱을 지원합니다. 원소 쓰기(`buf[i] = ...`)에는 `var buf: @cSlice<T>`가 필요합니다.
+- `buf.count`(`i64`), `buf.ptr`(`@cPtr<T>`), `buf[i]` 직접 인덱싱을 지원합니다. 원소 쓰기(`buf[i] = ...`)에는 `var buf: @cSlice<T>`가 필요합니다.
+- 타입 지정 C 포인터 `@cPtr<T>`(`T *`)도 지원하며, `extern "C"` 시그니처와 직접 연동하고 `p[i]` 인덱싱(`var p: @cPtr<T>`로 쓰기 가능) 및 `@cSlice<T>(ptr: p, count: n)` 래핑이 가능합니다(비제네릭 `@cPtr`는 `void *`로 유지).
 - ARC 원소 타입(`@cSlice<String>` 등) 및 클로저 캡처는 컴파일 에러로 금지됩니다.
 
 ### 7.4 `@objc { ... }` 원시 블록

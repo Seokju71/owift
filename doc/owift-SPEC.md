@@ -93,7 +93,7 @@ identifier = "com.owift.myapp"
 ### 3.3 `@` Directives
 - `@objc { ... }`: Raw Objective-C/C block (6-state scanner safely ignores braces inside comments/strings/chars; supports `${var}` substitution).
 - `@noarc`: Marks a function as ARC-free / real-time safe.
-- `@cPtr`: Opaque C pointer (`void *`).
+- `@cPtr` / `@cPtr<T>`: Opaque C pointer (`void *`) or typed C pointer (`T *`, supporting `p[i]` indexing and `extern "C"` interop; non-ARC `T` only).
 - `@cSlice<T>`: Non-owning C buffer view (`struct { T *ptr; int64_t len; }`).
 - `@cStr`: C string (`const char *`).
 - `@cFn(Args...) -> Ret`: Pure C function pointer (`Ret (*)(Args...)`).
@@ -135,7 +135,7 @@ identifier = "com.owift.myapp"
 | `Dict<K, V>` | - | `NSDictionary *` / `NSMutableDictionary *` (if `var`) | `%@` |
 | `(T0, T1, ...)` | - | `_ow_tuple_<Sanitized>` C `struct` | - |
 | `T?` | - | `_ow_opt_<T>` (value types) / nullable pointer (ref types) | - |
-| `@cPtr` / `@cStr` | - | `void *` / `const char *` | `%p` / `%s` |
+| `@cPtr` / `@cPtr<T>` / `@cStr` | - | `void *` / `T *` / `const char *` | `%p` / `%p` / `%s` |
 | `@cSlice<T>` | - | `_ow_cslice_<T>` (`{ T *ptr; int64_t len; }`) | - |
 | `@cFn(A) -> R` | - | `R (*)(A)` | `%p` |
 
@@ -333,7 +333,7 @@ extern "C" func tanhf(x: f32) -> f32;
 - Compiles to stack value struct `typedef struct { T *ptr; int64_t len; } _ow_cslice_<T>;` (16 bytes, zero ARC/boxing).
 - Properties & indexing:
   - `buf.count` (`i64`) → `((buf).len)`
-  - `buf.ptr` (`@cPtr`) → `((buf).ptr)`
+  - `buf.ptr` (`@cPtr<T>`) → `((buf).ptr)`
   - `buf[i]` → `((buf).ptr[(i)])` (direct C pointer indexing; writing requires `var buf: @cSlice<T>`).
 - **Safety rules:**
   - Element type `T` cannot contain ARC objects (`@cSlice<String>` is a compile error).

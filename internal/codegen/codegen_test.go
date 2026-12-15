@@ -357,3 +357,44 @@ object FilterState* {
 	}
 }
 
+func TestCodegenTypedCPtrExternAndIndexing(t *testing.T) {
+	src := `
+extern "C" func vdsp_scale(buf: @cPtr<f32>, n: i64, gain: f32) -> Void;
+
+@noarc func scale_raw*(var p: @cPtr<f32>, n: i64) -> @cSlice<f32> {
+    vdsp_scale(p, n, 0.5);
+    let first: f32 = p[0];
+    p[0] = first + 0.25;
+    return @cSlice<f32>(ptr: p, count: n);
+}
+`
+	bag := diagnostic.NewBag()
+	f := parser.Parse("src/cptr_dsp.ow", src, bag)
+	if bag.HasErrors() {
+		t.Fatalf("parse errors: %v", bag.Err())
+	}
+	res := analyzer.NewChecker(bag, nil).CheckFiles([]*ast.File{f})
+	if bag.HasErrors() {
+		t.Fatalf("analyzer errors: %v", bag.Err())
+	}
+	gen := NewGenerator(diagnostic.NewSourceMap(), res)
+	mod, _ := res.Modules.Get("cptr_dsp")
+	unit := gen.GenerateModule(mod, false)
+
+	if !strings.Contains(unit.Header, "extern void vdsp_scale(float * buf, int64_t n, float gain);") {
+		t.Errorf("missing extern vdsp_scale in generated header:\n%s", unit.Header)
+	}
+	checks := []string{
+		"_ow_cslice_f32 _ow_cptr_dsp_scale_raw(float * p, int64_t n)",
+		"vdsp_scale(p, n, 0.5f);",
+		"float first = ((p)[(0)]);",
+		"(p)[(0)] = (first + 0.25f);",
+		"return (_ow_cslice_f32){ .ptr = (float *)(p), .len = (int64_t)(n) };",
+	}
+	for _, want := range checks {
+		if !strings.Contains(unit.Source, want) {
+			t.Errorf("missing %q in generated source:\n%s", want, unit.Source)
+		}
+	}
+}
+

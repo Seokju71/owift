@@ -807,7 +807,17 @@ func (p *Parser) parseType() ast.TypeExpr {
 
 func (p *Parser) parsePrimaryType() ast.TypeExpr {
 	switch p.cur().Kind {
-	case token.AT_CPTR, token.AT_CSTR:
+	case token.AT_CPTR:
+		tok := p.advance()
+		if p.cur().Kind == token.LT {
+			p.advance()
+			elem := p.parseType()
+			p.expect(token.GT)
+			return &ast.CPtrType{Pos: tok.Pos, Elem: elem}
+		}
+		return &ast.NamedType{Pos: tok.Pos, Name: tok.Literal}
+
+	case token.AT_CSTR:
 		tok := p.advance()
 		return &ast.NamedType{Pos: tok.Pos, Name: tok.Literal}
 
