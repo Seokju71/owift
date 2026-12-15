@@ -63,6 +63,7 @@
 - **개선 후보:**
   - `guard let v = opt else { return ...; }` 조기 탈출 구문 추가 (가독성 향상, 구현 난이도 낮음)
   - `(T?, NSError?)` 반환 함수에 대한 조기 에러 반환 축약 문법 검토
+  - `@cPtr<T>?` 옵셔널 포인터 또는 `nil` 체크 강제 린트 규칙 검토 (원시 포인터 역참조 세그폴트 방지)
 - **대상 파일:** `internal/parser/parser.go`, `internal/codegen/objc_gen.go`
 
 ### 6. 표준 라이브러리(`libs/std` 또는 내장 모듈) 확충
@@ -86,8 +87,9 @@
 - **목표:** VS Code 및 TextMate/Neovim에서 실시간 편집 경험 제공
 - **단계별 기능:**
   1. 실시간 진단(Diagnostics) — `parser` + `analyzer` 결과를 저장 전에도 즉시 표시
-  2. 정의 이동(Go to Definition) 및 호버 타입 정보(Hover)
-  3. 모듈 멤버·메서드·Cocoa 브리지 자동완성(Completion)
+  2. Quick Fix — 블록 뒤 세미콜론(`if { ... };`) 자동 제거 등 Owift 전용 규칙 즉시 수정
+  3. 정의 이동(Go to Definition) 및 호버 타입 정보(Hover)
+  4. 모듈 멤버·메서드·Cocoa 브리지 자동완성(Completion)
 - **대상 위치:** `internal/lsp/` + `cmd/owift/main.go` (`owift lsp`) + `editors/vscode-owift/`
 
 ### 9. 코드 포매터 (`owift fmt`)

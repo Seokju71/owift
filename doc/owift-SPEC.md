@@ -143,6 +143,7 @@ identifier = "com.owift.myapp"
 ### 5.2 Contextual Float Literal Inference (`f32` & Swift-style Integer Literal Promotion)
 - Float literals default to `f64`, **except** when the expected type is `f32` (`float`, `f32?`), in which case codegen automatically emits single-precision C `float` literals (`...f`) without needing `as f32`.
 - Decimal integer literals in a floating-point context follow Swift's `ExpressibleByIntegerLiteral` behavior: `let b: f64 = 4 / 3;` emits `(4.0 / 3.0)` (`1.333333...`), `let c: f32 = 4 / 3;` emits `(4.0f / 3.0f)`, while untyped `let i = 4 / 3;` stays integer division `(4 / 3)` (`1`). Bitwise and `%` modulo operands always remain integer.
+- **Best practice:** When float division is intended (especially in DSP formulas or untyped `let` expressions), prefer explicit decimal literals (`4.0 / 3.0`) to avoid accidental integer truncation.
 - Variable/constant declarations: `let a: f32 = 1.0 - b1;`, `var z: f32 = -0.5;`
 - Assignments & compound assignments: `z = 0.0;`, `z += 0.25;`, `buf[i] = x * 0.5;`
 - Function, `object` method, `class` method, and single-expr closure returns: `return 1.0 - c;`, `return (0.25, 0.25);` for `(f32, f64)`
@@ -269,7 +270,8 @@ object Vec2* {
 - Compiles to a plain C `struct` + C functions (`_ow_<mod>_Vec2_<method>`).
 - Constructors: `Vec2()` (zero-init), `Vec2(x: 3.0, y: 4.0)` (labeled; omitted fields zero-initialized), `Vec2(3.0, 4.0)` (positional).
 - `mutating func` requires a mutable `var` or `inout` receiver (calling on `let` is a compile error).
-- Strictly POD: no ARC fields/calls, no inheritance, no protocol conformance.
+- Strictly POD: ARC fields (`String`, `[T]`, `Dict`, `class`) and ARC calls are rejected at compile time by the analyzer; no inheritance, no protocol conformance.
+- **Copy semantics:** Nested pure POD `object` fields are copied by value (full struct copy). However, if an `object` contains raw pointer/view fields (`@cPtr`, `@cPtr<T>`, `@cSlice<T>`), copying the `object` copies only the pointer address (the backing memory is shared).
 
 ### 8.2 `class`, `protocol` & `enum`
 ```owift
@@ -339,7 +341,7 @@ extern "C" func tanhf(x: f32) -> f32;
   - `buf[i]` → `((buf).ptr[(i)])` (direct C pointer indexing; writing requires `var buf: @cSlice<T>`).
 - **Safety rules:**
   - Element type `T` cannot contain ARC objects (`@cSlice<String>` is a compile error).
-  - Non-escaping: `@cSlice<T>` variables cannot be captured by closures.
+  - Non-escaping: `@cSlice<T>` variables cannot be captured by closures. For async/GCD work, pass POD `object` state by value and keep `inout`/`@cSlice<T>` mutations inside synchronous scopes.
 
 ### 9.3 `@objc { ... }` Raw Escape Hatch
 ```owift

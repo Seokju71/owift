@@ -740,9 +740,17 @@ func (c *Checker) checkClosureNoInoutCapture(blk *ast.BlockStmt, ss *ScopeStack)
 		case *ast.IdentExpr:
 			if sym, ok := ss.Current().Lookup(e.Name); ok {
 				if sym.IsInout {
-					c.diags.Errorf(e.Pos, "inout parameter '%s' cannot be captured by a closure", e.Name)
+					c.diags.ErrorWithHint(
+						e.Pos,
+						fmt.Sprintf("inout parameter '%s' cannot be captured by a closure", e.Name),
+						"copy it into a local variable before the closure, or keep mutation synchronous",
+					)
 				} else if _, isCSlice := sym.Type.(*ast.CSliceType); isCSlice {
-					c.diags.Errorf(e.Pos, "@cSlice view '%s' cannot be captured by a closure", e.Name)
+					c.diags.ErrorWithHint(
+						e.Pos,
+						fmt.Sprintf("@cSlice view '%s' cannot be captured by a closure", e.Name),
+						"process the slice synchronously or copy needed values into a POD object before crossing async boundaries",
+					)
 				}
 			}
 		case *ast.UnaryExpr:
