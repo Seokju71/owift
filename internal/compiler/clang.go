@@ -96,7 +96,7 @@ func Build(units []*codegen.GeneratedUnit, opts Options, diags *diagnostic.Bag) 
 	var sliceBins []string
 
 	for _, sliceArch := range slices {
-		minVer := opts.Config.SliceMinVersion(sliceArch)
+		minVer := effectiveMinVersion(opts.Config.SliceMinVersion(sliceArch))
 		var objFiles []string
 
 		for _, u := range units {
@@ -150,6 +150,30 @@ func Build(units []*codegen.GeneratedUnit, opts Options, diags *diagnostic.Bag) 
 
 	saveBuildCache(cachePath, cache)
 	return res, nil
+}
+
+func hasLibARCLite() bool {
+	out, err := exec.Command("xcode-select", "-p").Output()
+	if err == nil {
+		devDir := strings.TrimSpace(string(out))
+		if devDir != "" {
+			if fileExists(filepath.Join(devDir, "Toolchains", "XcodeDefault.xctoolchain", "usr", "lib", "arc", "libarclite_macosx.a")) {
+				return true
+			}
+			if fileExists(filepath.Join(devDir, "usr", "lib", "arc", "libarclite_macosx.a")) {
+				return true
+			}
+			return false
+		}
+	}
+	return fileExists("/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/arc/libarclite_macosx.a")
+}
+
+func effectiveMinVersion(minVer string) string {
+	if bridge.CompareVersions(minVer, "10.11") < 0 && !hasLibARCLite() {
+		return "10.11"
+	}
+	return minVer
 }
 
 func compileArgs(opts Options, sliceArch, minVer, srcPath, objPath string) []string {
