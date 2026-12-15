@@ -1,7 +1,7 @@
 {
   "name": "owift",
   "displayName": "Owift Language",
-  "description": "Syntax highlighting, snippets, and language configuration for Owift (.ow)",
+  "description": "Syntax highlighting, snippets, language configuration, and build/run commands for Owift (.ow)",
   "version": "0.2.5",
   "publisher": "owift",
   "icon": "icon.png",
@@ -11,6 +11,16 @@
   "categories": [
     "Programming Languages"
   ],
+  "activationEvents": [
+    "onLanguage:owift",
+    "onCommand:owift.run",
+    "onCommand:owift.build",
+    "onCommand:owift.buildRelease",
+    "onCommand:owift.runApp",
+    "onCommand:owift.check",
+    "onCommand:owift.clean"
+  ],
+  "main": "./extension.js",
   "contributes": {
     "languages": [
       {
@@ -37,6 +47,71 @@
         "language": "owift",
         "path": "./snippets/owift.code-snippets"
       }
-    ]
+    ],
+    "commands": [
+      {
+        "command": "owift.run",
+        "title": "Owift: Run",
+        "icon": "$(play)"
+      },
+      {
+        "command": "owift.build",
+        "title": "Owift: Build",
+        "icon": "$(tools)"
+      },
+      {
+        "command": "owift.buildRelease",
+        "title": "Owift: Build (Release)"
+      },
+      {
+        "command": "owift.runApp",
+        "title": "Owift: Build & Run App",
+        "icon": "$(rocket)"
+      },
+      {
+        "command": "owift.check",
+        "title": "Owift: Check",
+        "icon": "$(check)"
+      },
+      {
+        "command": "owift.clean",
+        "title": "Owift: Clean",
+        "icon": "$(trash)"
+      }
+    ],
+    "menus": {
+      "editor/title/run": [
+        {
+          "command": "owift.run",
+          "when": "editorLangId == owift",
+          "group": "navigation@1"
+        },
+        {
+          "command": "owift.runApp",
+          "when": "editorLangId == owift",
+          "group": "navigation@2"
+        },
+        {
+          "command": "owift.build",
+          "when": "editorLangId == owift",
+          "group": "1_build@1"
+        },
+        {
+          "command": "owift.check",
+          "when": "editorLangId == owift",
+          "group": "1_build@2"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Owift",
+      "properties": {
+        "owift.executablePath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the owift executable. Leave empty to auto-detect from PATH, ~/go/bin, or workspace bin/owift."
+        }
+      }
+    }
   }
 }
