@@ -1,0 +1,8 @@
+[package]
+name = "edge_cases"
+entry = "src/main.ow"
+
+[build]
+macos_min = "10.11"
+arch = "x86_64"
+frameworks = ["Foundation"]

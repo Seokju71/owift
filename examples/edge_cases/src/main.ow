@@ -1,0 +1,119 @@
+import dsp_edge as dsp
+
+func check(name: String, cond: bool, var passed: [i64], var failed: [i64]) -> Void {
+    if cond {
+        passed.append(1);
+        print("[PASS] ${name}");
+    } else {
+        failed.append(1);
+        print("[FAIL] ${name}");
+    }
+}
+
+func make_pair(ok: bool) -> (String?, i64) {
+    if ok {
+        return ("hello", 42);
+    }
+    return (nil, -1);
+}
+
+func defer_mut_counter() -> i64 {
+    var n: i64 = 0;
+    if true {
+        defer {
+            n += 10;
+        }
+        defer {
+            n += 1;
+        }
+        n += 100;
+    }
+    return n;
+}
+
+func main() -> Void {
+    var passed: [i64] = [];
+    var failed: [i64] = [];
+
+    // 1. Swift-style float-context integer literal promotion vs integer division
+    let d_div: f64 = 4 / 3;
+    let f_div: f32 = 4 / 3;
+    let i_div = 4 / 3;
+    let mod_plus: f64 = (7 % 4) + 1;
+    check("f64 4/3 == 1.3333...", d_div > 1.333 && d_div < 1.334, passed, failed);
+    check("f32 4/3 == 1.3333...", dsp.f32_near(f_div, 1.333333, 0.001), passed, failed);
+    check("untyped 4/3 == 1 (int)", i_div == 1, passed, failed);
+    check("(7 % 4) + 1 as f64 == 4.0", mod_plus > 3.999 && mod_plus < 4.001, passed, failed);
+
+    // 2. inout POD object, scalar inout, forwarding, mutating method
+    var acc = dsp.Accum(sum: 0.0, scale: 2.0, count: 0);
+    let after2 = dsp.add_twice(&acc, 1.5);
+    check("inout POD forwarding sum == 6.0", dsp.f32_near(after2, 6.0, 0.0001) && acc.count == 2, passed, failed);
+    acc.reset();
+    check("mutating reset", dsp.f32_near(acc.sum, 0.0, 0.0001) && acc.count == 0, passed, failed);
+
+    var scalar: f32 = 1.0;
+    dsp.bump_scalar(&scalar, 0.25);
+    check("inout scalar f32 += 0.25", dsp.f32_near(scalar, 1.25, 0.0001), passed, failed);
+
+    // 3. @cPtr<f32> + @cSlice<f32> zero-overhead buffer processing
+    var avg: f32 = 0.0;
+    var elem3: f32 = 0.0;
+    @objc {
+        float audioBuf[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+        _ow_cslice_f32 view = _ow_dsp_edge_fill_typed_ptr(audioBuf, 4, 1.0f);
+        ${avg} = _ow_dsp_edge_process_slice(&(${acc}), view);
+        ${elem3} = audioBuf[3];
+    }
+    // audioBuf initialized to [1, 2, 3, 4], transformed by x*0.5+0.25 -> [0.75, 1.25, 1.75, 2.25]
+    // scaled by acc.scale=2.0 -> sum = (0.75+1.25+1.75+2.25)*2 = 12.0, avg = 12.0/4 = 3.0
+    check("@cPtr<f32> + @cSlice<f32> elem3 == 2.25", dsp.f32_near(elem3, 2.25, 0.0001), passed, failed);
+    check("@cSlice<f32> process avg == 3.0", dsp.f32_near(avg, 3.0, 0.0001) && acc.count == 4, passed, failed);
+
+    // 4. Bitwise keyword operators & precedence
+    let bw = ((1 shl 4) bitor 0x05) bitand 0x1F;
+    let xored = bw xor 0x15;
+    check("bitwise shl/bitor/bitand/xor", bw == 21 && xored == 0, passed, failed);
+
+    // 5. Tuples, Optionals, if let, ?? single-evaluation
+    let (s1, n1) = make_pair(true);
+    let (s2, n2) = make_pair(false);
+    var unwrapped = "";
+    if let s = s1 {
+        unwrapped = s;
+    }
+    let fallback = s2 ?? "fallback";
+    check("tuple + if let + ??", unwrapped == "hello" && n1 == 42 && fallback == "fallback" && n2 == -1, passed, failed);
+
+    // 6. String edge cases: toInt/toFloat, slice clamping, format specifiers
+    let okInt = "  -42  ".toInt() ?? 0;
+    let badInt = "42abc".toInt() ?? -999;
+    let okFlt = "3.25".toFloat() ?? 0.0;
+    let badFlt = "NaN".toFloat() ?? -1.0;
+    let clampedSlice = "Owift".slice(-2, 100);
+    let formatted = "${42:04d}|${255:02X}|${3.14159:.2f}";
+    check("String toInt/toFloat edge cases", okInt == -42 && badInt == -999 && okFlt > 3.24 && okFlt < 3.26 && badFlt < -0.5, passed, failed);
+    check("String slice clamping & format", clampedSlice == "Owift" && formatted == "0042|FF|3.14", passed, failed);
+
+    // 7. Collections bounds safety & Dict
+    var arr: [i64] = [10, 20];
+    arr.append(30);
+    let popped = arr.pop() ?? -1;
+    let oob = arr[99];
+    var dict = Dict<String, i64>{};
+    dict["a"] = 7;
+    let dv = dict["missing"] ?? 123;
+    check("Array/Dict bounds & nil safety", popped == 30 && oob == 0 && dict["a"] == 7 && dv == 123, passed, failed);
+
+    // 8. Defer LIFO + mutated __block variable
+    let dCount = defer_mut_counter();
+    check("defer LIFO mutation == 111", dCount == 111, passed, failed);
+
+    // 9. Pure-C math built-ins (clamp reversed bounds, abs 64-bit)
+    let c1 = clamp(50, 100, 10);
+    let a64 = abs(-5000000000);
+    check("clamp reversed bounds & 64-bit abs", c1 == 50 && a64 == 5000000000, passed, failed);
+
+    print("========================================");
+    print("Edge-case summary: ${passed.count} passed, ${failed.count} failed");
+}

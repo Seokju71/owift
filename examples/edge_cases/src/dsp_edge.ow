@@ -1,0 +1,55 @@
+// Multi-module @noarc DSP, POD object, inout forwarding, @cSlice<T>, @cPtr<T>, f32 inference
+extern "C" func fabsf(x: f32) -> f32;
+
+object Accum* {
+    var sum: f32;
+    var scale: f32;
+    var count: i32;
+
+    mutating func reset*() -> Void {
+        self.sum = 0.0;
+        self.count = 0;
+    }
+
+    func average*() -> f32 {
+        if self.count == 0 {
+            return 0.0;
+        }
+        return self.sum / (self.count as f32);
+    }
+}
+
+@noarc func add_scaled*(acc: inout Accum, x: f32) -> f32 {
+    acc.sum += x * acc.scale;
+    acc.count += 1;
+    return acc.sum;
+}
+
+@noarc func add_twice*(acc: inout Accum, x: f32) -> f32 {
+    let _ = add_scaled(&acc, x);
+    return add_scaled(&acc, x);
+}
+
+@noarc func bump_scalar*(v: inout f32, delta: f32) -> Void {
+    v += delta;
+}
+
+@noarc func process_slice*(acc: inout Accum, var buf: @cSlice<f32>) -> f32 {
+    for i in 0..<buf.count {
+        let orig: f32 = buf[i];
+        buf[i] = orig * 0.5 + 0.25;
+        let _ = add_scaled(&acc, buf[i]);
+    }
+    return acc.average();
+}
+
+@noarc func fill_typed_ptr*(var p: @cPtr<f32>, n: i64, start: f32) -> @cSlice<f32> {
+    for i in 0..<n {
+        p[i] = start + (i as f32);
+    }
+    return @cSlice<f32>(ptr: p, count: n);
+}
+
+@noarc func f32_near*(a: f32, b: f32, eps: f32) -> bool {
+    return fabsf(a - b) < eps;
+}
