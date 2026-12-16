@@ -74,10 +74,10 @@ lib_dirs = []
 libs = []
 
 [dependencies]
-cocoa_ui = "../../libs/cocoa_ui"
+cocoa_ui = "core/cocoa_ui"
 ```
 - **정합성 규칙:** `arch = "arm64"` 단독 지정 시 `macos_min < "11.0"`이면 에러가 발생합니다. `arch = "universal"`은 `arm64` 슬라이스에 `max(macos_min, "11.0")`을 자동 적용합니다.
-- **`[dependencies]`:** 공유 폴더 경로를 지정하면 해당 패키지 `src/`의 `.ow` 파일들이 `<의존성이름>.<모듈경로>` 형태로 함께 컴파일됩니다.
+- **`[dependencies]` 3계층 탐색:** 명시적 상대/절대 경로 외에도 프로젝트 로컬 `./vendor/<name>` → 전역 `~/.owift/libs/user/<name>` → `~/.owift/libs/vendor/<name>` (SDL2 등 외부 C 래퍼) → `~/.owift/libs/core/<name>` (`cocoa_ui` 등 공식 라이브러리) 순서로 자동 탐색합니다. `core/cocoa_ui`, `vendor/sdl2`처럼 계층을 직접 지정할 수도 있습니다.
 
 ---
 

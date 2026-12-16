@@ -112,7 +112,7 @@ func main() -> Void {
 | :--- | :--- |
 | `cmd/owift/` | CLI entrypoint (`init`, `new`, `check`, `build`, `run`, `clean`, `version`) and embedded templates |
 | `internal/` | Lexer, Pratt parser, `.bridgesupport` resolver, semantic analyzer, Obj-C/C codegen, Clang driver, `.app` bundler |
-| `libs/cocoa_ui/` | Shared 2-layer Cocoa UI wrapper library (`compat.ow`, `app.ow`, `controls.ow`) |
+| `libs/` | 3-tier shared libraries: `core/` (`cocoa_ui`), `vendor/` (external C wrappers), `user/` (personal shared libs) |
 | `examples/` | Sample projects (`dsp_core`, `algo_stress`, `gui_app`, `counter_app`) |
 | `editors/` | VS Code extension (`owift-0.2.5.vsix` / `vscode-owift`) and TextMate bundle (`Owift.tmbundle`) |
 | `testdata/` | Verification spikes and end-to-end test fixtures |

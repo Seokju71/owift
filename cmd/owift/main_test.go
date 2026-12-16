@@ -141,9 +141,9 @@ func TestCLINewCheckAndVersion(t *testing.T) {
 }
 
 func TestCLIInstallToCustomDir(t *testing.T) {
-	// Create a fake workspace containing libs/cocoa_ui/src/app.ow
+	// Create a fake workspace containing libs/core/cocoa_ui/src/app.ow
 	work := t.TempDir()
-	libFile := filepath.Join(work, "libs", "cocoa_ui", "src", "app.ow")
+	libFile := filepath.Join(work, "libs", "core", "cocoa_ui", "src", "app.ow")
 	if err := os.MkdirAll(filepath.Dir(libFile), 0o755); err != nil {
 		t.Fatalf("mkdir libs failed: %v", err)
 	}
@@ -172,16 +172,44 @@ func TestCLIInstallToCustomDir(t *testing.T) {
 	if binInfo.Mode().Perm()&0o111 == 0 {
 		t.Fatalf("installed binary is not executable: mode=%v", binInfo.Mode())
 	}
-	installedLib := filepath.Join(target, "libs", "cocoa_ui", "src", "app.ow")
+	for _, tier := range []string{"core", "vendor", "user"} {
+		if st, err := os.Stat(filepath.Join(target, "libs", tier)); err != nil || !st.IsDir() {
+			t.Fatalf("expected installed libs/%s directory: %v", tier, err)
+		}
+	}
+	installedLib := filepath.Join(target, "libs", "core", "cocoa_ui", "src", "app.ow")
 	if _, err := os.Stat(installedLib); err != nil {
 		t.Fatalf("installed lib file missing: %v", err)
 	}
 
-	// Verify resolveDependencyRoot finds installed libs via OWIFT_HOME
+	// Verify 5-tier resolution order: local ./vendor > global user > global vendor > global core
 	t.Setenv("OWIFT_HOME", target)
-	got := resolveDependencyRoot(work, "cocoa_ui", "cocoa_ui")
-	want := filepath.Join(target, "libs", "cocoa_ui")
-	if got != want {
-		t.Fatalf("resolveDependencyRoot = %q, want %q", got, want)
+	proj := t.TempDir()
+
+	// 1. Bare name resolves to global core
+	if got, want := resolveDependencyRoot(proj, "cocoa_ui", "cocoa_ui"), filepath.Join(target, "libs", "core", "cocoa_ui"); got != want {
+		t.Fatalf("core fallback = %q, want %q", got, want)
+	}
+	// 2. Explicit tier path "core/cocoa_ui"
+	if got, want := resolveDependencyRoot(proj, "cocoa_ui", "core/cocoa_ui"), filepath.Join(target, "libs", "core", "cocoa_ui"); got != want {
+		t.Fatalf("explicit core/cocoa_ui = %q, want %q", got, want)
+	}
+	// 3. Global vendor overrides core
+	vendorPkg := filepath.Join(target, "libs", "vendor", "cocoa_ui", "src")
+	_ = os.MkdirAll(vendorPkg, 0o755)
+	if got, want := resolveDependencyRoot(proj, "cocoa_ui", "cocoa_ui"), filepath.Join(target, "libs", "vendor", "cocoa_ui"); got != want {
+		t.Fatalf("global vendor priority = %q, want %q", got, want)
+	}
+	// 4. Global user overrides global vendor
+	userPkg := filepath.Join(target, "libs", "user", "cocoa_ui", "src")
+	_ = os.MkdirAll(userPkg, 0o755)
+	if got, want := resolveDependencyRoot(proj, "cocoa_ui", "cocoa_ui"), filepath.Join(target, "libs", "user", "cocoa_ui"); got != want {
+		t.Fatalf("global user priority = %q, want %q", got, want)
+	}
+	// 5. Project-local ./vendor overrides global user
+	localVendorPkg := filepath.Join(proj, "vendor", "cocoa_ui", "src")
+	_ = os.MkdirAll(localVendorPkg, 0o755)
+	if got, want := resolveDependencyRoot(proj, "cocoa_ui", "cocoa_ui"), filepath.Join(proj, "vendor", "cocoa_ui"); got != want {
+		t.Fatalf("project-local vendor priority = %q, want %q", got, want)
 	}
 }

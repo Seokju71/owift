@@ -9,7 +9,7 @@ arch = "x86_64"
 frameworks = ["Foundation", "AppKit"]
 
 [dependencies]
-cocoa_ui = "../../libs/cocoa_ui"
+cocoa_ui = "core/cocoa_ui"
 
 [bundle]
 name = "OwiftCounter"

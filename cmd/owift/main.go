@@ -413,14 +413,21 @@ func cmdInstall(args []string) error {
 			}
 		}
 	}
+	dstLibs := filepath.Join(absTarget, "libs")
+	for _, tier := range []string{"core", "vendor", "user"} {
+		if err := os.MkdirAll(filepath.Join(dstLibs, tier), 0o755); err != nil {
+			return fmt.Errorf("failed to create %s/%s: %w", dstLibs, tier, err)
+		}
+	}
 	if srcLibs != "" {
-		dstLibs := filepath.Join(absTarget, "libs")
 		if !sameFilePath(srcLibs, dstLibs) {
 			if err := copyDir(srcLibs, dstLibs); err != nil {
 				return fmt.Errorf("failed to install libs to %s: %w", dstLibs, err)
 			}
 		}
-		fmt.Printf("Installed libs:         %s\n", dstLibs)
+		fmt.Printf("Installed libs:         %s (core, vendor, user)\n", dstLibs)
+	} else {
+		fmt.Printf("Initialized libs:       %s (core, vendor, user)\n", dstLibs)
 	}
 
 	if !pathContainsDir(os.Getenv("PATH"), binDir) {
@@ -503,6 +510,7 @@ func copyDir(src, dst string) error {
 }
 
 func resolveDependencyRoot(projectRoot, depName, depRel string) string {
+	// 1. Explicit relative or absolute path
 	depRoot := depRel
 	if !filepath.IsAbs(depRoot) {
 		depRoot = filepath.Join(projectRoot, depRel)
@@ -510,7 +518,20 @@ func resolveDependencyRoot(projectRoot, depName, depRel string) string {
 	if st, err := os.Stat(filepath.Join(depRoot, "src")); err == nil && st.IsDir() {
 		return depRoot
 	}
-	// Fallback: search installed libs directories ($OWIFT_HOME/libs, <exe>/../libs, ~/.owift/libs)
+
+	lookupName := strings.TrimPrefix(depRel, "@std/")
+	if depRel == "@std" {
+		lookupName = depName
+	}
+
+	// 2. Project-local ./vendor/<name> override
+	localVendor := filepath.Join(projectRoot, "vendor", lookupName)
+	if st, err := os.Stat(filepath.Join(localVendor, "src")); err == nil && st.IsDir() {
+		return localVendor
+	}
+
+	// 3-5. Global installed libs ($OWIFT_HOME/libs, <exe>/../libs, ~/.owift/libs)
+	// Search order: explicit tier path (e.g. core/cocoa_ui, vendor/sdl2) -> user -> vendor -> core
 	var libDirs []string
 	if env := strings.TrimSpace(os.Getenv("OWIFT_HOME")); env != "" {
 		libDirs = append(libDirs, filepath.Join(env, "libs"))
@@ -524,14 +545,19 @@ func resolveDependencyRoot(projectRoot, depName, depRel string) string {
 	if home, err := os.UserHomeDir(); err == nil {
 		libDirs = append(libDirs, filepath.Join(home, ".owift", "libs"))
 	}
-	lookupName := strings.TrimPrefix(depRel, "@std/")
-	if depRel == "@std" {
-		lookupName = depName
-	}
+
 	for _, ld := range libDirs {
-		cand := filepath.Join(ld, lookupName)
-		if st, err := os.Stat(filepath.Join(cand, "src")); err == nil && st.IsDir() {
-			return cand
+		// Explicit path under libs/ (e.g. "core/cocoa_ui", "vendor/sdl2", "user/myutil")
+		direct := filepath.Join(ld, lookupName)
+		if st, err := os.Stat(filepath.Join(direct, "src")); err == nil && st.IsDir() {
+			return direct
+		}
+		// Tiered fallback: user > vendor > core
+		for _, tier := range []string{"user", "vendor", "core"} {
+			cand := filepath.Join(ld, tier, lookupName)
+			if st, err := os.Stat(filepath.Join(cand, "src")); err == nil && st.IsDir() {
+				return cand
+			}
 		}
 	}
 	return depRoot

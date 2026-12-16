@@ -68,7 +68,7 @@ lib_dirs = []
 libs = []
 
 [dependencies]
-cocoa_ui = "../../libs/cocoa_ui"
+cocoa_ui = "core/cocoa_ui"                # Resolves: explicit path -> ./vendor -> ~/.owift/libs/{user,vendor,core}
 
 [bundle]
 name = "MyApp"
