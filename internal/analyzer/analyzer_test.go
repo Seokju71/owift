@@ -380,3 +380,268 @@ func badArcPtr(p: @cPtr<String>) -> Void {}
 	}
 }
 
+func TestAnalyzerPhase1TypeChecks(t *testing.T) {
+	// 1. Valid code must pass with 0 errors (contextual literals, optionals, cPtr nil, subtyping)
+	okSrc := `
+class Animal {
+    var name: String = "a";
+}
+
+class Dog : Animal {
+    func bark() -> String {
+        return "woof";
+    }
+}
+
+object Point {
+    var x: f32;
+    var y: f32;
+    func sum() -> f32 {
+        return self.x + self.y;
+    }
+}
+
+func add(a: i32, b: i32) -> i32 {
+    return a + b;
+}
+
+func maybeVal(flag: bool) -> i64? {
+    if flag {
+        return 42;
+    }
+    return nil;
+}
+
+func main() -> Void {
+    let f: f32 = 4 / 3;
+    let d: f64 = 4 / 3;
+    let i: i32 = 10;
+    let r: i32 = add(i, 20);
+    let p = Point(x: 1.0, y: 2.0);
+    let ps: f32 = p.sum();
+    let a: Animal = Dog();
+    let opt: i64? = maybeVal(true);
+    if let unwrapped = opt {
+        let copy: i64 = unwrapped;
+        let _ = copy;
+    }
+    let fallback: i64 = opt ?? 0;
+    let raw: @cPtr = nil;
+    let fptr: @cPtr<f32> = nil;
+    let _ = f + ps + (d as f32) + (r as f32) + (fallback as f32);
+    let _ = a;
+    let _ = raw;
+    let _ = fptr;
+    return;
+}
+`
+	okBag := diagnostic.NewBag()
+	okFile := parser.Parse("p1_ok.ow", okSrc, okBag)
+	if okBag.HasErrors() {
+		t.Fatalf("unexpected parse errors: %v", okBag.Err())
+	}
+	NewChecker(okBag, nil).CheckFiles([]*ast.File{okFile})
+	if okBag.HasErrors() {
+		t.Fatalf("expected valid Phase 1 code to pass, got:\n%s", okBag.Render(map[string]string{"p1_ok.ow": okSrc}))
+	}
+
+	// 2. Invalid code covering all 5 Phase 1 rules
+	badSrc := `
+func add(a: i32, b: i32) -> i32 {
+    return a + b;
+}
+
+func voidFn() -> Void {
+    return 123;
+}
+
+func missingRetVal() -> i64 {
+    return;
+}
+
+func wrongRetType() -> i64 {
+    return "oops";
+}
+
+func testAll() -> Void {
+    // Rule 1: var/let init and assignment type mismatch
+    let badInit: i32 = "hello";
+    var num: f32 = 1.0;
+    num = "nope";
+    var a32: i32 = 1;
+    let badWide: i64 = a32;
+
+    // Rule 3: non-bool if/while condition
+    if 123 {
+        let _ = 1;
+    }
+    while "yes" {
+        break;
+    }
+
+    // Rule 4: function call arity & arg type mismatch
+    let _ = add(1);
+    let _ = add("x", 2);
+
+    // Rule 5: non-optional nil & un-unwrapped optional
+    let badNilStr: String = nil;
+    let badNilInt: i64 = nil;
+    let untypedNil = nil;
+    let opt: i64? = 10;
+    let ununwrapped: i64 = opt;
+    let _ = badInit;
+    let _ = badWide;
+    let _ = badNilStr;
+    let _ = badNilInt;
+    let _ = untypedNil;
+    let _ = ununwrapped;
+}
+`
+	badBag := diagnostic.NewBag()
+	badFile := parser.Parse("p1_bad.ow", badSrc, badBag)
+	if badBag.HasErrors() {
+		t.Fatalf("unexpected parse errors: %v", badBag.Err())
+	}
+	NewChecker(badBag, nil).CheckFiles([]*ast.File{badFile})
+	rendered := badBag.Render(map[string]string{"p1_bad.ow": badSrc})
+
+	wants := []string{
+		"void function cannot return a value",
+		"non-void function must return a value of type 'i64'",
+		"type mismatch in return statement: expected 'i64', got 'String'",
+		"type mismatch in variable 'badInit': expected 'i32', got 'String'",
+		"type mismatch in assignment: expected 'f32', got 'String'",
+		"type mismatch in variable 'badWide': expected 'i64', got 'i32'",
+		"condition in 'if' statement must be 'bool', got 'i64'",
+		"condition in 'while' statement must be 'bool', got 'String'",
+		"wrong number of arguments in call to 'add': expected 2, got 1",
+		"type mismatch in argument 'a' of 'add': expected 'i32', got 'String'",
+		"cannot use 'nil' as non-optional type 'String' in variable 'badNilStr'",
+		"cannot use 'nil' as non-optional type 'i64' in variable 'badNilInt'",
+		"cannot infer type for 'nil' in declaration of 'untypedNil'",
+		"value of optional type 'i64?' must be unwrapped to 'i64' in variable 'ununwrapped'",
+	}
+	for _, w := range wants {
+		if !strings.Contains(rendered, w) {
+			t.Errorf("missing expected diagnostic %q in:\n%s", w, rendered)
+		}
+	}
+}
+
+func TestAnalyzerPhase2Checks(t *testing.T) {
+	// 1. Valid Phase 2 code (all-branch returns, valid ops, valid identifiers)
+	okSrc := `
+func branchRet(x: i64) -> i64 {
+    if x > 0 {
+        return x;
+    } else if x < 0 {
+        return -x;
+    } else {
+        return 0;
+    }
+}
+
+func main() -> Void {
+    let a: i64 = 10;
+    let b: i64 = 3;
+    let c = (a bitand b) bitor (a xor b);
+    let m = a % b;
+    let s: String = "hi" + "!";
+    let optS: String? = nil;
+    let s2 = s + optS;
+    let ok: bool = !(a == b) && (a > b);
+    let r = branchRet(c + m);
+    let _ = s2;
+    let _ = ok;
+    let _ = r;
+}
+`
+	okBag := diagnostic.NewBag()
+	okFile := parser.Parse("p2_ok.ow", okSrc, okBag)
+	if okBag.HasErrors() {
+		t.Fatalf("unexpected parse errors: %v", okBag.Err())
+	}
+	NewChecker(okBag, nil).CheckFiles([]*ast.File{okFile})
+	if okBag.HasErrors() {
+		t.Fatalf("expected valid Phase 2 code to pass, got:\n%s", okBag.Render(map[string]string{"p2_ok.ow": okSrc}))
+	}
+
+	// 2. Invalid Phase 2 code covering rules ⑥, ⑦, ⑧
+	badSrc := `
+func noRet() -> i64 {
+    let x = 1;
+    let _ = x;
+}
+
+func partialRet(flag: bool) -> i64 {
+    if flag {
+        return 1;
+    }
+}
+
+func testPhase2() -> Void {
+    // Rule 6: unary and binary operator type checks
+    let f1: f32 = 1.0;
+    let f2: f32 = 2.0;
+    let i1: i32 = 5;
+    let _ = "a" - "b";
+    let _ = "a" + 123;
+    let _ = f1 bitand f2;
+    let _ = f1 % f2;
+    let _ = !123;
+    let _ = -"abc";
+    let _ = bitnot f1;
+    let _ = 1 && true;
+    let _ = i1 + f1;
+    let _ = "a" == 123;
+    let _ = i1 == nil;
+    let opt: i64? = 10;
+    let _ = opt ?? "wrong";
+
+    // Rule 7: undefined identifier and undefined function
+    let _ = ghostVar + 1;
+    noSuchFunc(1);
+
+    // Rule 8: closure missing return
+    let cb = () -> i64 {
+        let _ = 1;
+    };
+    let _ = cb;
+}
+`
+	badBag := diagnostic.NewBag()
+	badFile := parser.Parse("p2_bad.ow", badSrc, badBag)
+	if badBag.HasErrors() {
+		t.Fatalf("unexpected parse errors: %v", badBag.Err())
+	}
+	NewChecker(badBag, nil).CheckFiles([]*ast.File{badFile})
+	rendered := badBag.Render(map[string]string{"p2_bad.ow": badSrc})
+
+	wants := []string{
+		"missing return in function 'noRet' returning 'i64'",
+		"missing return in function 'partialRet' returning 'i64'",
+		"operator '-' requires numeric operands, got 'String'",
+		"cannot apply '+' to 'String' and 'i64'",
+		"operator 'bitand' requires integer operands, got 'f32'",
+		"operator '%' requires integer operands, got 'f32'",
+		"cannot apply '!' to non-bool type 'i64'",
+		"cannot apply unary '-' to non-numeric type 'String'",
+		"cannot apply 'bitnot' to non-integer type 'f32'",
+		"operator '&&' requires 'bool' operands, got 'i64'",
+		"cannot apply '+' to mismatched numeric types 'i32' and 'f32'",
+		"cannot compare incompatible types 'String' and 'i64' with '=='",
+		"cannot compare non-optional type 'i32' with 'nil'",
+		"type mismatch in '??' fallback: expected 'i64?', got 'String'",
+		"undefined identifier 'ghostVar'",
+		"undefined function 'noSuchFunc'",
+		"missing return in closure returning 'i64'",
+	}
+	for _, w := range wants {
+		if !strings.Contains(rendered, w) {
+			t.Errorf("missing expected diagnostic %q in:\n%s", w, rendered)
+		}
+	}
+}
+
+
+

@@ -7,16 +7,11 @@
 
 ## P0 — 핵심 언어 신뢰성 (우선순위 최상)
 
-### 1. 프론트엔드 표현식 타입 체커 강화
-- **현재 한계:** `internal/analyzer/checker.go`가 가시성(`*`), `@noarc`/POD 규칙, 불변성(`let`/`var`/`inout`), 클로저 캡처 등 구조적 안전성 검사는 수행하지만, 일반 표현식의 타입 불일치는 Clang 컴파일 단계까지 넘어가 `[owift:internal-bug]`로 노출됩니다.
-- **개선 항목:**
-  - 변수/상수 선언(`let x: i32 = "hello";`) 및 대입(`x = true;`) 좌/우변 타입 호환성 검사
-  - 함수·메서드 호출 시 인자 개수(arity) 및 각 인자 타입 일치 검사
-  - `return` 문 반환 타입과 함수 시그니처 반환 타입 일치 검사
-  - `if` / `while` 조건식이 `bool` 타입인지 검사
-  - 이항 연산자(`+`, `-`, `*`, `/`, 비트 연산, 비교)의 피연산자 타입 호환성 검사
-- **대상 파일:** `internal/analyzer/checker.go`, `internal/analyzer/analyzer_test.go`
-- **완료 기준:** 대표적인 타입 오용 케이스들이 `owift check` 단계(Clang 호출 전)에서 명확한 `.ow` 진단 메시지로 차단됨.
+### 1. 프론트엔드 표현식 타입 체커 강화 — ✅ 완료 (Phase 1 & 2)
+- **구현 내역 (`internal/analyzer/types.go`, `internal/analyzer/checker.go`):**
+  - Phase 1: 변수/상수 선언 및 대입 타입 일치, `return` 타입 일치 (`Void` vs 비-`Void`), `if`/`while` 조건식 `bool` 검사, 함수·메서드·생성자·내장 함수 인자 개수(arity) 및 타입 일치, 비옵셔널 `nil` 및 미언래핑 `T?` 차단
+  - Phase 2: 단항/이항 연산자 피연산자 타입 검사, 미선언 변수/함수 검사, 비-`Void` 함수·클로저의 모든 분기 `return` 누락 검사
+  - 단위 테스트(`TestAnalyzerPhase1TypeChecks`, `TestAnalyzerPhase2Checks`) 및 전체 예제(`gui_app`, `counter_app`, `dsp_core`, `edge_cases`, `algo_stress`) 통과 확인.
 
 ### 2. `switch` 문 및 `enum` 완전성(Exhaustiveness) 검사
 - **현재 한계:** `enum`은 `NS_ENUM`으로 지원되지만, 분기문이 `if / else if`뿐이어서 상태 머신·파서·이벤트 처리 코드가 장황해집니다.

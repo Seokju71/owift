@@ -138,9 +138,40 @@ func (c *Checker) checkImports(mod *ModuleInfo, verifyMissing bool) {
 	}
 }
 
+// checkCtx carries enclosing function/type context during statement and expression checking.
+type checkCtx struct {
+	inObject       bool
+	inNoARC        bool
+	inInit         bool
+	unknownClosure bool // true inside a closure without an explicit return type
+	expectedRet    ast.TypeExpr
+	selfType       ast.TypeExpr
+}
+
 func (c *Checker) checkModule(mod *ModuleInfo) {
+	topCtx := checkCtx{}
 	for _, d := range mod.File.Decls {
 		switch n := d.(type) {
+		case *ast.VarDecl:
+			if n.Init != nil {
+				c.checkExpr(mod, n.Init, topCtx, nil)
+				if n.Type != nil {
+					c.checkExprAssignable(mod, n.Type, n.Init, nil, n.Init.Span(), fmt.Sprintf("variable '%s'", n.Name))
+				} else {
+					inferred := c.inferExprType(mod, n.Init, nil)
+					if isNilType(inferred) {
+						c.diags.ErrorWithHint(
+							n.Init.Span(),
+							fmt.Sprintf("cannot infer type for 'nil' in declaration of '%s'", n.Name),
+							fmt.Sprintf("add an explicit optional type annotation, e.g. 'var %s: Type? = nil'", n.Name),
+						)
+					} else if inferred != nil {
+						if sym, ok := mod.Scope.Lookup(n.Name); ok {
+							sym.Type = inferred
+						}
+					}
+				}
+			}
 		case *ast.ObjectDecl:
 			c.checkObjectDecl(mod, n)
 		case *ast.ClassDecl:
@@ -148,13 +179,14 @@ func (c *Checker) checkModule(mod *ModuleInfo) {
 		case *ast.ProtocolDecl:
 			c.checkProtocolDecl(mod, n)
 		case *ast.FuncDecl:
-			c.checkFuncDecl(mod, n, false, n.NoARC)
+			c.checkFuncDecl(mod, n, checkCtx{inNoARC: n.NoARC, expectedRet: n.ReturnType})
 		}
 	}
 }
 
 // checkObjectDecl enforces SPEC §4.3: 100% pure POD object (no ARC in fields or methods).
 func (c *Checker) checkObjectDecl(mod *ModuleInfo, obj *ast.ObjectDecl) {
+	selfType := &ast.NamedType{Name: obj.Name}
 	memberNames := make(map[string]token.Pos)
 	for _, m := range obj.Members {
 		switch mem := m.(type) {
@@ -169,6 +201,9 @@ func (c *Checker) checkObjectDecl(mod *ModuleInfo, obj *ast.ObjectDecl) {
 					fmt.Sprintf("object '%s' field '%s' cannot hold ARC type", obj.Name, mem.Name),
 					"object is a 100% pure POD value type; use 'class' for ARC fields",
 				)
+			}
+			if mem.Init != nil && mem.Type != nil {
+				c.checkExprAssignable(mod, mem.Type, mem.Init, nil, mem.Init.Span(), fmt.Sprintf("field '%s'", mem.Name))
 			}
 		case *ast.FuncDecl:
 			if prev, dup := memberNames[mem.Name]; dup {
@@ -187,7 +222,12 @@ func (c *Checker) checkObjectDecl(mod *ModuleInfo, obj *ast.ObjectDecl) {
 					c.diags.Errorf(p.Pos, "object '%s' method '%s' parameter '%s' cannot be ARC type", obj.Name, mem.Name, p.Name)
 				}
 			}
-			c.checkFuncDecl(mod, mem, true, mem.NoARC)
+			c.checkFuncDecl(mod, mem, checkCtx{
+				inObject:    true,
+				inNoARC:     mem.NoARC,
+				expectedRet: mem.ReturnType,
+				selfType:    selfType,
+			})
 		}
 	}
 }
@@ -214,6 +254,7 @@ func (c *Checker) checkClassDecl(mod *ModuleInfo, cls *ast.ClassDecl) {
 	}
 
 	// Collect class member names & check duplicates
+	selfType := &ast.NamedType{Name: cls.Name}
 	memberMethods := make(map[string]*ast.FuncDecl)
 	memberNames := make(map[string]token.Pos)
 	for _, m := range cls.Members {
@@ -223,6 +264,9 @@ func (c *Checker) checkClassDecl(mod *ModuleInfo, cls *ast.ClassDecl) {
 				c.diags.Errorf(mem.NamePos, "duplicate member %q in class %q (previously declared at %s)", mem.Name, cls.Name, prev.String())
 			}
 			memberNames[mem.Name] = mem.NamePos
+			if mem.Init != nil && mem.Type != nil {
+				c.checkExprAssignable(mod, mem.Type, mem.Init, nil, mem.Init.Span(), fmt.Sprintf("field '%s'", mem.Name))
+			}
 		case *ast.FuncDecl:
 			if prev, dup := memberNames[mem.Name]; dup {
 				c.diags.Errorf(mem.NamePos, "duplicate member %q in class %q (previously declared at %s)", mem.Name, cls.Name, prev.String())
@@ -239,11 +283,22 @@ func (c *Checker) checkClassDecl(mod *ModuleInfo, cls *ast.ClassDecl) {
 				c.diags.Errorf(mem.NamePos, "method '%s' marked 'override' does not override any superclass method", mem.Name)
 			}
 
-			c.checkFuncDecl(mod, mem, false, mem.NoARC)
+			c.checkFuncDecl(mod, mem, checkCtx{
+				inNoARC:     mem.NoARC,
+				expectedRet: mem.ReturnType,
+				selfType:    selfType,
+			})
 		case *ast.InitDecl:
-			c.checkBlock(mod, mem.Body, false, mem.NoARC, NewScopeStack())
+			ss := NewScopeStack()
+			ss.Current().Define(&Symbol{Name: "self", Kind: SymVar, IsLet: true, Type: selfType, Pos: mem.Pos})
+			for _, p := range mem.Params {
+				ss.Current().Define(&Symbol{Name: p.Name, Kind: SymVar, IsLet: !p.IsVar && !p.IsInout, IsInout: p.IsInout, Type: p.Type, Pos: p.Pos})
+			}
+			c.checkBlock(mod, mem.Body, checkCtx{inNoARC: mem.NoARC, inInit: true, selfType: selfType}, ss)
 		case *ast.DeinitDecl:
-			c.checkBlock(mod, mem.Body, false, false, NewScopeStack())
+			ss := NewScopeStack()
+			ss.Current().Define(&Symbol{Name: "self", Kind: SymVar, IsLet: true, Type: selfType, Pos: mem.Pos})
+			c.checkBlock(mod, mem.Body, checkCtx{selfType: selfType}, ss)
 		}
 	}
 
@@ -279,8 +334,8 @@ func (c *Checker) checkProtocolDecl(mod *ModuleInfo, proto *ast.ProtocolDecl) {
 	}
 }
 
-func (c *Checker) checkFuncDecl(mod *ModuleInfo, fn *ast.FuncDecl, inObject bool, inNoARC bool) {
-	if inNoARC {
+func (c *Checker) checkFuncDecl(mod *ModuleInfo, fn *ast.FuncDecl, ctx checkCtx) {
+	if ctx.inNoARC {
 		if fn.ReturnType != nil && c.typeContainsARC(mod, fn.ReturnType) {
 			c.diags.Errorf(fn.NamePos, "@noarc function '%s' cannot return ARC type", fn.Name)
 		}
@@ -302,77 +357,119 @@ func (c *Checker) checkFuncDecl(mod *ModuleInfo, fn *ast.FuncDecl, inObject bool
 		return
 	}
 	ss := NewScopeStack()
+	if ctx.selfType != nil {
+		ss.Current().Define(&Symbol{Name: "self", Kind: SymVar, IsLet: !fn.Mutating, Type: ctx.selfType, Pos: fn.Pos})
+	}
 	for _, p := range fn.Params {
 		if _, isAlias := mod.Aliases[p.Name]; isAlias {
 			c.diags.Errorf(p.Pos, "name '%s' conflicts with module alias '%s'", p.Name, p.Name)
 		}
 		ss.Current().Define(&Symbol{Name: p.Name, Kind: SymVar, IsLet: !p.IsVar && !p.IsInout, IsInout: p.IsInout, Type: p.Type, Pos: p.Pos})
 	}
-	c.checkBlock(mod, fn.Body, inObject, inNoARC, ss)
+	c.checkBlock(mod, fn.Body, ctx, ss)
+	if !isVoidType(fn.ReturnType) && !blockAlwaysReturns(fn.Body) {
+		c.diags.Errorf(fn.NamePos, "missing return in function '%s' returning '%s'", fn.Name, FormatType(fn.ReturnType))
+	}
 }
 
-func (c *Checker) checkBlock(mod *ModuleInfo, blk *ast.BlockStmt, inObject, inNoARC bool, ss *ScopeStack) {
+func (c *Checker) checkBlock(mod *ModuleInfo, blk *ast.BlockStmt, ctx checkCtx, ss *ScopeStack) {
 	if blk == nil {
 		return
 	}
 	ss.Push()
 	defer ss.Pop()
 	for _, s := range blk.Stmts {
-		c.checkStmt(mod, s, inObject, inNoARC, ss)
+		c.checkStmt(mod, s, ctx, ss)
 	}
 }
 
-func (c *Checker) checkStmt(mod *ModuleInfo, stmt ast.Stmt, inObject, inNoARC bool, ss *ScopeStack) {
+func (c *Checker) checkStmt(mod *ModuleInfo, stmt ast.Stmt, ctx checkCtx, ss *ScopeStack) {
 	switch s := stmt.(type) {
 	case *ast.VarDecl:
 		// Module alias collision check (Module Alias Spec §4.3)
 		if _, isAlias := mod.Aliases[s.Name]; isAlias {
 			c.diags.Errorf(s.NamePos, "name '%s' conflicts with module alias '%s'", s.Name, s.Name)
 		}
-		if existing, ok := ss.Current().Define(&Symbol{Name: s.Name, Kind: SymVar, IsLet: s.IsLet, Type: s.Type, Pos: s.NamePos}); !ok {
-			c.diags.Errorf(s.NamePos, "duplicate local variable %q (previously declared at %s)", s.Name, existing.Pos.String())
-		}
-		if (inObject || inNoARC) && s.Type != nil && c.typeContainsARC(mod, s.Type) {
-			ctx := "@noarc"
-			if inObject {
-				ctx = "object method"
+		if (ctx.inObject || ctx.inNoARC) && s.Type != nil && c.typeContainsARC(mod, s.Type) {
+			area := "@noarc"
+			if ctx.inObject {
+				area = "object method"
 			}
-			c.diags.Errorf(s.NamePos, "ARC variable '%s' is forbidden inside %s", s.Name, ctx)
+			c.diags.Errorf(s.NamePos, "ARC variable '%s' is forbidden inside %s", s.Name, area)
 		}
+		var inferredType ast.TypeExpr
 		if s.Init != nil {
-			c.checkExpr(mod, s.Init, inObject, inNoARC, ss)
+			c.checkExpr(mod, s.Init, ctx, ss)
+			if s.Type != nil {
+				c.checkExprAssignable(mod, s.Type, s.Init, ss, s.Init.Span(), fmt.Sprintf("variable '%s'", s.Name))
+			} else {
+				inferredType = c.inferExprType(mod, s.Init, ss)
+				if isNilType(inferredType) {
+					c.diags.ErrorWithHint(
+						s.Init.Span(),
+						fmt.Sprintf("cannot infer type for 'nil' in declaration of '%s'", s.Name),
+						fmt.Sprintf("add an explicit optional type annotation, e.g. 'var %s: Type? = nil'", s.Name),
+					)
+					inferredType = nil
+				}
+			}
+		}
+		symType := s.Type
+		if symType == nil {
+			symType = inferredType
+		}
+		if s.Name != "_" {
+			if existing, ok := ss.Current().Define(&Symbol{Name: s.Name, Kind: SymVar, IsLet: s.IsLet, Type: symType, Pos: s.NamePos}); !ok {
+				c.diags.Errorf(s.NamePos, "duplicate local variable %q (previously declared at %s)", s.Name, existing.Pos.String())
+			}
 		}
 
 	case *ast.TupleDestructDecl:
-		for _, name := range s.Names {
+		var tupleElems []ast.TypeExpr
+		if s.Init != nil {
+			c.checkExpr(mod, s.Init, ctx, ss)
+			if initT := c.inferExprType(mod, s.Init, ss); initT != nil {
+				if tt, ok := initT.(*ast.TupleType); ok {
+					if len(tt.Elems) != len(s.Names) {
+						c.diags.Errorf(s.Pos, "tuple destructuring count mismatch: expected %d elements, got %d", len(tt.Elems), len(s.Names))
+					} else {
+						tupleElems = tt.Elems
+					}
+				}
+			}
+		}
+		for i, name := range s.Names {
 			if _, isAlias := mod.Aliases[name]; isAlias {
 				c.diags.Errorf(s.Pos, "name '%s' conflicts with module alias '%s'", name, name)
 			}
-			ss.Current().Define(&Symbol{Name: name, Kind: SymVar, IsLet: s.IsLet, Pos: s.Pos})
-		}
-		if s.Init != nil {
-			c.checkExpr(mod, s.Init, inObject, inNoARC, ss)
+			var elemT ast.TypeExpr
+			if i < len(tupleElems) {
+				elemT = tupleElems[i]
+			}
+			if name != "_" {
+				ss.Current().Define(&Symbol{Name: name, Kind: SymVar, IsLet: s.IsLet, Type: elemT, Pos: s.Pos})
+			}
 		}
 
 	case *ast.DeferStmt:
-		if inNoARC {
+		if ctx.inNoARC {
 			c.diags.ErrorWithHint(
 				s.Pos,
 				"'defer' statement is forbidden inside @noarc function",
 				"release C resources explicitly before returning in @noarc code",
 			)
 		}
-		c.checkBlock(mod, s.Body, inObject, inNoARC, ss)
+		c.checkBlock(mod, s.Body, ctx, ss)
 
 	case *ast.RawObjCStmt:
-		if inNoARC {
+		if ctx.inNoARC {
 			c.diags.ErrorWithHint(
 				s.Pos,
 				"'@objc { ... }' block is forbidden inside @noarc function",
 				"use extern \"C\" or @cFn for C interop inside @noarc functions",
 			)
 		}
-		if inObject {
+		if ctx.inObject {
 			c.diags.Errorf(s.Pos, "'@objc { ... }' block is forbidden inside pure POD object method")
 		}
 
@@ -381,32 +478,61 @@ func (c *Checker) checkStmt(mod *ModuleInfo, stmt ast.Stmt, inObject, inNoARC bo
 			if _, isAlias := mod.Aliases[s.IfLetName]; isAlias {
 				c.diags.Errorf(s.Pos, "name '%s' conflicts with module alias '%s'", s.IfLetName, s.IfLetName)
 			}
-			c.checkExpr(mod, s.IfLetExpr, inObject, inNoARC, ss)
+			c.checkExpr(mod, s.IfLetExpr, ctx, ss)
+			var unwrappedType ast.TypeExpr
+			if exprT := c.inferExprType(mod, s.IfLetExpr, ss); exprT != nil {
+				if opt, ok := exprT.(*ast.OptionalType); ok {
+					unwrappedType = opt.Inner
+				} else if !isNilType(exprT) {
+					unwrappedType = exprT
+				}
+			}
 			ss.Push()
-			ss.Current().Define(&Symbol{Name: s.IfLetName, Kind: SymVar, IsLet: true, Pos: s.Pos})
-			c.checkBlock(mod, s.Then, inObject, inNoARC, ss)
+			ss.Current().Define(&Symbol{Name: s.IfLetName, Kind: SymVar, IsLet: true, Type: unwrappedType, Pos: s.Pos})
+			c.checkBlock(mod, s.Then, ctx, ss)
 			ss.Pop()
 		} else {
-			c.checkExpr(mod, s.Cond, inObject, inNoARC, ss)
-			c.checkBlock(mod, s.Then, inObject, inNoARC, ss)
+			c.checkExpr(mod, s.Cond, ctx, ss)
+			if condT := c.inferExprType(mod, s.Cond, ss); condT != nil && !isBoolType(condT) {
+				c.diags.Errorf(s.Cond.Span(), "condition in 'if' statement must be 'bool', got '%s'", FormatType(condT))
+			}
+			c.checkBlock(mod, s.Then, ctx, ss)
 		}
 		if s.Else != nil {
-			c.checkStmt(mod, s.Else, inObject, inNoARC, ss)
+			c.checkStmt(mod, s.Else, ctx, ss)
 		}
 
 	case *ast.ForStmt:
-		c.checkExpr(mod, s.Iter, inObject, inNoARC, ss)
+		c.checkExpr(mod, s.Iter, ctx, ss)
+		var elemType ast.TypeExpr
+		if bin, ok := s.Iter.(*ast.BinaryExpr); ok && (bin.Op == token.RANGE_FULL || bin.Op == token.RANGE_HALF) {
+			elemType = &ast.NamedType{Name: "i64"}
+		} else if iterT := c.inferExprType(mod, s.Iter, ss); iterT != nil {
+			switch t := iterT.(type) {
+			case *ast.ArrayType:
+				elemType = t.Elem
+			case *ast.CSliceType:
+				elemType = t.Elem
+			case *ast.DictType:
+				elemType = t.Key
+			}
+		}
 		ss.Push()
-		ss.Current().Define(&Symbol{Name: s.VarName, Kind: SymVar, IsLet: true, Pos: s.Pos})
-		c.checkBlock(mod, s.Body, inObject, inNoARC, ss)
+		if s.VarName != "_" {
+			ss.Current().Define(&Symbol{Name: s.VarName, Kind: SymVar, IsLet: true, Type: elemType, Pos: s.Pos})
+		}
+		c.checkBlock(mod, s.Body, ctx, ss)
 		ss.Pop()
 
 	case *ast.WhileStmt:
-		c.checkExpr(mod, s.Cond, inObject, inNoARC, ss)
-		c.checkBlock(mod, s.Body, inObject, inNoARC, ss)
+		c.checkExpr(mod, s.Cond, ctx, ss)
+		if condT := c.inferExprType(mod, s.Cond, ss); condT != nil && !isBoolType(condT) {
+			c.diags.Errorf(s.Cond.Span(), "condition in 'while' statement must be 'bool', got '%s'", FormatType(condT))
+		}
+		c.checkBlock(mod, s.Body, ctx, ss)
 
 	case *ast.BlockStmt:
-		c.checkBlock(mod, s, inObject, inNoARC, ss)
+		c.checkBlock(mod, s, ctx, ss)
 
 	case *ast.AssignStmt:
 		if idxExpr, ok := s.Target.(*ast.IndexExpr); ok {
@@ -420,88 +546,144 @@ func (c *Checker) checkStmt(mod *ModuleInfo, stmt ast.Stmt, inObject, inNoARC bo
 				}
 			}
 		}
-		c.checkExpr(mod, s.Target, inObject, inNoARC, ss)
-		c.checkExpr(mod, s.Value, inObject, inNoARC, ss)
+		c.checkExpr(mod, s.Target, ctx, ss)
+		c.checkExpr(mod, s.Value, ctx, ss)
+		if targetT := c.inferExprType(mod, s.Target, ss); targetT != nil {
+			// Dict subscript write (`dict[k] = v`): inferIndexType returns V?, but assignment accepts V or nil.
+			if idxExpr, ok := s.Target.(*ast.IndexExpr); ok {
+				if _, isDict := c.inferExprType(mod, idxExpr.Object, ss).(*ast.DictType); isDict {
+					c.checkExprAssignable(mod, targetT, s.Value, ss, s.Value.Span(), "assignment")
+					break
+				}
+			}
+			c.checkExprAssignable(mod, targetT, s.Value, ss, s.Value.Span(), "assignment")
+		}
 
 	case *ast.ReturnStmt:
 		if s.Value != nil {
-			c.checkExpr(mod, s.Value, inObject, inNoARC, ss)
+			c.checkExpr(mod, s.Value, ctx, ss)
+		}
+		if ctx.unknownClosure {
+			return
+		}
+		if ctx.inInit {
+			if s.Value != nil {
+				if _, isSelf := s.Value.(*ast.SelfExpr); !isSelf {
+					c.checkExprAssignable(mod, ctx.selfType, s.Value, ss, s.Value.Span(), "init return")
+				}
+			}
+			return
+		}
+		if isVoidType(ctx.expectedRet) {
+			if s.Value != nil {
+				c.diags.Errorf(s.Pos, "void function cannot return a value")
+			}
+		} else {
+			if s.Value == nil {
+				c.diags.Errorf(s.Pos, "non-void function must return a value of type '%s'", FormatType(ctx.expectedRet))
+			} else {
+				c.checkExprAssignable(mod, ctx.expectedRet, s.Value, ss, s.Value.Span(), "return statement")
+			}
 		}
 
 	case *ast.ExprStmt:
-		c.checkExpr(mod, s.Expr, inObject, inNoARC, ss)
+		c.checkExpr(mod, s.Expr, ctx, ss)
 	}
 }
 
-func (c *Checker) checkExpr(mod *ModuleInfo, expr ast.Expr, inObject, inNoARC bool, ss *ScopeStack) {
+func (c *Checker) checkExpr(mod *ModuleInfo, expr ast.Expr, ctx checkCtx, ss *ScopeStack) {
 	if expr == nil {
 		return
 	}
-	ctx := "@noarc function"
-	if inObject {
-		ctx = "pure POD object method"
+	area := "@noarc function"
+	if ctx.inObject {
+		area = "pure POD object method"
 	}
 
 	switch e := expr.(type) {
+	case *ast.IdentExpr:
+		c.checkIdentResolved(mod, e, ss, false)
 	case *ast.StringLit:
-		if inObject || inNoARC {
-			c.diags.Errorf(e.Pos, "String literal is forbidden inside %s", ctx)
+		if ctx.inObject || ctx.inNoARC {
+			c.diags.Errorf(e.Pos, "String literal is forbidden inside %s", area)
 		}
 	case *ast.InterpStringExpr:
-		if inObject || inNoARC {
-			c.diags.Errorf(e.Pos, "string interpolation is forbidden inside %s", ctx)
+		if ctx.inObject || ctx.inNoARC {
+			c.diags.Errorf(e.Pos, "string interpolation is forbidden inside %s", area)
 		}
 		for _, part := range e.Parts {
-			c.checkExpr(mod, part, inObject, inNoARC, ss)
+			c.checkExpr(mod, part, ctx, ss)
 		}
 	case *ast.FormattedExpr:
-		c.checkExpr(mod, e.Expr, inObject, inNoARC, ss)
+		c.checkExpr(mod, e.Expr, ctx, ss)
 	case *ast.ArrayLit:
-		if inObject || inNoARC {
-			c.diags.Errorf(e.Pos, "array literal (heap/ARC allocation) is forbidden inside %s", ctx)
+		if ctx.inObject || ctx.inNoARC {
+			c.diags.Errorf(e.Pos, "array literal (heap/ARC allocation) is forbidden inside %s", area)
 		}
 		for _, el := range e.Elems {
-			c.checkExpr(mod, el, inObject, inNoARC, ss)
+			c.checkExpr(mod, el, ctx, ss)
 		}
 	case *ast.CSliceInitExpr:
 		if c.typeContainsARC(mod, e.Elem) {
 			c.diags.Errorf(e.Pos, "@cSlice element type cannot contain ARC objects")
 		}
-		c.checkExpr(mod, e.Ptr, inObject, inNoARC, ss)
-		c.checkExpr(mod, e.Count, inObject, inNoARC, ss)
+		c.checkExpr(mod, e.Ptr, ctx, ss)
+		c.checkExpr(mod, e.Count, ctx, ss)
+		c.checkExprAssignable(mod, &ast.NamedType{Name: "@cPtr"}, e.Ptr, ss, e.Ptr.Span(), "@cSlice ptr argument")
+		c.checkExprAssignable(mod, &ast.NamedType{Name: "i64"}, e.Count, ss, e.Count.Span(), "@cSlice count argument")
 	case *ast.DictLit:
-		if inObject || inNoARC {
-			c.diags.Errorf(e.Pos, "dictionary literal (heap/ARC allocation) is forbidden inside %s", ctx)
+		if ctx.inObject || ctx.inNoARC {
+			c.diags.Errorf(e.Pos, "dictionary literal (heap/ARC allocation) is forbidden inside %s", area)
 		}
 		for _, ent := range e.Entries {
-			c.checkExpr(mod, ent.Key, inObject, inNoARC, ss)
-			c.checkExpr(mod, ent.Value, inObject, inNoARC, ss)
+			c.checkExpr(mod, ent.Key, ctx, ss)
+			c.checkExpr(mod, ent.Value, ctx, ss)
 		}
 	case *ast.ClosureExpr:
-		if inNoARC {
+		if ctx.inNoARC {
 			c.diags.Errorf(e.Pos, "closure is forbidden inside @noarc function")
 		}
 		c.checkClosureNoInoutCapture(e.Body, ss)
-		c.checkBlock(mod, e.Body, inObject, inNoARC, ss)
+		closureCtx := checkCtx{
+			inObject:       ctx.inObject,
+			inNoARC:        ctx.inNoARC,
+			unknownClosure: e.ReturnType == nil,
+			expectedRet:    e.ReturnType,
+			selfType:       ctx.selfType,
+		}
+		if ss == nil {
+			ss = NewScopeStack()
+		}
+		ss.Push()
+		for _, p := range e.Params {
+			ss.Current().Define(&Symbol{Name: p.Name, Kind: SymVar, IsLet: !p.IsVar && !p.IsInout, IsInout: p.IsInout, Type: p.Type, Pos: p.Pos})
+		}
+		c.checkBlock(mod, e.Body, closureCtx, ss)
+		ss.Pop()
+		if e.ReturnType != nil && !isVoidType(e.ReturnType) && !blockAlwaysReturns(e.Body) {
+			c.diags.Errorf(e.Pos, "missing return in closure returning '%s'", FormatType(e.ReturnType))
+		}
 	case *ast.UnaryExpr:
 		if e.Op == token.AMP {
 			c.checkInoutOperand(mod, e.Pos, e.Operand, ss)
 		}
-		c.checkExpr(mod, e.Operand, inObject, inNoARC, ss)
+		c.checkExpr(mod, e.Operand, ctx, ss)
+		c.checkUnaryOp(mod, e, ss)
 	case *ast.BinaryExpr:
-		c.checkExpr(mod, e.Left, inObject, inNoARC, ss)
-		c.checkExpr(mod, e.Right, inObject, inNoARC, ss)
+		c.checkExpr(mod, e.Left, ctx, ss)
+		c.checkExpr(mod, e.Right, ctx, ss)
+		c.checkBinaryOp(mod, e, ss)
 	case *ast.CastExpr:
-		c.checkExpr(mod, e.Expr, inObject, inNoARC, ss)
+		c.checkExpr(mod, e.Expr, ctx, ss)
 	case *ast.TupleExpr:
 		for _, el := range e.Elems {
-			c.checkExpr(mod, el, inObject, inNoARC, ss)
+			c.checkExpr(mod, el, ctx, ss)
 		}
 	case *ast.IndexExpr:
-		c.checkExpr(mod, e.Object, inObject, inNoARC, ss)
-		c.checkExpr(mod, e.Index, inObject, inNoARC, ss)
+		c.checkExpr(mod, e.Object, ctx, ss)
+		c.checkExpr(mod, e.Index, ctx, ss)
 	case *ast.ForceUnwrapExpr:
-		c.checkExpr(mod, e.Expr, inObject, inNoARC, ss)
+		c.checkExpr(mod, e.Expr, ctx, ss)
 	case *ast.MemberExpr:
 		// Check cross-module visibility: modOrAlias.symbol
 		if id, ok := e.Object.(*ast.IdentExpr); ok {
@@ -511,30 +693,30 @@ func (c *Checker) checkExpr(mod *ModuleInfo, expr ast.Expr, inObject, inNoARC bo
 				c.checkImportedSymbolVisibility(id.Name, e.Member, e.Pos)
 			}
 		}
-		c.checkExpr(mod, e.Object, inObject, inNoARC, ss)
+		c.checkExpr(mod, e.Object, ctx, ss)
 	case *ast.CallExpr:
-		c.checkCallExpr(mod, e, inObject, inNoARC, ss)
+		c.checkCallExpr(mod, e, ctx, ss)
 	}
 }
 
-func (c *Checker) checkCallExpr(mod *ModuleInfo, call *ast.CallExpr, inObject, inNoARC bool, ss *ScopeStack) {
+func (c *Checker) checkCallExpr(mod *ModuleInfo, call *ast.CallExpr, ctx checkCtx, ss *ScopeStack) {
 	if id, ok := call.Callee.(*ast.IdentExpr); ok {
 		// Forbid ARC print/nslog/args/file I/O inside object methods and @noarc
 		switch id.Name {
 		case "print", "nslog", "args", "readFile", "writeFile", "fileExists":
-			if inObject || inNoARC {
-				ctx := "@noarc function"
-				if inObject {
-					ctx = "pure POD object method"
+			if ctx.inObject || ctx.inNoARC {
+				area := "@noarc function"
+				if ctx.inObject {
+					area = "pure POD object method"
 				}
-				c.diags.Errorf(call.Pos, "ARC-based '%s' is forbidden inside %s", id.Name, ctx)
+				c.diags.Errorf(call.Pos, "ARC-based '%s' is forbidden inside %s", id.Name, area)
 			}
 		}
 
 		// Forbid memcpy/memset on ARC-containing tuple variables (SPEC §4.3)
 		if id.Name == "memcpy" || id.Name == "memset" {
 			for _, arg := range call.Args {
-				if argID, ok := arg.Value.(*ast.IdentExpr); ok {
+				if argID, ok := arg.Value.(*ast.IdentExpr); ok && ss != nil {
 					if sym, found := ss.Current().Lookup(argID.Name); found && sym.Type != nil {
 						if _, isTup := sym.Type.(*ast.TupleType); isTup && c.typeContainsARC(mod, sym.Type) {
 							c.diags.Errorf(arg.Pos, "cannot pass ARC-containing tuple '%s' to '%s'", argID.Name, id.Name)
@@ -545,7 +727,7 @@ func (c *Checker) checkCallExpr(mod *ModuleInfo, call *ast.CallExpr, inObject, i
 		}
 
 		// Inside @noarc: forbid calling non-@noarc Owift functions and class constructors
-		if inNoARC {
+		if ctx.inNoARC {
 			if sym, found := mod.Scope.Lookup(id.Name); found {
 				if sym.Kind == SymFunc && !sym.NoARC {
 					c.diags.Errorf(call.Pos, "@noarc function cannot call non-@noarc function '%s'", id.Name)
@@ -555,7 +737,7 @@ func (c *Checker) checkCallExpr(mod *ModuleInfo, call *ast.CallExpr, inObject, i
 				}
 			}
 		}
-		if inObject {
+		if ctx.inObject {
 			if sym, found := mod.Scope.Lookup(id.Name); found && sym.Kind == SymClass {
 				c.diags.Errorf(call.Pos, "pure POD object method cannot allocate ARC class '%s'", id.Name)
 			}
@@ -566,7 +748,7 @@ func (c *Checker) checkCallExpr(mod *ModuleInfo, call *ast.CallExpr, inObject, i
 			if fnDecl, ok := sym.Decl.(*ast.FuncDecl); ok {
 				for i, p := range fnDecl.Params {
 					if p.IsVar && i < len(call.Args) {
-						if argID, ok := call.Args[i].Value.(*ast.IdentExpr); ok {
+						if argID, ok := call.Args[i].Value.(*ast.IdentExpr); ok && ss != nil {
 							if argSym, ok := ss.Current().Lookup(argID.Name); ok && argSym.IsLet {
 								c.diags.ErrorWithHint(
 									call.Args[i].Pos,
@@ -582,7 +764,7 @@ func (c *Checker) checkCallExpr(mod *ModuleInfo, call *ast.CallExpr, inObject, i
 	}
 
 	// Check mutating collection methods on immutable collection
-	if mem, ok := call.Callee.(*ast.MemberExpr); ok {
+	if mem, ok := call.Callee.(*ast.MemberExpr); ok && ss != nil {
 		switch mem.Member {
 		case "append", "pop", "removeAt", "insert", "remove", "clear":
 			if objID, ok := mem.Object.(*ast.IdentExpr); ok {
@@ -605,22 +787,16 @@ func (c *Checker) checkCallExpr(mod *ModuleInfo, call *ast.CallExpr, inObject, i
 	}
 
 	// Check mutating object method called on immutable `let` object
-	if mem, ok := call.Callee.(*ast.MemberExpr); ok {
+	if mem, ok := call.Callee.(*ast.MemberExpr); ok && ss != nil {
 		if objID, ok := mem.Object.(*ast.IdentExpr); ok {
 			if sym, found := ss.Current().Lookup(objID.Name); found && sym.IsLet {
 				if nt, ok := sym.Type.(*ast.NamedType); ok {
-					if objSym, ok := mod.Scope.Lookup(nt.Name); ok && objSym.Kind == SymObject {
-						if objDecl, ok := objSym.Decl.(*ast.ObjectDecl); ok {
-							for _, m := range objDecl.Members {
-								if fn, ok := m.(*ast.FuncDecl); ok && fn.Name == mem.Member && fn.Mutating {
-									c.diags.ErrorWithHint(
-										call.Pos,
-										fmt.Sprintf("cannot call mutating method '%s' on immutable object '%s'", mem.Member, objID.Name),
-										fmt.Sprintf("declare '%s' with 'var' instead of 'let'", objID.Name),
-									)
-								}
-							}
-						}
+					if fn := c.lookupMethodDecl(mod, nt, mem.Member); fn != nil && fn.Mutating {
+						c.diags.ErrorWithHint(
+							call.Pos,
+							fmt.Sprintf("cannot call mutating method '%s' on immutable object '%s'", mem.Member, objID.Name),
+							fmt.Sprintf("declare '%s' with 'var' instead of 'let'", objID.Name),
+						)
 					}
 				}
 			}
@@ -629,10 +805,16 @@ func (c *Checker) checkCallExpr(mod *ModuleInfo, call *ast.CallExpr, inObject, i
 
 	c.checkInoutCallArgs(mod, call)
 
-	c.checkExpr(mod, call.Callee, inObject, inNoARC, ss)
-	for _, arg := range call.Args {
-		c.checkExpr(mod, arg.Value, inObject, inNoARC, ss)
+	if id, ok := call.Callee.(*ast.IdentExpr); ok {
+		c.checkIdentResolved(mod, id, ss, true)
+	} else {
+		c.checkExpr(mod, call.Callee, ctx, ss)
 	}
+	for _, arg := range call.Args {
+		c.checkExpr(mod, arg.Value, ctx, ss)
+	}
+
+	c.checkCallArityAndTypes(mod, call, ss)
 }
 
 func (c *Checker) checkInoutOperand(mod *ModuleInfo, pos token.Pos, operand ast.Expr, ss *ScopeStack) {
