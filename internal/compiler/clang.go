@@ -187,7 +187,7 @@ func compileArgs(opts Options, sliceArch, minVer, srcPath, objPath string) []str
 		"-Wunguarded-availability",
 		"-fno-caret-diagnostics",
 		"-ferror-limit=5",
-		"-I" + opts.BuildDir,
+		"-iquote", opts.BuildDir,
 	}
 	if opts.Release {
 		args = append(args, "-O2")

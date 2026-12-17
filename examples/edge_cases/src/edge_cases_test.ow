@@ -1,0 +1,38 @@
+import dsp_edge as dsp
+
+enum TestState : i32 {
+    case ready = 0;
+    case busy = 1;
+    case done = 2;
+}
+
+func state_code(s: TestState) -> i64 {
+    switch s {
+        case .ready:
+            return 10;
+        case .busy, .done:
+            return 20;
+    }
+}
+
+func test_dsp_accum_and_inout() -> Void {
+    var acc = dsp.Accum(sum: 0.0, scale: 2.0, count: 0);
+    let v = dsp.add_twice(&acc, 1.5);
+    assert(dsp.f32_near(v, 6.0, 0.0001), "add_twice should yield 6.0");
+    assertEq(acc.count, 2 as i32);
+
+    acc.reset();
+    assertEq(acc.count, 0 as i32);
+    assert(dsp.f32_near(acc.sum, 0.0, 0.0001));
+}
+
+func test_switch_and_contextual_float() -> Void {
+    let f: f32 = 4 / 3;
+    let d: f64 = 4 / 3;
+    assert(dsp.f32_near(f, 1.333333, 0.001));
+    assert(d > 1.333 && d < 1.334);
+
+    let s: TestState = .busy;
+    assertEq(state_code(.ready), 10);
+    assertEq(state_code(s), 20);
+}

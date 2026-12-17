@@ -1,7 +1,7 @@
 # Owift Language Specification & AI Programming Reference (`owift-SPEC.md`)
 
 > **Target Audience:** AI coding agents and developers writing production Owift (`.ow`) programs.  
-> **Scope:** Complete, implementation-verified specification of Owift (v0.2.5 + `f32` contextual literal inference, `inout`/`&`, and `@cSlice<T>`).  
+> **Scope:** Complete, implementation-verified specification of Owift (v0.2.5 + `f32` contextual literal inference, `inout`/`&`, `@cSlice<T>`, `switch`/`enum` exhaustiveness, frontend static type checker, and `owift test`).  
 > **Compilation Target:** Objective-C (`.h`/`.m`) + C hybrid compiled with Apple Clang (`/usr/bin/clang`, `-fobjc-arc`, `macos_min = "10.9"`+).
 
 ---
@@ -40,13 +40,14 @@ owift new   <name> [--lib]                # Create a standalone .ow file
 owift check [file.ow]                     # Fast parse + semantic/safety check (no Clang)
 owift build [--debug | --release] [--app] [--verbose] [file.ow]
 owift run   [--debug | --release] [--verbose] [file.ow] [-- <prog_args...>]
+owift test  [--verbose] [path]            # Run *_test.ow tests with assert/assertEq
 owift clean                               # Remove .owift-build/, ./<name>, ./<App>.app
 owift install [--dir <path>]              # Install owift binary and libs/ to ~/.owift (or OWIFT_HOME)
 owift version                             # Print version, Clang path, macOS SDK
 owift --rebuild-cache                     # Rebuild Cocoa .bridgesupport cache
 ```
-- **Single-file mode:** Pass a `.ow` file directly (`owift run hello.ow`, `owift check hello.ow`) without needing `owift.toml`.
-- **Project mode:** Run from a directory containing `owift.toml`. All `.ow` files under `src/` and `[dependencies]` are compiled together.
+- **Single-file mode:** Pass a `.ow` file directly (`owift run hello.ow`, `owift check hello.ow`, `owift test foo_test.ow`) without needing `owift.toml`.
+- **Project mode:** Run from a directory containing `owift.toml`. All non-test `.ow` files under `src/` and `[dependencies]` are compiled together. `owift test` additionally discovers `*_test.ow` files and executes all zero-arg `func test...() -> Void` functions.
 - **Compiler:** Prefers Apple Clang (`/usr/bin/clang`); override via `OWIFT_CLANG`.
 - **Build outputs:** `owift run` builds inside `.owift-build/`; `owift build` places the final binary at `./<package.name>`; `owift build --app` creates `./<bundle.name>.app`.
 
@@ -89,7 +90,7 @@ identifier = "com.owift.myapp"
 - Booleans & nil: `true`, `false`, `nil`.
 
 ### 3.2 Hard Keywords
-`func`, `let`, `var`, `class`, `object`, `protocol`, `enum`, `case`, `mutating`, `inout`, `override`, `defer`, `extern`, `as`, `in`, `if`, `else`, `for`, `while`, `return`, `break`, `continue`, `nil`, `true`, `false`, `self`, `Self`, `super`, `weak`, `unowned`, `import`, `bitand`, `bitor`, `xor`, `bitnot`, `shl`, `shr`.
+`func`, `let`, `var`, `class`, `object`, `protocol`, `enum`, `case`, `switch`, `default`, `mutating`, `inout`, `override`, `defer`, `extern`, `as`, `in`, `if`, `else`, `for`, `while`, `return`, `break`, `continue`, `nil`, `true`, `false`, `self`, `Self`, `super`, `weak`, `unowned`, `import`, `bitand`, `bitor`, `xor`, `bitnot`, `shl`, `shr`.
 
 ### 3.3 `@` Directives
 - `@objc { ... }`: Raw Objective-C/C block (6-state scanner safely ignores braces inside comments/strings/chars; supports `${var}` substitution).
@@ -224,12 +225,21 @@ let cb = ([weak self] v: i32) -> Void {
 - Capture list supports `[weak self]` and `[unowned self]`.
 - Closures are forbidden inside `@noarc` functions.
 
-### 7.4 Control Flow, `if let`, `for`, `while`, `defer`
+### 7.4 Control Flow, `if let`, `switch`, `for`, `while`, `defer`
 ```owift
 if let val = maybeNum {
     print("got ${val}");
 } else {
     print("none");
+}
+
+switch mode {
+    case .idle:
+        print("idle");
+    case .running, .paused:
+        print("active");
+    default:
+        print("other");
 }
 
 for i in 0..<10 {
@@ -245,6 +255,10 @@ defer {
     print("runs on scope exit in LIFO order");
 }
 ```
+- **`switch` rules:**
+  - Supports integers, `enum` (with `.case` shorthand or `Enum.case`), `bool`, and `String`.
+  - **No implicit fallthrough:** each `case` is isolated in its own scope and automatically terminates (use `case .a, .b:` to match multiple patterns).
+  - **Enum exhaustiveness:** switching on an `enum` without `default:` requires all cases to be covered (checked statically by `owift check`).
 - `defer` is forbidden inside `@noarc` functions.
 
 ---
@@ -367,6 +381,10 @@ func dispatch_audio(raw: @cPtr, n: i64) -> Void {
 - **Math & Time (`@noarc`-safe, pure C):**
   - `min(a, b)`, `max(a, b)`, `abs(x)`, `clamp(x, lo, hi)`
   - `nowMs() -> i64` (monotonic ms), `sleepMs(ms: i64) -> Void`
+- **Assertions & Testing:**
+  - `assert(cond: bool [, msg: String]) -> Void`
+  - `assertEq(actual, expected [, msg: String]) -> Void`
+  - Under `owift test`, failed assertions record `FAIL <file>:<line>: <msg>` and mark the test failed while continuing subsequent tests; outside `owift test`, they print to `stderr` and `abort()`.
 
 ### 10.2 `String` Operators & Methods
 - Operators: `+` (nil-safe concat), `==`, `!=` (content equality).
@@ -380,8 +398,11 @@ func dispatch_audio(raw: @cPtr, n: i64) -> Void {
 
 ---
 
-## 11. Cocoa Bridge & Diagnostics
+## 11. Cocoa Bridge, Static Type Checker & Diagnostics
 
+- **Frontend Static Type Checker (`owift check`):**
+  - Enforces `let`/`var` initialization & assignment types, `return` type matching (and missing `return` paths on non-`Void` functions/closures), `bool` conditions on `if`/`while`, call arity & argument types, non-optional `nil` / un-unwrapped `T?` rejection, unary/binary operator operand types, undefined identifier/function checks, and `enum` `switch` exhaustiveness.
+  - Preserves contextual literal inference (`let f: f32 = 4 / 3;`, `let m: Mode = .idle;`) and gradual typing for unbridged Cocoa APIs.
 - **Cocoa Bridge:** Classes/methods registered in `.bridgesupport` / `internal/bridge/builtins.go` (e.g. `NSApplication.sharedApplication()`, `NSWindow(...)`, `NSButton(...)`, `NSTextField(...)`, `win.setTitle(...)`, `@sel(onClick:)`) can be called directly in pure Owift syntax. Unbridged APIs can be wrapped in `@objc { ... }`.
 - **Diagnostic Origin Tags:** Clang errors are mapped back to `.ow` positions via in-memory Source Map (no `#line` directives) and tagged as:
   - `[owift:objc-raw]`: Error inside user `@objc { ... }` block

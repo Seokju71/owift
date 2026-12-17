@@ -84,7 +84,7 @@
       "patterns": [
         {
           "name": "keyword.control.owift",
-          "match": "\\b(if|else|for|while|return|break|continue|defer|in)\\b"
+          "match": "\\b(if|else|switch|case|default|for|while|return|break|continue|defer|in)\\b"
         },
         {
           "name": "keyword.other.import.owift",

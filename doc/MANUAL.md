@@ -1,7 +1,7 @@
 # Owift v0.2.5 언어 문법 매뉴얼 & AI 코딩 가이드 (`MANUAL.md`)
 
 > **대상 독자:** Owift 개발자 및 AI 코딩 에이전트(Vibe Coding 컨텍스트 참조용)  
-> **기준 버전:** Owift v0.2.5+ (Stage 0 ~ Stage 4 구현, `f32` 리터럴 문맥 추론, `inout`/`&`, `@cSlice<T>` 반영본)  
+> **기준 버전:** Owift v0.2.5+ (Stage 0 ~ Stage 4, `f32` 리터럴 문맥 추론, `inout`/`&`, `@cSlice<T>`, `switch`/`enum` 완전성 검사, 정적 타입 체커, `owift test` 반영본)  
 > **출력 타겟:** 순수 Objective-C (`.h`/`.m`) 및 C 하이브리드 (`-fobjc-arc`, `macos_min = "10.9"`+)
 
 ---
@@ -39,6 +39,7 @@ owift new   <name> [--lib]                # 단일 .ow 파일 생성 (확장자 
 owift check [file.ow]                     # Clang 없이 문법/타입/의미 분석만 초고속 검사
 owift build [--debug | --release] [--app] [--verbose] [file.ow]
 owift run   [--debug | --release] [--verbose] [file.ow] [-- <args...>]
+owift test  [--verbose] [path]            # *_test.ow 테스트 자동 수집 및 실행 (assert / assertEq)
 owift clean                               # .owift-build/, ./<name>, ./<App>.app 삭제
 owift install [--dir <path>]              # owift 바이너리와 libs/를 ~/.owift (또는 OWIFT_HOME)에 설치
 owift version                             # owift 버전, Apple Clang, macOS SDK 출력
@@ -46,6 +47,7 @@ owift --rebuild-cache                     # Cocoa .bridgesupport gob 캐시 재�
 ```
 - **`owift init` 실행 스크립트(`run.sh`):** 생성 시 현재 디렉토리 이름으로 `[package].name`과 `[bundle].name`을 자동 설정하고, `./run.sh`로 바로 실행하거나 `./run.sh --app`으로 `<디렉토리명>.app`을 빌드·실행할 수 있는 `run.sh`를 함께 생성합니다.
 - 기본 컴파일러는 macOS **Apple Clang (`/usr/bin/clang`)**을 우선 사용합니다(`OWIFT_CLANG` 환경 변수로 재정의 가능).
+- **`owift test` 내장 테스트 러너:** 프로젝트 내 `*_test.ow` 파일(또는 지정한 단일 `.ow` 파일)에서 파라미터 없는 `func test...() -> Void` 함수를 자동 수집해 실행합니다. 일반 `build`/`run`/`check`에서는 `*_test.ow`가 자동 제외됩니다.
 - **출력 위치 분리:**
   - `owift run`: 중간 파일과 실행 바이너리를 모두 `.owift-build/`에 격리 빌드해 실행합니다.
   - `owift build`: 중간 파일(`.h`/`.m`/`.o`/`cache.json`)은 `.owift-build/`에 숨기고 최종 실행 바이너리만 프로젝트 루트(`./<name>`)에 생성합니다.
@@ -224,6 +226,19 @@ let elapsed = nowMs() - t0;
 - `min(a, b)`, `max(a, b)`, `abs(x)`, `clamp(x, lo, hi)`, `nowMs()`, `sleepMs(ms)`는 100% 순수 C(무ARC)로 생성되므로 `@noarc` 실시간 DSP 함수 및 POD `object` 메서드 내부에서도 사용할 수 있습니다.
 - 같은 이름의 사용자 함수를 선언한 모듈에서는 사용자 함수가 우선하며 내장 함수와 충돌하지 않습니다.
 
+### 3.6 단언문 & 내장 테스트 (`owift test`)
+```owift
+// src/math_test.ow
+import math
+
+func test_add() -> Void {
+    assert(math.add(2, 3) == 5);
+    assertEq(math.add(-1, 1), 0, "합이 0이어야 함");
+}
+```
+- `assert(cond: bool [, msg: String])` 및 `assertEq(actual, expected [, msg: String])`를 내장 지원합니다(`String` 비교 포함).
+- `owift test` 실행 시 실패한 테스트의 파일·줄 번호·메시지를 출력하고, 나머지 테스트를 계속 실행한 뒤 실패가 있으면 종료 코드 `1`을 반환합니다. 일반 `owift run`에서는 실패 시 `stderr` 출력 후 `abort()`합니다.
+
 ---
 
 ## 4. 연산자 우선순위 (10단계 Pratt 파서)
@@ -272,11 +287,21 @@ let cb = ([weak self] v: i32) -> Void {
 - 캡처 리스트 `[weak self]`, `[unowned self]`를 지원합니다.
 - POD `object`를 캡처할 때는 값 복사가 수행됩니다.
 
-### 5.3 제어 흐름 & `defer` & `enum`
+### 5.3 제어 흐름 (`switch`, `if let`, `for`, `while`, `defer`, `enum`)
 ```owift
 enum Mode* : i32 {
     case idle = 0;
     case running = 1;
+    case paused = 2;
+}
+
+func describe*(m: Mode) -> String {
+    switch m {
+        case .idle:
+            return "idle";
+        case .running, .paused:
+            return "active";
+    }
 }
 
 func run*() -> Void {
@@ -290,6 +315,10 @@ func run*() -> Void {
     }
 }
 ```
+- **`switch` 문:**
+  - 정수, `enum`(`.case` 축약형 또는 `Mode.case`), `bool`, `String` 분기를 지원합니다.
+  - **암묵적 fallthrough 금지:** 각 `case`는 독립 스코프로 격리되며 자동으로 종료됩니다(복수 조건은 `case .a, .b:`처럼 쉼표로 나열).
+  - **`enum` 완전성(Exhaustiveness) 검사:** `default:` 없이 `enum`을 `switch`할 때 누락된 케이스가 있으면 `owift check` 단계에서 컴파일 에러를 발생시킵니다.
 - `defer { ... }`는 스코프 종료 시 LIFO 순서로 실행되며 뒤에 `;`를 붙이지 않습니다.
 - `enum`은 Objective-C `NS_ENUM`과 1:1 매핑됩니다.
 
@@ -418,7 +447,8 @@ func log_value(x: i64) -> Void {
 1. **POD `object` 생성자, `inout`, `@cSlice<T>`:** `Vec2()`, `Vec2(x: 1.0, y: 2.0)` 생성자와 `mutating` 메서드, `inout`/`&` 포인터 전달, `@cSlice<T>` 버퍼 뷰를 `@noarc` 포함 순수 Owift에서 직접 사용할 수 있습니다. (GCD/CoreAudio 콜백 등록 등 원시 C 런타임 경계만 `@objc`를 사용합니다.)
 2. **Cocoa API & `@sel(...)`:** `NSWindow(...)`, `NSTextField(...)`, `NSButton(...)` 생성자와 메서드 호출(`win.setTitle(...)`, `NSApplication.sharedApplication()`), 셀렉터 리터럴(`@sel(onIncrement:)`)을 순수 Owift 문법으로 직접 사용할 수 있습니다(`bridge/builtins.go`에 없는 Cocoa 심볼만 `@objc { ... }` 블록으로 작성).
 3. **부동소수점 리터럴 문맥 추론 (`f32` 및 Swift 방식 정수 리터럴 승격):** 부동소수점 리터럴(`0.1`)은 기대 타입이 `f32`이면 자동으로 `0.1f`로 추론됩니다. 또한 Swift처럼 `let b: f64 = 4 / 3;` → `(4.0 / 3.0)`, `let c: f32 = 4 / 3;` → `(4.0f / 3.0f)`처럼 부동소수점 문맥의 10진 정수 리터럴도 실수 리터럴로 자동 추론됩니다(타입을 생략한 `let i = 4 / 3;`은 정수 나눗셈 `1` 유지). 변수 간 형 변환(`i64Var as f32`)에만 `as` 캐스팅을 사용하면 됩니다.
-4. **에러 출처 태그 해석:** Clang 빌드 에러는 `#line` 없이 인메모리 Source Map으로 `.ow` 파일 위치에 역매핑되며 아래 4종 태그로 분류됩니다:
+4. **프론트엔드 정적 타입 체커 (`owift check`):** 선언/대입 타입 일치, `return` 타입 및 모든 분기 `return` 누락 검사, `if`/`while` `bool` 조건식, 함수·메서드 인자 개수 및 타입, 비옵셔널 `nil`·미언래핑 `T?`, 단항/이항 연산자 피연산자 타입, 미선언 심볼, `enum` `switch` 완전성을 Clang 호출 전 `owift check` 단계에서 즉시 차단합니다. (단, 미등록 Cocoa API는 점진적 타이핑으로 오탐 없이 통과합니다.)
+5. **에러 출처 태그 해석:** Clang 빌드 에러는 `#line` 없이 인메모리 Source Map으로 `.ow` 파일 위치에 역매핑되며 아래 4종 태그로 분류됩니다:
    - `[owift:objc-raw]`: `@objc { ... }` 블록 내부 사용자 C/Obj-C 오류
    - `[owift:ffi-mismatch]`: `extern "C"` 선언과 C 헤더/심볼 불일치
    - `[owift:internal-bug]`: 일반 Owift 코드 생성물에서 발생한 Clang 오류(`.owift-build/*.m` 줄 번호 병기)

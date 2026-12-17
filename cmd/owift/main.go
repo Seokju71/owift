@@ -130,6 +130,8 @@ func runCLI(args []string) error {
 		cmd.Stderr = os.Stderr
 		cmd.Stdin = os.Stdin
 		return cmd.Run()
+	case "test":
+		return cmdTest(".", args[1:])
 	case "clean":
 		return cmdClean(".")
 	case "install":
@@ -140,7 +142,7 @@ func runCLI(args []string) error {
 		printUsage()
 		return nil
 	default:
-		return fmt.Errorf("unknown command %q (try: init, new, check, build, run, clean, install, version, --rebuild-cache)", args[0])
+		return fmt.Errorf("unknown command %q (try: init, new, check, build, run, test, clean, install, version, --rebuild-cache)", args[0])
 	}
 }
 
@@ -152,6 +154,7 @@ func printUsage() {
 	fmt.Println("  owift check [file.ow]")
 	fmt.Println("  owift build [--debug | --release] [--app] [--verbose] [file.ow]")
 	fmt.Println("  owift run   [--debug | --release] [--verbose] [file.ow]")
+	fmt.Println("  owift test  [--verbose] [path]")
 	fmt.Println("  owift clean")
 	fmt.Println("  owift install [--dir <path>]")
 	fmt.Println("  owift version")
@@ -622,7 +625,7 @@ func analyzeProject(root, singleFile string) (*analyzer.Result, *config.Config, 
 				if walkErr != nil {
 					return walkErr
 				}
-				if !d.IsDir() && strings.HasSuffix(p, ".ow") {
+				if !d.IsDir() && strings.HasSuffix(p, ".ow") && !strings.HasSuffix(p, "_test.ow") {
 					rel, rErr := filepath.Rel(root, p)
 					if rErr != nil {
 						rel = p

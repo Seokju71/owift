@@ -531,6 +531,9 @@ func (c *Checker) checkStmt(mod *ModuleInfo, stmt ast.Stmt, ctx checkCtx, ss *Sc
 		}
 		c.checkBlock(mod, s.Body, ctx, ss)
 
+	case *ast.SwitchStmt:
+		c.checkSwitchStmt(mod, s, ctx, ss)
+
 	case *ast.BlockStmt:
 		c.checkBlock(mod, s, ctx, ss)
 
@@ -1021,6 +1024,16 @@ func (c *Checker) checkClosureNoInoutCapture(blk *ast.BlockStmt, ss *ScopeStack)
 			walkExpr(s.Cond)
 			if s.Body != nil {
 				for _, st := range s.Body.Stmts {
+					walkStmt(st)
+				}
+			}
+		case *ast.SwitchStmt:
+			walkExpr(s.Value)
+			for _, sc := range s.Cases {
+				for _, p := range sc.Patterns {
+					walkExpr(p)
+				}
+				for _, st := range sc.Body {
 					walkStmt(st)
 				}
 			}

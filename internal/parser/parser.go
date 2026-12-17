@@ -962,6 +962,9 @@ func (p *Parser) parseStmt(allowImplicitReturn bool) ast.Stmt {
 	case token.WHILE:
 		return p.parseWhileStmt()
 
+	case token.SWITCH:
+		return p.parseSwitchStmt()
+
 	case token.RETURN:
 		start := p.advance()
 		var val ast.Expr
@@ -1107,6 +1110,73 @@ func (p *Parser) parseWhileStmt() *ast.WhileStmt {
 		Pos:  start.Pos,
 		Cond: cond,
 		Body: body,
+	}
+}
+
+func (p *Parser) parseSwitchStmt() *ast.SwitchStmt {
+	start := p.advance() // consume 'switch'
+	val := p.parseExpr(precNone)
+	p.expect(token.LBRACE)
+
+	var cases []ast.SwitchCase
+	for p.cur().Kind != token.RBRACE && p.cur().Kind != token.EOF {
+		switch p.cur().Kind {
+		case token.CASE:
+			caseTok := p.advance()
+			var patterns []ast.Expr
+			for {
+				pat := p.parseExpr(precNone)
+				if pat != nil {
+					patterns = append(patterns, pat)
+				}
+				if p.cur().Kind == token.COMMA {
+					p.advance()
+					continue
+				}
+				break
+			}
+			p.expect(token.COLON)
+			var body []ast.Stmt
+			for p.cur().Kind != token.CASE && p.cur().Kind != token.DEFAULT &&
+				p.cur().Kind != token.RBRACE && p.cur().Kind != token.EOF {
+				if st := p.parseStmt(false); st != nil {
+					body = append(body, st)
+				}
+			}
+			cases = append(cases, ast.SwitchCase{
+				Pos:      caseTok.Pos,
+				Patterns: patterns,
+				Body:     body,
+			})
+
+		case token.DEFAULT:
+			defTok := p.advance()
+			p.expect(token.COLON)
+			var body []ast.Stmt
+			for p.cur().Kind != token.CASE && p.cur().Kind != token.DEFAULT &&
+				p.cur().Kind != token.RBRACE && p.cur().Kind != token.EOF {
+				if st := p.parseStmt(false); st != nil {
+					body = append(body, st)
+				}
+			}
+			cases = append(cases, ast.SwitchCase{
+				Pos:       defTok.Pos,
+				IsDefault: true,
+				Body:      body,
+			})
+
+		default:
+			p.diags.Errorf(p.cur().Pos, "expected 'case' or 'default' inside switch statement, got %s", p.cur().Kind)
+			p.advance()
+		}
+	}
+
+	p.expect(token.RBRACE)
+	p.forbidTrailingSemicolonAfterBlock("switch")
+	return &ast.SwitchStmt{
+		Pos:   start.Pos,
+		Value: val,
+		Cases: cases,
 	}
 }
 
@@ -1301,6 +1371,11 @@ func (p *Parser) parsePrefixExpr() ast.Expr {
 
 	case token.AT_SEL:
 		return p.parseSelectorExpr()
+
+	case token.DOT:
+		dotTok := p.advance()
+		nameTok, _ := p.expect(token.IDENT)
+		return &ast.EnumShorthandExpr{Pos: dotTok.Pos, Name: nameTok.Literal}
 
 	default:
 		p.diags.Errorf(tok.Pos, "unexpected token %s (%q) in expression", tok.Kind, tok.Literal)

@@ -1,7 +1,7 @@
 # Owift 향후 개선 로드맵 (`doc/IMPROVEMENTS.md`)
 
-> **기준 시점:** v0.2.5+ (`f32`/Swift식 리터럴 문맥 추론, `inout`/`&`, `@cSlice<T>`, `@cPtr<T>`, `owift install`, `libarclite` 자동 보정, `typedef` 가드 반영 완료)  
-> **목적:** 현재 언어 완성도(약 65~70%)를 실용 베타/1.0 수준(85%+)으로 끌어올리기 위한 우선순위별 기술 백로그를 정리합니다.
+> **기준 시점:** v0.2.5+ (`f32`/Swift식 리터럴 문맥 추론, `inout`/`&`, `@cSlice<T>`, `@cPtr<T>`, `owift install`, `libarclite` 자동 보정, `typedef` 가드, **P0-1/2/3 완료**: 정적 타입 체커, `switch`/`enum` 완전성 검사, `owift test`)  
+> **목적:** P0 핵심 언어 신뢰성 항목 완료 이후, 실용 베타/1.0 수준(85%+)으로 끌어올리기 위한 P1/P2 기술 백로그를 정리합니다.
 
 ---
 
@@ -13,34 +13,21 @@
   - Phase 2: 단항/이항 연산자 피연산자 타입 검사, 미선언 변수/함수 검사, 비-`Void` 함수·클로저의 모든 분기 `return` 누락 검사
   - 단위 테스트(`TestAnalyzerPhase1TypeChecks`, `TestAnalyzerPhase2Checks`) 및 전체 예제(`gui_app`, `counter_app`, `dsp_core`, `edge_cases`, `algo_stress`) 통과 확인.
 
-### 2. `switch` 문 및 `enum` 완전성(Exhaustiveness) 검사
-- **현재 한계:** `enum`은 `NS_ENUM`으로 지원되지만, 분기문이 `if / else if`뿐이어서 상태 머신·파서·이벤트 처리 코드가 장황해집니다.
-- **목표 문법:**
-  ```owift
-  switch mode {
-      case .idle:
-          print("idle");
-      case .running:
-          print("running");
-      default:
-          print("other");
-  }
-  ```
-- **개선 항목:**
-  - `switch` / `default` 키워드 및 AST (`SwitchStmt`, `SwitchCase`) 추가
-  - 암묵적 fallthrough 금지 (C `switch` 생성 시 각 case 끝 `break;` 자동 삽입)
-  - `enum` 대상 `switch`에서 누락된 case가 있고 `default`가 없으면 컴파일 경고/에러
-- **대상 파일:** `internal/token/token.go`, `internal/ast/ast.go`, `internal/parser/parser.go`, `internal/analyzer/checker.go`, `internal/codegen/objc_gen.go`
-- **완료 기준:** 정수/`enum`/`String` `switch` 동작 및 `enum` 누락 검사 단위 테스트 통과.
+### 2. `switch` 문 및 `enum` 완전성(Exhaustiveness) 검사 — ✅ 완료
+- **구현 내역:**
+  - `switch` / `default` 하드 키워드, `SwitchStmt` / `SwitchCase` / `EnumShorthandExpr`(`.idle`) AST 및 파서 추가
+  - `enum` `switch` 완전성(Exhaustiveness) 검사, 중복 `case`/`default` 차단, 미존재 케이스 차단, 패턴 타입 검사, `return` 경로 분석 연동
+  - 코드 생성: 정수/`enum`/`bool`은 네이티브 C `switch` (암묵적 fallthrough 금지, 자동 `break;` 및 스코프 격리), `String`은 `_ow_str_eq` 기반 `if / else if / else` 체인 생성, 다중 패턴(`case .a, .b:`) 및 `Enum.case` / `.case` 축약형 지원
+  - 단위 테스트(`TestAnalyzerSwitchAndEnumExhaustiveness`) 및 E2E 컴파일·실행 테스트(`TestSwitchEnumIntStringEndToEnd`) 통과 확인.
 
-### 3. 내장 테스트 러너 (`owift test`)
-- **현재 한계:** Owift 코드 자체를 단위 테스트할 표준 CLI 명령(`owift test`)이 없어 매번 별도 `examples/` 실행 파일을 만들어야 합니다.
-- **목표 동작:**
-  - `*_test.ow` 파일 또는 `@test func test_xxx() -> Void` 함수를 자동 수집
-  - 내장 `assert(cond)` / `assertEq(a, b)` 제공
-  - `owift test [path]`로 컴파일·실행 후 통과/실패 요약 및 종료 코드 반환
-- **대상 파일:** `cmd/owift/main.go`, `internal/codegen/objc_gen.go`
-- **완료 기준:** `owift test` 한 번으로 프로젝트 내 모든 Owift 테스트 실행 및 실패 위치 출력.
+### 3. 내장 테스트 러너 (`owift test`) — ✅ 완료
+- **구현 내역:**
+  - `owift test [--verbose] [path]` CLI 명령 추가 (`cmd/owift/test_cmd.go`)
+  - 프로젝트 모드(`*_test.ow` 자동 수집 + `src/` 모듈 및 `[dependencies]` 링크, 일반 빌드에서는 `*_test.ow` 자동 제외) 및 단일 파일 모드(`owift test foo_test.ow`) 지원
+  - 파라미터 없는 `Void` 함수(`func test...() -> Void`) 자동 수집 및 테스트 하네스(`codegen.GenerateTestRunner`) 생성
+  - 내장 `assert(cond [, msg])`, `assertEq(a, b [, msg])` 정적 타입 검사 및 코드 생성 지원 (테스트 실패 시 파일·라인·메시지 출력 및 non-zero 종료 코드 반환)
+  - Clang 헤더 검색을 `-iquote`로 개선해 `math.ow` 등 C 표준 헤더 동명 모듈 충돌 방지
+  - E2E 테스트(`TestOwiftTestRunnerPassAndFail`) 통과 확인.
 
 ---
 

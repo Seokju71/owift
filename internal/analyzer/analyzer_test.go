@@ -643,5 +643,118 @@ func testPhase2() -> Void {
 	}
 }
 
+func TestAnalyzerSwitchAndEnumExhaustiveness(t *testing.T) {
+	okSrc := `
+enum Mode {
+    case idle;
+    case running;
+    case paused;
+    case stopped;
+}
+
+func describe(m: Mode) -> String {
+    switch m {
+        case .idle:
+            return "idle";
+        case .running, .paused:
+            return "active";
+        case .stopped:
+            return "stopped";
+    }
+}
+
+func main() -> Void {
+    let m: Mode = .idle;
+    let s = describe(m);
+    let n: i64 = 2;
+    switch n {
+        case 1, 2:
+            let _ = s;
+        default:
+            let _ = "other";
+    }
+    switch s {
+        case "idle":
+            let _ = 1;
+        default:
+            let _ = 0;
+    }
+}
+`
+	okBag := diagnostic.NewBag()
+	okFile := parser.Parse("sw_ok.ow", okSrc, okBag)
+	if okBag.HasErrors() {
+		t.Fatalf("unexpected parse errors: %v", okBag.Err())
+	}
+	NewChecker(okBag, nil).CheckFiles([]*ast.File{okFile})
+	if okBag.HasErrors() {
+		t.Fatalf("expected valid switch code to pass, got:\n%s", okBag.Render(map[string]string{"sw_ok.ow": okSrc}))
+	}
+
+	badSrc := `
+enum Mode {
+    case idle;
+    case running;
+    case stopped;
+}
+
+func testBad(m: Mode, n: i64) -> Void {
+    // Missing .stopped without default
+    switch m {
+        case .idle:
+            let _ = 1;
+        case .running:
+            let _ = 2;
+    }
+
+    // Unknown case, duplicate case, duplicate default
+    switch m {
+        case .idle:
+            let _ = 1;
+        case .idle:
+            let _ = 2;
+        case .ghost:
+            let _ = 3;
+        default:
+            let _ = 4;
+        default:
+            let _ = 5;
+    }
+
+    // Enum shorthand on non-enum + mismatched case type
+    switch n {
+        case .idle:
+            let _ = 1;
+        case "wrong":
+            let _ = 2;
+        default:
+            let _ = 3;
+    }
+}
+`
+	badBag := diagnostic.NewBag()
+	badFile := parser.Parse("sw_bad.ow", badSrc, badBag)
+	if badBag.HasErrors() {
+		t.Fatalf("unexpected parse errors: %v", badBag.Err())
+	}
+	NewChecker(badBag, nil).CheckFiles([]*ast.File{badFile})
+	rendered := badBag.Render(map[string]string{"sw_bad.ow": badSrc})
+
+	wants := []string{
+		"switch on enum 'Mode' is not exhaustive; missing case(s): .stopped",
+		"duplicate case '.idle' in switch statement",
+		"enum 'Mode' has no case 'ghost'",
+		"duplicate 'default' branch in switch statement",
+		"cannot use enum shorthand '.idle' in switch on non-enum type 'i64'",
+		"type mismatch in switch case: expected 'i64', got 'String'",
+	}
+	for _, w := range wants {
+		if !strings.Contains(rendered, w) {
+			t.Errorf("missing expected diagnostic %q in:\n%s", w, rendered)
+		}
+	}
+}
+
+
 
 

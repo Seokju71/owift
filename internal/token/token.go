@@ -78,6 +78,8 @@ const (
 	PROTOCOL
 	ENUM
 	CASE
+	SWITCH
+	DEFAULT
 	MUTATING
 	INOUT
 	OVERRIDE
@@ -174,6 +176,8 @@ var kindNames = map[Kind]string{
 	PROTOCOL:     "protocol",
 	ENUM:         "enum",
 	CASE:         "case",
+	SWITCH:       "switch",
+	DEFAULT:      "default",
 	MUTATING:     "mutating",
 	INOUT:        "inout",
 	OVERRIDE:     "override",
@@ -221,6 +225,8 @@ var keywords = map[string]Kind{
 	"protocol": PROTOCOL,
 	"enum":     ENUM,
 	"case":     CASE,
+	"switch":   SWITCH,
+	"default":  DEFAULT,
 	"mutating": MUTATING,
 	"inout":    INOUT,
 	"override": OVERRIDE,

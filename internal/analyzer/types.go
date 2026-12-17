@@ -437,6 +437,117 @@ func (c *Checker) isEnumType(mod *ModuleInfo, nt *ast.NamedType) bool {
 	return sym != nil && sym.Kind == SymEnum
 }
 
+func (c *Checker) resolveEnumDecl(mod *ModuleInfo, t ast.TypeExpr) *ast.EnumDecl {
+	if t == nil {
+		return nil
+	}
+	nt, ok := t.(*ast.NamedType)
+	if !ok {
+		return nil
+	}
+	_, sym := c.resolveNamedType(mod, nt)
+	if sym == nil || sym.Kind != SymEnum {
+		return nil
+	}
+	ed, _ := sym.Decl.(*ast.EnumDecl)
+	return ed
+}
+
+func enumHasCase(ed *ast.EnumDecl, name string) bool {
+	if ed == nil {
+		return false
+	}
+	for _, cs := range ed.Cases {
+		if cs.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// checkSwitchStmt checks switch value, case patterns, duplicate defaults/cases,
+// and enum exhaustiveness (P0-2).
+func (c *Checker) checkSwitchStmt(mod *ModuleInfo, sw *ast.SwitchStmt, ctx checkCtx, ss *ScopeStack) {
+	c.checkExpr(mod, sw.Value, ctx, ss)
+	valType := c.inferExprType(mod, sw.Value, ss)
+	enumDecl := c.resolveEnumDecl(mod, valType)
+
+	hasDefault := false
+	coveredEnumCases := make(map[string]bool)
+
+	for _, sc := range sw.Cases {
+		if sc.IsDefault {
+			if hasDefault {
+				c.diags.Errorf(sc.Pos, "duplicate 'default' branch in switch statement")
+			}
+			hasDefault = true
+		} else {
+			for _, pat := range sc.Patterns {
+				switch p := pat.(type) {
+				case *ast.EnumShorthandExpr:
+					if enumDecl == nil {
+						if valType != nil {
+							c.diags.Errorf(p.Pos, "cannot use enum shorthand '.%s' in switch on non-enum type '%s'", p.Name, FormatType(valType))
+						} else {
+							c.diags.Errorf(p.Pos, "cannot resolve enum shorthand '.%s' without known enum type", p.Name)
+						}
+					} else if !enumHasCase(enumDecl, p.Name) {
+						c.diags.Errorf(p.Pos, "enum '%s' has no case '%s'", enumDecl.Name, p.Name)
+					} else {
+						if coveredEnumCases[p.Name] {
+							c.diags.Errorf(p.Pos, "duplicate case '.%s' in switch statement", p.Name)
+						}
+						coveredEnumCases[p.Name] = true
+					}
+				case *ast.MemberExpr:
+					c.checkExpr(mod, p, ctx, ss)
+					if enumDecl != nil {
+						if !enumHasCase(enumDecl, p.Member) {
+							c.diags.Errorf(p.Pos, "enum '%s' has no case '%s'", enumDecl.Name, p.Member)
+						} else {
+							if coveredEnumCases[p.Member] {
+								c.diags.Errorf(p.Pos, "duplicate case '%s' in switch statement", p.Member)
+							}
+							coveredEnumCases[p.Member] = true
+						}
+					} else if valType != nil {
+						c.checkExprAssignable(mod, valType, p, ss, p.Span(), "switch case")
+					}
+				default:
+					c.checkExpr(mod, p, ctx, ss)
+					if valType != nil {
+						c.checkExprAssignable(mod, valType, p, ss, p.Span(), "switch case")
+					}
+				}
+			}
+		}
+
+		// Each case body runs in its own lexical scope
+		ss.Push()
+		for _, st := range sc.Body {
+			c.checkStmt(mod, st, ctx, ss)
+		}
+		ss.Pop()
+	}
+
+	// Exhaustiveness check for enum switches without default
+	if enumDecl != nil && !hasDefault {
+		var missing []string
+		for _, ec := range enumDecl.Cases {
+			if !coveredEnumCases[ec.Name] {
+				missing = append(missing, "."+ec.Name)
+			}
+		}
+		if len(missing) > 0 {
+			c.diags.ErrorWithHint(
+				sw.Pos,
+				fmt.Sprintf("switch on enum '%s' is not exhaustive; missing case(s): %s", enumDecl.Name, strings.Join(missing, ", ")),
+				"handle all enum cases or add a 'default:' branch",
+			)
+		}
+	}
+}
+
 // checkExprAssignable checks whether expr can be assigned/passed/returned as expectedType,
 // emitting a clear diagnostic with hints when incompatible.
 func (c *Checker) checkExprAssignable(mod *ModuleInfo, expected ast.TypeExpr, expr ast.Expr, ss *ScopeStack, pos token.Pos, contextDesc string) {
@@ -448,6 +559,19 @@ func (c *Checker) checkExprAssignable(mod *ModuleInfo, expected ast.TypeExpr, ex
 	targetBase := expected
 	if opt, isOpt := expected.(*ast.OptionalType); isOpt {
 		targetBase = opt.Inner
+	}
+
+	// Contextual enum shorthand: e.g. `let m: Mode = .idle;` or `setMode(.running)`
+	if sh, isSh := expr.(*ast.EnumShorthandExpr); isSh {
+		enumDecl := c.resolveEnumDecl(mod, targetBase)
+		if enumDecl == nil {
+			c.diags.Errorf(pos, "cannot use enum shorthand '.%s' for non-enum type '%s' in %s", sh.Name, FormatType(expected), contextDesc)
+			return
+		}
+		if !enumHasCase(enumDecl, sh.Name) {
+			c.diags.Errorf(pos, "enum '%s' has no case '%s'", enumDecl.Name, sh.Name)
+		}
+		return
 	}
 
 	// Contextual literal inference for integer literals (e.g. `let x: i32 = 10;`, `let f: f32 = 4 / 3;`)
@@ -811,7 +935,7 @@ func (c *Checker) inferCallType(mod *ModuleInfo, e *ast.CallExpr, ss *ScopeStack
 	switch cal := e.Callee.(type) {
 	case *ast.IdentExpr:
 		switch cal.Name {
-		case "print", "nslog":
+		case "print", "nslog", "assert", "assertEq":
 			return &ast.NamedType{Name: "Void"}
 		case "args":
 			return &ast.ArrayType{Elem: &ast.NamedType{Name: "String"}}
@@ -1416,6 +1540,43 @@ func (c *Checker) checkBuiltinCallArgs(mod *ModuleInfo, name string, call *ast.C
 		if len(call.Args) != 3 {
 			c.diags.Errorf(call.Pos, "wrong number of arguments in call to 'clamp': expected 3, got %d", len(call.Args))
 		}
+	case "assert":
+		if len(call.Args) < 1 || len(call.Args) > 2 {
+			c.diags.Errorf(call.Pos, "wrong number of arguments in call to 'assert': expected 1 or 2, got %d", len(call.Args))
+		} else {
+			c.checkExprAssignable(mod, &ast.NamedType{Name: "bool"}, call.Args[0].Value, ss, call.Args[0].Pos, "condition argument of 'assert'")
+			if len(call.Args) == 2 {
+				c.checkExprAssignable(mod, &ast.NamedType{Name: "String"}, call.Args[1].Value, ss, call.Args[1].Pos, "message argument of 'assert'")
+			}
+		}
+	case "assertEq":
+		if len(call.Args) < 2 || len(call.Args) > 3 {
+			c.diags.Errorf(call.Pos, "wrong number of arguments in call to 'assertEq': expected 2 or 3, got %d", len(call.Args))
+		} else {
+			lt := c.inferExprType(mod, call.Args[0].Value, ss)
+			rt := c.inferExprType(mod, call.Args[1].Value, ss)
+			if lt != nil && rt != nil && !isNilType(lt) && !isNilType(rt) {
+				if !c.typesMatch(mod, lt, rt) && !c.typesMatch(mod, rt, lt) {
+					// Allow numeric literal vs numeric type
+					lLit := isIntLiteralExpr(call.Args[0].Value) || isFloatLiteralExpr(call.Args[0].Value)
+					rLit := isIntLiteralExpr(call.Args[1].Value) || isFloatLiteralExpr(call.Args[1].Value)
+					lNum := false
+					rNum := false
+					if nt, ok := lt.(*ast.NamedType); ok && nt.Module == "" {
+						lNum = isNumericTypeName(nt.Name)
+					}
+					if nt, ok := rt.(*ast.NamedType); ok && nt.Module == "" {
+						rNum = isNumericTypeName(nt.Name)
+					}
+					if !((lLit && rNum) || (rLit && lNum) || (lNum && rNum)) {
+						c.diags.Errorf(call.Pos, "type mismatch in 'assertEq': cannot compare '%s' and '%s'", FormatType(lt), FormatType(rt))
+					}
+				}
+			}
+			if len(call.Args) == 3 {
+				c.checkExprAssignable(mod, &ast.NamedType{Name: "String"}, call.Args[2].Value, ss, call.Args[2].Pos, "message argument of 'assertEq'")
+			}
+		}
 	}
 }
 
@@ -1611,6 +1772,7 @@ var builtinGlobalNames = map[string]bool{
 	"readFile": true, "writeFile": true, "fileExists": true,
 	"nowMs": true, "sleepMs": true,
 	"abs": true, "min": true, "max": true, "clamp": true,
+	"assert": true, "assertEq": true,
 	// Common C stdlib / math functions and macros
 	"memcpy": true, "memset": true, "memmove": true, "memcmp": true,
 	"malloc": true, "calloc": true, "realloc": true, "free": true,
@@ -1727,9 +1889,47 @@ func stmtAlwaysReturns(stmt ast.Stmt) bool {
 			return true
 		}
 		return false
+	case *ast.SwitchStmt:
+		return switchAlwaysReturns(s)
 	case *ast.RawObjCStmt:
 		// Conservative: raw @objc blocks may execute a C/ObjC return statement
 		return strings.Contains(s.Body, "return")
+	}
+	return false
+}
+
+func switchAlwaysReturns(sw *ast.SwitchStmt) bool {
+	if len(sw.Cases) == 0 {
+		return false
+	}
+	hasDefault := false
+	allEnumShorthand := true
+	for _, sc := range sw.Cases {
+		if sc.IsDefault {
+			hasDefault = true
+		} else {
+			for _, p := range sc.Patterns {
+				if _, isSh := p.(*ast.EnumShorthandExpr); !isSh {
+					if _, isMem := p.(*ast.MemberExpr); !isMem {
+						allEnumShorthand = false
+					}
+				}
+			}
+		}
+		if !stmtsAlwaysReturn(sc.Body) {
+			return false
+		}
+	}
+	// If default is present, all paths are covered.
+	// If switching on an enum without default, exhaustiveness is checked separately by checkSwitchStmt.
+	return hasDefault || allEnumShorthand
+}
+
+func stmtsAlwaysReturn(stmts []ast.Stmt) bool {
+	for _, s := range stmts {
+		if stmtAlwaysReturns(s) {
+			return true
+		}
 	}
 	return false
 }

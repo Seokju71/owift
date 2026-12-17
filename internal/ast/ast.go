@@ -354,6 +354,22 @@ type WhileStmt struct {
 func (s *WhileStmt) Span() token.Pos { return s.Pos }
 func (s *WhileStmt) stmtNode()       {}
 
+type SwitchCase struct {
+	Pos       token.Pos
+	IsDefault bool
+	Patterns  []Expr
+	Body      []Stmt
+}
+
+type SwitchStmt struct {
+	Pos   token.Pos
+	Value Expr
+	Cases []SwitchCase
+}
+
+func (s *SwitchStmt) Span() token.Pos { return s.Pos }
+func (s *SwitchStmt) stmtNode()       {}
+
 type ReturnStmt struct {
 	Pos   token.Pos
 	Value Expr
@@ -576,3 +592,11 @@ type SelectorExpr struct {
 
 func (e *SelectorExpr) Span() token.Pos { return e.Pos }
 func (e *SelectorExpr) exprNode()       {}
+
+type EnumShorthandExpr struct {
+	Pos  token.Pos
+	Name string
+}
+
+func (e *EnumShorthandExpr) Span() token.Pos { return e.Pos }
+func (e *EnumShorthandExpr) exprNode()       {}

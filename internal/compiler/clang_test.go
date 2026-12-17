@@ -617,3 +617,92 @@ func main() -> Void {
 		t.Fatalf("got output:\n%s\nwant substring:\n%s", string(out), want)
 	}
 }
+
+func TestSwitchEnumIntStringEndToEnd(t *testing.T) {
+	src := `
+enum Mode {
+    case idle;
+    case running;
+    case paused;
+    case stopped;
+}
+
+func modeLabel(m: Mode) -> String {
+    switch m {
+        case .idle:
+            return "IDLE";
+        case .running, .paused:
+            return "ACTIVE";
+        case .stopped:
+            return "STOP";
+    }
+}
+
+func intBucket(n: i64) -> String {
+    var out = "";
+    switch n {
+        case 0:
+            out = "zero";
+        case 1, 2, 3:
+            out = "small";
+        default:
+            out = "big";
+    }
+    return out;
+}
+
+func greetLang(code: String) -> String {
+    switch code {
+        case "ko", "kr":
+            return "안녕";
+        case "en":
+            return "hello";
+        default:
+            return "?";
+    }
+}
+
+func main() -> Void {
+    let m1: Mode = .idle;
+    let m2 = Mode.paused;
+    let m3: Mode = .stopped;
+    print("m=${modeLabel(m1)}:${modeLabel(m2)}:${modeLabel(m3)}|i=${intBucket(0)}:${intBucket(2)}:${intBucket(9)}|s=${greetLang("kr")}:${greetLang("en")}:${greetLang("jp")}");
+}
+`
+	bag := diagnostic.NewBag()
+	f := parser.Parse("src/switch_e2e.ow", src, bag)
+	if bag.HasErrors() {
+		t.Fatalf("parse errors: %v", bag.Err())
+	}
+	res := analyzer.NewChecker(bag, nil).CheckFiles([]*ast.File{f})
+	if bag.HasErrors() {
+		t.Fatalf("analyzer errors: %v", bag.Err())
+	}
+
+	sm := diagnostic.NewSourceMap()
+	gen := codegen.NewGenerator(sm, res)
+	mod, _ := res.Modules.Get("switch_e2e")
+	unit := gen.GenerateModule(mod, true)
+
+	tmp := t.TempDir()
+	outBin := filepath.Join(tmp, "switch_e2e_bin")
+	_, err := Build([]*codegen.GeneratedUnit{unit}, Options{
+		BuildDir:  filepath.Join(tmp, ".owift-build"),
+		OutputBin: outBin,
+		Config:    config.Default(),
+		SourceMap: sm,
+		Sources:   map[string]string{"src/switch_e2e.ow": src},
+	}, bag)
+	if err != nil {
+		t.Fatalf("build failed: %v\ndiags:\n%v\nsource:\n%s", err, bag.Err(), unit.Source)
+	}
+
+	out, err := exec.Command(outBin).CombinedOutput()
+	if err != nil {
+		t.Fatalf("run failed: %v\n%s", err, string(out))
+	}
+	want := "m=IDLE:ACTIVE:STOP|i=zero:small:big|s=안녕:hello:?"
+	if !strings.Contains(string(out), want) {
+		t.Fatalf("got output:\n%s\nwant substring:\n%s", string(out), want)
+	}
+}

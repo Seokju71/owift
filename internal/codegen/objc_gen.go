@@ -38,6 +38,75 @@ type Generator struct {
 	inoutVars     map[string]bool
 	inCMain       bool
 	inMutatingObj bool
+	TestMode      bool
+}
+
+// TestEntry describes a discovered Owift test function for GenerateTestRunner.
+type TestEntry struct {
+	ModuleName string
+	FuncName   string
+	CSymbol    string
+}
+
+// IsTestFunc reports whether fn is a zero-argument Void test function (func test...() -> Void).
+func IsTestFunc(fn *ast.FuncDecl) bool {
+	if fn == nil || fn.Body == nil || !strings.HasPrefix(fn.Name, "test") || len(fn.Params) != 0 {
+		return false
+	}
+	if fn.ReturnType == nil {
+		return true
+	}
+	nt, ok := fn.ReturnType.(*ast.NamedType)
+	return ok && nt.Module == "" && nt.Name == "Void"
+}
+
+// GenerateTestRunner emits a standalone Objective-C test harness unit that invokes all tests.
+func GenerateTestRunner(tests []TestEntry) *GeneratedUnit {
+	var b strings.Builder
+	b.WriteString("#import <Foundation/Foundation.h>\n")
+	b.WriteString("#include <stdio.h>\n")
+	b.WriteString("#include <stdlib.h>\n\n")
+	b.WriteString("static int _ow_cur_test_failed = 0;\n\n")
+	b.WriteString("void _ow_test_assert(BOOL cond, const char *file, int line, NSString *msg) {\n")
+	b.WriteString("    if (!cond) {\n")
+	b.WriteString("        _ow_cur_test_failed = 1;\n")
+	b.WriteString("        if (msg != nil) {\n")
+	b.WriteString("            fprintf(stderr, \"  FAIL %s:%d: %s\\n\", file, line, [msg UTF8String]);\n")
+	b.WriteString("        } else {\n")
+	b.WriteString("            fprintf(stderr, \"  FAIL %s:%d: assertion failed\\n\", file, line);\n")
+	b.WriteString("        }\n")
+	b.WriteString("    }\n")
+	b.WriteString("}\n\n")
+	for _, t := range tests {
+		b.WriteString(fmt.Sprintf("extern void %s(void);\n", t.CSymbol))
+	}
+	b.WriteString("\nint main(int argc, const char *argv[]) {\n")
+	b.WriteString("    (void)argc; (void)argv;\n")
+	b.WriteString("    int passed = 0;\n")
+	b.WriteString("    int failed = 0;\n")
+	b.WriteString("    @autoreleasepool {\n")
+	for _, t := range tests {
+		b.WriteString("        _ow_cur_test_failed = 0;\n")
+		b.WriteString(fmt.Sprintf("        %s();\n", t.CSymbol))
+		b.WriteString("        if (_ow_cur_test_failed == 0) {\n")
+		b.WriteString(fmt.Sprintf("            printf(\"[PASS] %s.%s\\n\");\n", t.ModuleName, t.FuncName))
+		b.WriteString("            passed++;\n")
+		b.WriteString("        } else {\n")
+		b.WriteString(fmt.Sprintf("            printf(\"[FAIL] %s.%s\\n\");\n", t.ModuleName, t.FuncName))
+		b.WriteString("            failed++;\n")
+		b.WriteString("        }\n")
+	}
+	b.WriteString("    }\n")
+	b.WriteString("    printf(\"\\nTests: %d passed, %d failed\\n\", passed, failed);\n")
+	b.WriteString("    return failed == 0 ? 0 : 1;\n")
+	b.WriteString("}\n")
+	return &GeneratedUnit{
+		ModuleName: "_ow_test_runner",
+		HeaderName: "_ow_test_runner.h",
+		SourceName: "_ow_test_runner.m",
+		Header:     "#pragma once\n",
+		Source:     b.String(),
+	}
 }
 
 // NewGenerator creates a code generator backed by an in-memory SourceMap.
@@ -201,6 +270,9 @@ func (g *Generator) GenerateModule(mod *analyzer.ModuleInfo, isEntry bool) *Gene
 	m.writeln("static inline int32_t _ow_abs_i32(int32_t v) { return v < 0 ? (v == INT32_MIN ? INT32_MAX : -v) : v; }")
 	m.writeln("static inline int64_t _ow_now_ms(void) { mach_timebase_info_data_t tb; mach_timebase_info(&tb); return (int64_t)(((__uint128_t)mach_absolute_time() * tb.numer) / tb.denom / 1000000ULL); }")
 	m.writeln("static inline void _ow_sleep_ms(int64_t ms) { if (ms <= 0) return; struct timespec ts; ts.tv_sec = (time_t)(ms / 1000); ts.tv_nsec = (long)((ms % 1000) * 1000000LL); while (nanosleep(&ts, &ts) == -1 && errno == EINTR) {} }")
+	if g.TestMode {
+		m.writeln("extern void _ow_test_assert(BOOL cond, const char *file, int line, NSString *msg);")
+	}
 	m.writeln("")
 
 	// Emit defer cleanup helper if any defer exists in this module
@@ -373,6 +445,16 @@ func (g *Generator) collectSyntheticTypes(mod *analyzer.ModuleInfo) {
 			visitStmt(n.Body)
 		case *ast.WhileStmt:
 			visitStmt(n.Body)
+		case *ast.SwitchStmt:
+			visitExpr(n.Value)
+			for _, sc := range n.Cases {
+				for _, p := range sc.Patterns {
+					visitExpr(p)
+				}
+				for _, st := range sc.Body {
+					visitStmt(st)
+				}
+			}
 		case *ast.DeferStmt:
 			visitStmt(n.Body)
 		}
@@ -476,7 +558,8 @@ func (g *Generator) emitPrivateDeclForward(m *lineWriter, mod *analyzer.ModuleIn
 		}
 	case *ast.FuncDecl:
 		if !n.Exported && n.Name != "main" {
-			m.writelnMapped(n.Pos, diagnostic.OriginInternalBug, g.funcSignature(mod, n, true)+";")
+			isStatic := !(g.TestMode && IsTestFunc(n))
+			m.writelnMapped(n.Pos, diagnostic.OriginInternalBug, g.funcSignature(mod, n, isStatic)+";")
 		}
 	case *ast.VarDecl:
 		t := n.Type
@@ -623,7 +706,7 @@ func (g *Generator) emitExternDecl(w *lineWriter, mod *analyzer.ModuleInfo, ext 
 func (g *Generator) emitImplDecl(m *lineWriter, mod *analyzer.ModuleInfo, d ast.Decl) {
 	switch n := d.(type) {
 	case *ast.FuncDecl:
-		isStatic := !n.Exported
+		isStatic := !n.Exported && !(g.TestMode && IsTestFunc(n))
 		g.curRetCType = g.cType(mod, n.ReturnType)
 		g.curRetType = n.ReturnType
 		m.writelnMapped(n.Pos, diagnostic.OriginInternalBug, g.funcSignature(mod, n, isStatic)+" {")
@@ -953,6 +1036,9 @@ func (g *Generator) emitStmt(w *lineWriter, mod *analyzer.ModuleInfo, stmt ast.S
 		g.emitBlockStmts(w, mod, s.Body, indent+"    ", localTypes)
 		w.writeln(indent + "}")
 
+	case *ast.SwitchStmt:
+		g.emitSwitchStmt(w, mod, s, indent, localTypes)
+
 	case *ast.DeferStmt:
 		id := g.deferCounter
 		g.deferCounter++
@@ -968,6 +1054,106 @@ func (g *Generator) emitStmt(w *lineWriter, mod *analyzer.ModuleInfo, stmt ast.S
 		g.emitBlockStmts(w, mod, s, indent+"    ", localTypes)
 		w.writeln(indent + "}")
 	}
+}
+
+func (g *Generator) emitSwitchStmt(w *lineWriter, mod *analyzer.ModuleInfo, s *ast.SwitchStmt, indent string, localTypes map[string]ast.TypeExpr) {
+	valType := g.inferExprType(mod, s.Value, localTypes)
+	isStringSwitch := false
+	if nt, ok := valType.(*ast.NamedType); ok && (nt.Name == "String" || nt.Name == "NSString") {
+		isStringSwitch = true
+	}
+	if !isStringSwitch {
+		for _, sc := range s.Cases {
+			for _, p := range sc.Patterns {
+				if _, ok := p.(*ast.StringLit); ok {
+					isStringSwitch = true
+					break
+				}
+				if _, ok := p.(*ast.InterpStringExpr); ok {
+					isStringSwitch = true
+					break
+				}
+			}
+		}
+	}
+
+	if isStringSwitch {
+		tmpName := fmt.Sprintf("_ow_sw_%d", g.deferCounter)
+		g.deferCounter++
+		w.writeln(indent + "{")
+		w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s    NSString * %s = %s;", indent, tmpName, g.emitExpr(mod, s.Value, localTypes)))
+		firstBranch := true
+		var defaultCase *ast.SwitchCase
+		for i := range s.Cases {
+			sc := &s.Cases[i]
+			if sc.IsDefault {
+				defaultCase = sc
+				continue
+			}
+			var conds []string
+			for _, p := range sc.Patterns {
+				conds = append(conds, fmt.Sprintf("_ow_str_eq(%s, %s)", tmpName, g.emitExpr(mod, p, localTypes)))
+			}
+			kw := "else if"
+			if firstBranch {
+				kw = "if"
+				firstBranch = false
+			}
+			w.writelnMapped(sc.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s    %s (%s) {", indent, kw, strings.Join(conds, " || ")))
+			caseTypes := cloneLocalTypes(localTypes)
+			for _, st := range sc.Body {
+				g.emitStmt(w, mod, st, indent+"        ", caseTypes)
+			}
+			w.writeln(indent + "    }")
+		}
+		if defaultCase != nil {
+			if firstBranch {
+				w.writeln(indent + "    {")
+			} else {
+				w.writelnMapped(defaultCase.Pos, diagnostic.OriginInternalBug, indent+"    else {")
+			}
+			caseTypes := cloneLocalTypes(localTypes)
+			for _, st := range defaultCase.Body {
+				g.emitStmt(w, mod, st, indent+"        ", caseTypes)
+			}
+			w.writeln(indent + "    }")
+		}
+		w.writeln(indent + "}")
+		return
+	}
+
+	// Native C switch for integers, enums, and booleans (no implicit fallthrough)
+	w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%sswitch (%s) {", indent, g.emitExpr(mod, s.Value, localTypes)))
+	for _, sc := range s.Cases {
+		if sc.IsDefault {
+			w.writelnMapped(sc.Pos, diagnostic.OriginInternalBug, indent+"    default: {")
+		} else {
+			for idx, p := range sc.Patterns {
+				patCode := g.emitExprExpected(mod, p, valType, localTypes)
+				if idx == len(sc.Patterns)-1 {
+					w.writelnMapped(sc.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s    case %s: {", indent, patCode))
+				} else {
+					w.writelnMapped(sc.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s    case %s:", indent, patCode))
+				}
+			}
+		}
+		caseTypes := cloneLocalTypes(localTypes)
+		for _, st := range sc.Body {
+			g.emitStmt(w, mod, st, indent+"        ", caseTypes)
+		}
+		endsWithTerm := false
+		if len(sc.Body) > 0 {
+			switch sc.Body[len(sc.Body)-1].(type) {
+			case *ast.ReturnStmt, *ast.BreakStmt, *ast.ContinueStmt:
+				endsWithTerm = true
+			}
+		}
+		if !endsWithTerm {
+			w.writeln(indent + "        break;")
+		}
+		w.writeln(indent + "    }")
+	}
+	w.writeln(indent + "}")
 }
 
 func (g *Generator) emitRawObjC(w *lineWriter, raw *ast.RawObjCStmt, indent string) {
@@ -1141,6 +1327,19 @@ func (g *Generator) emitExprExpected(mod *analyzer.ModuleInfo, expr ast.Expr, ex
 	case *ast.SelectorExpr:
 		return fmt.Sprintf("@selector(%s)", e.Name)
 
+	case *ast.EnumShorthandExpr:
+		if nt, ok := expected.(*ast.NamedType); ok {
+			enumMod := mod.Name
+			if nt.Module != "" {
+				enumMod = nt.Module
+				if resolved, isAlias := mod.Aliases[nt.Module]; isAlias {
+					enumMod = resolved
+				}
+			}
+			return MangleSymbol(enumMod, nt.Name) + "_" + e.Name
+		}
+		return e.Name
+
 	case *ast.UnaryExpr:
 		if e.Op == token.AMP {
 			if id, ok := e.Operand.(*ast.IdentExpr); ok && g.inoutVars != nil && g.inoutVars[id.Name] {
@@ -1247,6 +1446,24 @@ func (g *Generator) emitExprExpected(mod *analyzer.ModuleInfo, expr ast.Expr, ex
 			if g.analysis != nil && g.analysis.Modules.Has(id.Name) {
 				return MangleSymbol(id.Name, e.Member)
 			}
+			// Enum case access: `Mode.idle` -> `_ow_mod_Mode_idle`
+			if sym, found := mod.Scope.Lookup(id.Name); found && sym.Kind == analyzer.SymEnum {
+				return MangleSymbol(mod.Name, id.Name) + "_" + e.Member
+			}
+		}
+		// Module-qualified enum case access: `m.Mode.idle` -> `_ow_m_Mode_idle`
+		if outerMem, ok := e.Object.(*ast.MemberExpr); ok {
+			if modID, ok := outerMem.Object.(*ast.IdentExpr); ok && g.analysis != nil {
+				tModName := modID.Name
+				if resolved, isAlias := mod.Aliases[modID.Name]; isAlias {
+					tModName = resolved
+				}
+				if targetMod, ok := g.analysis.Modules.Get(tModName); ok {
+					if sym, found := targetMod.Scope.Lookup(outerMem.Member); found && sym.Kind == analyzer.SymEnum {
+						return MangleSymbol(tModName, outerMem.Member) + "_" + e.Member
+					}
+				}
+			}
 		}
 		if e.Member == "count" {
 			objT := g.inferExprType(mod, e.Object, localTypes)
@@ -1280,6 +1497,29 @@ func (g *Generator) emitExprExpected(mod *analyzer.ModuleInfo, expr ast.Expr, ex
 			}
 			if id.Name == "nslog" && len(e.Args) == 1 {
 				return fmt.Sprintf("NSLog(@\"%%@\", %s)", g.emitExpr(mod, e.Args[0].Value, localTypes))
+			}
+			if id.Name == "assert" && (len(e.Args) == 1 || len(e.Args) == 2) {
+				condCode := g.emitExpr(mod, e.Args[0].Value, localTypes)
+				msgCode := "nil"
+				if len(e.Args) == 2 {
+					msgCode = g.emitExpr(mod, e.Args[1].Value, localTypes)
+				}
+				return g.emitAssertExpr(e.Pos, condCode, msgCode)
+			}
+			if id.Name == "assertEq" && (len(e.Args) == 2 || len(e.Args) == 3) {
+				aCode := g.emitExpr(mod, e.Args[0].Value, localTypes)
+				bCode := g.emitExpr(mod, e.Args[1].Value, localTypes)
+				aT := g.inferExprType(mod, e.Args[0].Value, localTypes)
+				bT := g.inferExprType(mod, e.Args[1].Value, localTypes)
+				eqExpr := fmt.Sprintf("((%s) == (%s))", aCode, bCode)
+				if isStringType(aT) || isStringType(bT) {
+					eqExpr = fmt.Sprintf("_ow_str_eq(%s, %s)", aCode, bCode)
+				}
+				msgCode := "nil"
+				if len(e.Args) == 3 {
+					msgCode = g.emitExpr(mod, e.Args[2].Value, localTypes)
+				}
+				return g.emitAssertExpr(e.Pos, eqExpr, msgCode)
 			}
 			if id.Name == "args" && len(e.Args) == 0 {
 				return "[[NSProcessInfo processInfo] arguments]"
@@ -1534,6 +1774,25 @@ func (g *Generator) emitPrintCall(mod *analyzer.ModuleInfo, arg ast.Expr, localT
 		return fmt.Sprintf("printf(%q, %s)", spec+"\n", castExpr)
 	}
 	return fmt.Sprintf("printf(\"%%s\\n\", [(%s) UTF8String])", code)
+}
+
+func isStringType(t ast.TypeExpr) bool {
+	if opt, ok := t.(*ast.OptionalType); ok {
+		t = opt.Inner
+	}
+	nt, ok := t.(*ast.NamedType)
+	return ok && (nt.Name == "String" || nt.Name == "NSString")
+}
+
+func (g *Generator) emitAssertExpr(pos token.Pos, condCode, msgCode string) string {
+	fileLit := strconv.Quote(pos.File)
+	if g.TestMode {
+		return fmt.Sprintf("_ow_test_assert((%s), %s, %d, %s)", condCode, fileLit, pos.Line, msgCode)
+	}
+	if msgCode == "nil" {
+		return fmt.Sprintf("({ if (!(%s)) { fprintf(stderr, \"Assertion failed at %%s:%%d\\n\", %s, %d); abort(); } })", condCode, fileLit, pos.Line)
+	}
+	return fmt.Sprintf("({ if (!(%s)) { fprintf(stderr, \"Assertion failed at %%s:%%d: %%s\\n\", %s, %d, [(%s) UTF8String]); abort(); } })", condCode, fileLit, pos.Line, msgCode)
 }
 
 // emitInterpString emits 64-bit non-truncating [NSString stringWithFormat:...] per SPEC §4.5.
@@ -2423,6 +2682,16 @@ func collectClosureMutatedVars(blk *ast.BlockStmt) map[string]bool {
 		case *ast.WhileStmt:
 			walkExpr(n.Cond, inClosure)
 			walkStmt(n.Body, inClosure)
+		case *ast.SwitchStmt:
+			walkExpr(n.Value, inClosure)
+			for _, sc := range n.Cases {
+				for _, p := range sc.Patterns {
+					walkExpr(p, inClosure)
+				}
+				for _, st := range sc.Body {
+					walkStmt(st, inClosure)
+				}
+			}
 		case *ast.DeferStmt:
 			walkStmt(n.Body, true)
 		}
@@ -2694,6 +2963,24 @@ func (g *Generator) inferExprType(mod *analyzer.ModuleInfo, expr ast.Expr, local
 	case *ast.IndexExpr:
 		return g.indexedElemType(mod, e, localTypes)
 	case *ast.MemberExpr:
+		if id, ok := e.Object.(*ast.IdentExpr); ok {
+			if sym, found := mod.Scope.Lookup(id.Name); found && sym.Kind == analyzer.SymEnum {
+				return &ast.NamedType{Name: id.Name}
+			}
+		}
+		if outerMem, ok := e.Object.(*ast.MemberExpr); ok {
+			if modID, ok := outerMem.Object.(*ast.IdentExpr); ok && g.analysis != nil {
+				tModName := modID.Name
+				if resolved, isAlias := mod.Aliases[modID.Name]; isAlias {
+					tModName = resolved
+				}
+				if targetMod, ok := g.analysis.Modules.Get(tModName); ok {
+					if sym, found := targetMod.Scope.Lookup(outerMem.Member); found && sym.Kind == analyzer.SymEnum {
+						return &ast.NamedType{Module: tModName, Name: outerMem.Member}
+					}
+				}
+			}
+		}
 		if e.Member == "count" {
 			objT := g.inferExprType(mod, e.Object, localTypes)
 			if _, isArr := objT.(*ast.ArrayType); isArr {
@@ -2965,6 +3252,14 @@ func (g *Generator) moduleHasDefer(mod *analyzer.ModuleInfo) bool {
 			return has(n.Body)
 		case *ast.WhileStmt:
 			return has(n.Body)
+		case *ast.SwitchStmt:
+			for _, sc := range n.Cases {
+				for _, st := range sc.Body {
+					if has(st) {
+						return true
+					}
+				}
+			}
 		}
 		return false
 	}

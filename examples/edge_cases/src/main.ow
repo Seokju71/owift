@@ -1,5 +1,20 @@
 import dsp_edge as dsp
 
+enum EdgeMode : i32 {
+    case idle = 0;
+    case active = 1;
+    case paused = 2;
+}
+
+func mode_label(m: EdgeMode) -> String {
+    switch m {
+        case .idle:
+            return "IDLE";
+        case .active, .paused:
+            return "BUSY";
+    }
+}
+
 func check(name: String, cond: bool, var passed: [i64], var failed: [i64]) -> Void {
     if cond {
         passed.append(1);
@@ -113,6 +128,27 @@ func main() -> Void {
     let c1 = clamp(50, 100, 10);
     let a64 = abs(-5000000000);
     check("clamp reversed bounds & 64-bit abs", c1 == 50 && a64 == 5000000000, passed, failed);
+
+    // 10. switch (exhaustive enum + int + String, no implicit fallthrough)
+    let m1: EdgeMode = .idle;
+    let m2: EdgeMode = .paused;
+    var swStr = "";
+    switch "ko" {
+        case "ko", "kr":
+            swStr = "KR";
+        default:
+            swStr = "OTHER";
+    }
+    var swInt = 0;
+    switch 2 {
+        case 1:
+            swInt = 10;
+        case 2, 3:
+            swInt = 20;
+        default:
+            swInt = -1;
+    }
+    check("switch enum/String/int", mode_label(m1) == "IDLE" && mode_label(m2) == "BUSY" && swStr == "KR" && swInt == 20, passed, failed);
 
     print("========================================");
     print("Edge-case summary: ${passed.count} passed, ${failed.count} failed");
