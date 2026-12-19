@@ -2,7 +2,7 @@ func greet*(name: String) -> String {
     return "Hello from Owift, ${name}!";
 }
 
-func main() -> Void {
+func main() -> void {
 	
 	var x : int = 10;
     let msg = greet("macOS");

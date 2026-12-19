@@ -4,7 +4,7 @@ class AppWindow* : NSObject {
     var raw: NSWindow?;
     var retainedControls: [NSObject]?;
 
-    func keep*(obj: NSObject) -> Void {
+    func keep*(obj: NSObject) -> void {
         if self.retainedControls == nil {
             var arr: [NSObject] = [obj];
             self.retainedControls = arr;
@@ -16,7 +16,7 @@ class AppWindow* : NSObject {
         }
     }
 
-    func show*() -> Void {
+    func show*() -> void {
         self.raw.makeKeyAndOrderFront(nil);
         NSApp.activateIgnoringOtherApps(true);
     }
@@ -29,7 +29,7 @@ class _CocoaAppDelegate : NSObject, NSApplicationDelegate {
         return true;
     }
 
-    override func applicationDidFinishLaunching(notification: NSNotification) -> Void {
+    override func applicationDidFinishLaunching(notification: NSNotification) -> void {
         self.mainWin.show();
     }
 }
@@ -40,7 +40,7 @@ func window*(title: String, w: f64, h: f64) -> AppWindow {
     return aw;
 }
 
-func run*(win: AppWindow) -> Void {
+func run*(win: AppWindow) -> void {
     let app = NSApplication.sharedApplication();
     app.setActivationPolicy(NSApplicationActivationPolicyRegular);
     let del = _CocoaAppDelegate();

@@ -1,0 +1,348 @@
+// std.json — JSON parsing and serialization backed by NSJSONSerialization
+
+class JsonValue* : NSObject {
+    var _raw: NSObject?;
+
+    func isNull*() -> bool {
+        var out: bool = false;
+        @objc {
+            out = (self._raw == nil || [self._raw isKindOfClass:[NSNull class]]);
+        }
+        return out;
+    }
+
+    func isBool*() -> bool {
+        var out: bool = false;
+        @objc {
+            out = (self._raw != nil && [self._raw isKindOfClass:[@YES class]]);
+        }
+        return out;
+    }
+
+    func isNumber*() -> bool {
+        var out: bool = false;
+        @objc {
+            out = (self._raw != nil &&
+                   [self._raw isKindOfClass:[NSNumber class]] &&
+                   ![self._raw isKindOfClass:[@YES class]]);
+        }
+        return out;
+    }
+
+    func isString*() -> bool {
+        var out: bool = false;
+        @objc {
+            out = (self._raw != nil && [self._raw isKindOfClass:[NSString class]]);
+        }
+        return out;
+    }
+
+    func isArray*() -> bool {
+        var out: bool = false;
+        @objc {
+            out = (self._raw != nil && [self._raw isKindOfClass:[NSArray class]]);
+        }
+        return out;
+    }
+
+    func isObject*() -> bool {
+        var out: bool = false;
+        @objc {
+            out = (self._raw != nil && [self._raw isKindOfClass:[NSDictionary class]]);
+        }
+        return out;
+    }
+
+    func asBool*() -> bool? {
+        var ok: bool = false;
+        var out: bool = false;
+        @objc {
+            if (self._raw != nil && [self._raw isKindOfClass:[@YES class]]) {
+                out = [(NSNumber *)self._raw boolValue];
+                ok = YES;
+            }
+        }
+        if ok {
+            return out;
+        }
+        return nil;
+    }
+
+    func asInt*() -> i64? {
+        var ok: bool = false;
+        var out: i64 = 0;
+        @objc {
+            if (self._raw != nil &&
+                [self._raw isKindOfClass:[NSNumber class]] &&
+                ![self._raw isKindOfClass:[@YES class]]) {
+                out = [(NSNumber *)self._raw longLongValue];
+                ok = YES;
+            }
+        }
+        if ok {
+            return out;
+        }
+        return nil;
+    }
+
+    func asFloat*() -> f64? {
+        var ok: bool = false;
+        var out: f64 = 0.0;
+        @objc {
+            if (self._raw != nil &&
+                [self._raw isKindOfClass:[NSNumber class]] &&
+                ![self._raw isKindOfClass:[@YES class]]) {
+                out = [(NSNumber *)self._raw doubleValue];
+                ok = YES;
+            }
+        }
+        if ok {
+            return out;
+        }
+        return nil;
+    }
+
+    func asString*() -> String? {
+        var ok: bool = false;
+        var out: String = "";
+        @objc {
+            if (self._raw != nil && [self._raw isKindOfClass:[NSString class]]) {
+                out = (NSString *)self._raw;
+                ok = YES;
+            }
+        }
+        if ok {
+            return out;
+        }
+        return nil;
+    }
+
+    func len*() -> i64 {
+        var out: i64 = 0;
+        @objc {
+            if ([self._raw isKindOfClass:[NSArray class]]) {
+                out = (int64_t)[(NSArray *)self._raw count];
+            } else if ([self._raw isKindOfClass:[NSDictionary class]]) {
+                out = (int64_t)[(NSDictionary *)self._raw count];
+            }
+        }
+        return out;
+    }
+
+    func get*(key: String) -> JsonValue? {
+        let child = JsonValue();
+        var ok: bool = false;
+        @objc {
+            if ([self._raw isKindOfClass:[NSDictionary class]]) {
+                id v = [(NSDictionary *)self._raw objectForKey:key];
+                if (v != nil) {
+                    child._raw = v;
+                    ok = YES;
+                }
+            }
+        }
+        if ok {
+            return child;
+        }
+        return nil;
+    }
+
+    func at*(index: i64) -> JsonValue? {
+        let child = JsonValue();
+        var ok: bool = false;
+        @objc {
+            if ([self._raw isKindOfClass:[NSArray class]]) {
+                NSArray *arr = (NSArray *)self._raw;
+                if (index >= 0 && (NSUInteger)index < [arr count]) {
+                    child._raw = [arr objectAtIndex:(NSUInteger)index];
+                    ok = YES;
+                }
+            }
+        }
+        if ok {
+            return child;
+        }
+        return nil;
+    }
+
+    func keys*() -> [String] {
+        var out: [String] = [];
+        @objc {
+            if ([self._raw isKindOfClass:[NSDictionary class]]) {
+                NSArray *ks = [[(NSDictionary *)self._raw allKeys] sortedArrayUsingSelector:@selector(compare:)];
+                for (id k in ks) {
+                    if ([k isKindOfClass:[NSString class]]) {
+                        [out addObject:k];
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    func stringify*(pretty: bool) -> String? {
+        var ok: bool = false;
+        var out: String = "";
+        @objc {
+            if (self._raw != nil && [NSJSONSerialization isValidJSONObject:self._raw]) {
+                NSJSONWritingOptions opts = pretty ? NSJSONWritingPrettyPrinted : 0;
+                NSError *err = nil;
+                NSData *data = [NSJSONSerialization dataWithJSONObject:self._raw options:opts error:&err];
+                if (data != nil && err == nil) {
+                    NSString *s = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+                    if (s != nil) {
+                        out = s;
+                        ok = YES;
+                    }
+                }
+            }
+        }
+        if ok {
+            return out;
+        }
+        return nil;
+    }
+}
+
+func parse*(text: String) -> JsonValue? {
+    let val = JsonValue();
+    var ok: bool = false;
+    @objc {
+        NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding];
+        if (data != nil) {
+            NSError *err = nil;
+            id obj = [NSJSONSerialization JSONObjectWithData:data
+                                                     options:NSJSONReadingMutableContainers | NSJSONReadingAllowFragments
+                                                       error:&err];
+            if (obj != nil && err == nil) {
+                val._raw = obj;
+                ok = YES;
+            }
+        }
+    }
+    if ok {
+        return val;
+    }
+    return nil;
+}
+
+func stringify*(val: JsonValue, pretty: bool) -> String? {
+    return val.stringify(pretty);
+}
+
+func parseDict*(text: String) -> Dict<String, String>? {
+    var ok: bool = false;
+    var out: Dict<String, String> = Dict<String, String>{};
+    @objc {
+        NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding];
+        if (data != nil) {
+            NSError *err = nil;
+            id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:&err];
+            if ([obj isKindOfClass:[NSDictionary class]] && err == nil) {
+                NSDictionary *d = (NSDictionary *)obj;
+                for (id k in d) {
+                    if ([k isKindOfClass:[NSString class]]) {
+                        id v = [d objectForKey:k];
+                        if ([v isKindOfClass:[NSString class]]) {
+                            [out setObject:v forKey:k];
+                        } else if ([v isKindOfClass:[NSNumber class]]) {
+                            [out setObject:[(NSNumber *)v stringValue] forKey:k];
+                        }
+                    }
+                }
+                ok = YES;
+            }
+        }
+    }
+    if ok {
+        return out;
+    }
+    return nil;
+}
+
+func stringifyDict*(dict: Dict<String, String>, pretty: bool) -> String? {
+    var ok: bool = false;
+    var out: String = "";
+    @objc {
+        NSJSONWritingOptions opts = pretty ? NSJSONWritingPrettyPrinted : 0;
+        NSError *err = nil;
+        NSData *data = [NSJSONSerialization dataWithJSONObject:dict options:opts error:&err];
+        if (data != nil && err == nil) {
+            NSString *s = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+            if (s != nil) {
+                out = s;
+                ok = YES;
+            }
+        }
+    }
+    if ok {
+        return out;
+    }
+    return nil;
+}
+
+func fromString*(s: String) -> JsonValue {
+    let val = JsonValue();
+    @objc { val._raw = s; }
+    return val;
+}
+
+func fromInt*(n: i64) -> JsonValue {
+    let val = JsonValue();
+    @objc { val._raw = @(n); }
+    return val;
+}
+
+func fromFloat*(n: f64) -> JsonValue {
+    let val = JsonValue();
+    @objc { val._raw = @(n); }
+    return val;
+}
+
+func fromBool*(b: bool) -> JsonValue {
+    let val = JsonValue();
+    @objc { val._raw = @(b); }
+    return val;
+}
+
+func nullValue*() -> JsonValue {
+    let val = JsonValue();
+    @objc { val._raw = [NSNull null]; }
+    return val;
+}
+
+func emptyObject*() -> JsonValue {
+    let val = JsonValue();
+    @objc { val._raw = [NSMutableDictionary dictionary]; }
+    return val;
+}
+
+func emptyArray*() -> JsonValue {
+    let val = JsonValue();
+    @objc { val._raw = [NSMutableArray array]; }
+    return val;
+}
+
+func set*(obj: JsonValue, key: String, val: JsonValue) -> bool {
+    var ok: bool = false;
+    @objc {
+        if ([obj._raw isKindOfClass:[NSMutableDictionary class]]) {
+            id rawVal = val._raw != nil ? val._raw : [NSNull null];
+            [(NSMutableDictionary *)obj._raw setObject:rawVal forKey:key];
+            ok = YES;
+        }
+    }
+    return ok;
+}
+
+func push*(arr: JsonValue, val: JsonValue) -> bool {
+    var ok: bool = false;
+    @objc {
+        if ([arr._raw isKindOfClass:[NSMutableArray class]]) {
+            id rawVal = val._raw != nil ? val._raw : [NSNull null];
+            [(NSMutableArray *)arr._raw addObject:rawVal];
+            ok = YES;
+        }
+    }
+    return ok;
+}

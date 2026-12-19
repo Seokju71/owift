@@ -3,7 +3,7 @@ import cocoa_ui.app as app
 class Label* : NSObject {
     var raw: NSTextField?;
 
-    func setText*(text: String) -> Void {
+    func setText*(text: String) -> void {
         self.raw.setStringValue(text);
     }
 
@@ -14,9 +14,9 @@ class Label* : NSObject {
 
 class Button* : NSObject {
     var raw: NSButton?;
-    var onTap: (() -> Void)?;
+    var onTap: (() -> void)?;
 
-    func _handleTap*(sender: NSObject?) -> Void {
+    func _handleTap*(sender: NSObject?) -> void {
         if self.onTap != nil {
             self.onTap();
         }
@@ -39,7 +39,7 @@ func label*(win: app.AppWindow, text: String, x: f64, y: f64, w: f64, h: f64) ->
     return lbl;
 }
 
-func button*(win: app.AppWindow, title: String, x: f64, y: f64, w: f64, h: f64, onClick: () -> Void) -> Button {
+func button*(win: app.AppWindow, title: String, x: f64, y: f64, w: f64, h: f64, onClick: () -> void) -> Button {
     let btn = Button();
     btn.onTap = onClick;
 

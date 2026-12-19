@@ -201,6 +201,15 @@ func cmdTest(root string, args []string) error {
 		return fmt.Errorf("%s", bag.Render(sources))
 	}
 
+	var err error
+	parsedFiles, err = resolveStdImports(projectRoot, parsedFiles, sources, bag)
+	if err != nil {
+		return err
+	}
+	if bag.HasErrors() {
+		return fmt.Errorf("%s", bag.Render(sources))
+	}
+
 	reg := bridge.NewRegistry("12.0", cfg.Build.MacOSMin)
 	bridge.ApplyBuiltins(reg)
 	analysis := analyzer.NewChecker(bag, reg).CheckFiles(parsedFiles)
@@ -227,7 +236,7 @@ func cmdTest(root string, args []string) error {
 	})
 
 	if len(tests) == 0 {
-		fmt.Println("No test functions found (define zero-arg Void functions named test...)")
+		fmt.Println("No test functions found (define zero-arg void functions named test...)")
 		return nil
 	}
 

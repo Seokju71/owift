@@ -129,7 +129,7 @@ func TestCLINewCheckAndVersion(t *testing.T) {
 		t.Fatalf("cmdCheck hello.ow failed: %v", err)
 	}
 	badPath := filepath.Join(dir, "bad.ow")
-	_ = os.WriteFile(badPath, []byte("func bad() -> Void { let x = 1 }\n"), 0o644)
+	_ = os.WriteFile(badPath, []byte("func bad() -> void { let x = 1 }\n"), 0o644)
 	if err := cmdCheck(dir, badPath); err == nil {
 		t.Fatalf("expected cmdCheck to fail on missing semicolon")
 	}

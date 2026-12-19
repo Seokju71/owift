@@ -321,9 +321,245 @@ function activate(context) {
   register('owift.clean', async (owiftBin, target) => {
     await runInOutput(`Clean: ${target.label}`, owiftBin, ['clean'], target.workDir);
   });
+
+  if (vscode.workspace.getConfiguration('owift').get('enableLSP', true)) {
+    startLSPClient(context);
+  }
 }
 
-function deactivate() {}
+let lspClient = null;
+
+function startLSPClient(context) {
+  const workDir = (vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders.length > 0)
+    ? vscode.workspace.workspaceFolders[0].uri.fsPath
+    : os.homedir();
+  const owiftBin = findOwiftBinary(workDir);
+
+  let proc;
+  try {
+    proc = cp.spawn(owiftBin, ['lsp'], { cwd: workDir, stdio: ['pipe', 'pipe', 'pipe'] });
+  } catch (err) {
+    outputChannel.appendLine(`[owift-lsp] Failed to start: ${err.message}`);
+    return;
+  }
+
+  let nextId = 1;
+  const pending = new Map();
+  let recvBuf = Buffer.alloc(0);
+
+  const sendRaw = (obj) => {
+    if (!proc || proc.killed || !proc.stdin.writable) return;
+    const payload = Buffer.from(JSON.stringify(obj), 'utf8');
+    const header = Buffer.from(`Content-Length: ${payload.length}\r\n\r\n`, 'utf8');
+    proc.stdin.write(Buffer.concat([header, payload]));
+  };
+
+  const sendRequest = (method, params) => new Promise((resolve) => {
+    const id = nextId++;
+    pending.set(id, resolve);
+    sendRaw({ jsonrpc: '2.0', id, method, params });
+    setTimeout(() => {
+      if (pending.has(id)) {
+        pending.delete(id);
+        resolve(null);
+      }
+    }, 3000);
+  });
+
+  const sendNotification = (method, params) => {
+    sendRaw({ jsonrpc: '2.0', method, params });
+  };
+
+  proc.stdout.on('data', (chunk) => {
+    recvBuf = Buffer.concat([recvBuf, chunk]);
+    while (true) {
+      const headerEnd = recvBuf.indexOf('\r\n\r\n');
+      if (headerEnd === -1) break;
+      const headerStr = recvBuf.slice(0, headerEnd).toString('utf8');
+      const m = /Content-Length:\s*(\d+)/i.exec(headerStr);
+      if (!m) {
+        recvBuf = recvBuf.slice(headerEnd + 4);
+        continue;
+      }
+      const contentLen = parseInt(m[1], 10);
+      const totalLen = headerEnd + 4 + contentLen;
+      if (recvBuf.length < totalLen) break;
+      const bodyStr = recvBuf.slice(headerEnd + 4, totalLen).toString('utf8');
+      recvBuf = recvBuf.slice(totalLen);
+
+      let msg;
+      try { msg = JSON.parse(bodyStr); } catch { continue; }
+      if (msg.id !== undefined && pending.has(msg.id)) {
+        const resolve = pending.get(msg.id);
+        pending.delete(msg.id);
+        resolve(msg.result ?? null);
+      } else if (msg.method === 'textDocument/publishDiagnostics' && msg.params) {
+        const uri = vscode.Uri.parse(msg.params.uri);
+        const diags = (msg.params.diagnostics || []).map((d) => {
+          const range = new vscode.Range(
+            d.range.start.line, d.range.start.character,
+            d.range.end.line, d.range.end.character
+          );
+          const sev = d.severity === 2 ? vscode.DiagnosticSeverity.Warning : vscode.DiagnosticSeverity.Error;
+          const vd = new vscode.Diagnostic(range, d.message, sev);
+          vd.source = 'owift';
+          return vd;
+        });
+        diagnosticCollection.set(uri, diags);
+      }
+    }
+  });
+
+  proc.on('error', (err) => {
+    outputChannel.appendLine(`[owift-lsp] Process error: ${err.message}`);
+  });
+
+  lspClient = { proc, sendRequest, sendNotification };
+
+  // Initialize handshake
+  sendRequest('initialize', {
+    rootUri: vscode.Uri.file(workDir).toString(),
+    rootPath: workDir,
+  }).then(() => {
+    sendNotification('initialized', {});
+    for (const doc of vscode.workspace.textDocuments) {
+      if (doc.languageId === 'owift') {
+        sendNotification('textDocument/didOpen', {
+          textDocument: {
+            uri: doc.uri.toString(),
+            languageId: 'owift',
+            version: doc.version,
+            text: doc.getText(),
+          },
+        });
+      }
+    }
+  });
+
+  const syncOpen = (doc) => {
+    if (doc.languageId !== 'owift') return;
+    sendNotification('textDocument/didOpen', {
+      textDocument: { uri: doc.uri.toString(), languageId: 'owift', version: doc.version, text: doc.getText() },
+    });
+  };
+  const syncChange = (e) => {
+    if (e.document.languageId !== 'owift') return;
+    sendNotification('textDocument/didChange', {
+      textDocument: { uri: e.document.uri.toString(), version: e.document.version },
+      contentChanges: [{ text: e.document.getText() }],
+    });
+  };
+  const syncClose = (doc) => {
+    if (doc.languageId !== 'owift') return;
+    sendNotification('textDocument/didClose', { textDocument: { uri: doc.uri.toString() } });
+  };
+
+  context.subscriptions.push(
+    vscode.workspace.onDidOpenTextDocument(syncOpen),
+    vscode.workspace.onDidChangeTextDocument(syncChange),
+    vscode.workspace.onDidCloseTextDocument(syncClose),
+    vscode.languages.registerHoverProvider('owift', {
+      async provideHover(doc, pos) {
+        const res = await sendRequest('textDocument/hover', {
+          textDocument: { uri: doc.uri.toString() },
+          position: { line: pos.line, character: pos.character },
+        });
+        if (!res || !res.contents) return null;
+        return new vscode.Hover(new vscode.MarkdownString(res.contents.value || ''));
+      },
+    }),
+    vscode.languages.registerDefinitionProvider('owift', {
+      async provideDefinition(doc, pos) {
+        const res = await sendRequest('textDocument/definition', {
+          textDocument: { uri: doc.uri.toString() },
+          position: { line: pos.line, character: pos.character },
+        });
+        if (!res || !res.uri) return null;
+        return new vscode.Location(
+          vscode.Uri.parse(res.uri),
+          new vscode.Range(res.range.start.line, res.range.start.character, res.range.end.line, res.range.end.character)
+        );
+      },
+    }),
+    vscode.languages.registerCompletionItemProvider('owift', {
+      async provideCompletionItems(doc, pos) {
+        const res = await sendRequest('textDocument/completion', {
+          textDocument: { uri: doc.uri.toString() },
+          position: { line: pos.line, character: pos.character },
+        });
+        if (!res || !res.items) return [];
+        return res.items.map((it) => {
+          const ci = new vscode.CompletionItem(it.label, it.kind || vscode.CompletionItemKind.Text);
+          if (it.detail) ci.detail = it.detail;
+          if (it.documentation) ci.documentation = it.documentation;
+          return ci;
+        });
+      },
+    }, '.', '<'),
+    vscode.languages.registerCodeActionsProvider('owift', {
+      async provideCodeActions(doc, range, ctx) {
+        const res = await sendRequest('textDocument/codeAction', {
+          textDocument: { uri: doc.uri.toString() },
+          range: {
+            start: { line: range.start.line, character: range.start.character },
+            end: { line: range.end.line, character: range.end.character },
+          },
+          context: {
+            diagnostics: (ctx.diagnostics || []).map((d) => ({
+              range: {
+                start: { line: d.range.start.line, character: d.range.start.character },
+                end: { line: d.range.end.line, character: d.range.end.character },
+              },
+              severity: d.severity === vscode.DiagnosticSeverity.Warning ? 2 : 1,
+              source: d.source || 'owift',
+              message: d.message,
+            })),
+          },
+        });
+        if (!Array.isArray(res)) return [];
+        return res.map((act) => {
+          const ca = new vscode.CodeAction(act.title, vscode.CodeActionKind.QuickFix);
+          if (act.edit && act.edit.changes) {
+            const wsEdit = new vscode.WorkspaceEdit();
+            for (const [u, edits] of Object.entries(act.edit.changes)) {
+              const targetUri = vscode.Uri.parse(u);
+              for (const ed of edits) {
+                wsEdit.replace(
+                  targetUri,
+                  new vscode.Range(ed.range.start.line, ed.range.start.character, ed.range.end.line, ed.range.end.character),
+                  ed.newText
+                );
+              }
+            }
+            ca.edit = wsEdit;
+          }
+          return ca;
+        });
+      },
+    }),
+    vscode.languages.registerDocumentFormattingEditProvider('owift', {
+      async provideDocumentFormattingEdits(doc) {
+        const res = await sendRequest('textDocument/formatting', {
+          textDocument: { uri: doc.uri.toString() },
+        });
+        if (!Array.isArray(res)) return [];
+        return res.map((ed) => vscode.TextEdit.replace(
+          new vscode.Range(ed.range.start.line, ed.range.start.character, ed.range.end.line, ed.range.end.character),
+          ed.newText
+        ));
+      },
+    })
+  );
+}
+
+function deactivate() {
+  if (lspClient && lspClient.proc && !lspClient.proc.killed) {
+    try {
+      lspClient.sendNotification('exit', {});
+      lspClient.proc.kill();
+    } catch {}
+  }
+}
 
 module.exports = {
   activate,

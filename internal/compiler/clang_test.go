@@ -20,7 +20,7 @@ func add*(a: i64, b: i64) -> i64 {
     return a + b;
 }
 
-func main() -> Void {
+func main() -> void {
     let sum = add(20, 22);
     let pi: f64 = 3.1315;
     let msg = "sum=${sum}, pi=${pi:.2f}, pad=${sum:04d}, hex=${sum:02X}";
@@ -118,7 +118,7 @@ Undefined symbols for architecture x86_64: "_missing_sym"`
 
 func TestBuiltinStringOperatorsAndMethodsEndToEnd(t *testing.T) {
 	src := `
-func main() -> Void {
+func main() -> void {
     let joined = "  Hello, " + "Owift World!  ";
     let trimmed = joined.trim();
     let sliced = trimmed.slice(7, 5);
@@ -183,7 +183,7 @@ func main() -> Void {
 
 func TestBuiltinCollectionsMethodsAndEdgeCasesEndToEnd(t *testing.T) {
 	src := `
-func main() -> Void {
+func main() -> void {
     var nums: [i64] = [10, 20, 30];
     nums.insert(1, 15);
     nums.insert(-5, 5);
@@ -257,7 +257,7 @@ func main() -> Void {
 
 func TestStringParsingToIntToFloatEdgeCases(t *testing.T) {
 	src := `
-func main() -> Void {
+func main() -> void {
     let a = "42".toInt() ?? -1;
     let b = "  -123  ".toInt() ?? -1;
     let zero = "0".toInt() ?? -1;
@@ -345,7 +345,7 @@ object Vec2* {
     return v;
 }
 
-func main() -> Void {
+func main() -> void {
     let z = Vec2();
     let partial = Vec2(y: 5.0);
     var v = Vec2(3.0, 4.0);
@@ -395,7 +395,7 @@ func main() -> Void {
 
 func TestBuiltinArgsAndFileIOEdgeCases(t *testing.T) {
 	src := `
-func main() -> Void {
+func main() -> void {
     let argv = args();
     let argc = argv.count;
     let a1 = argv[1];
@@ -480,7 +480,7 @@ func bump(v: i64) -> i64 {
     return clamp(abs(x), 0.0 as f32, 1.0 as f32);
 }
 
-func main() -> Void {
+func main() -> void {
     let m1 = min(10, 3);
     let m2 = max(-5, 7);
     let mf = min(1.5, 2.5);
@@ -570,7 +570,7 @@ func work() -> i64 {
     return cleaned;
 }
 
-func main() -> Void {
+func main() -> void {
     var mainFlag: bool = false;
     {
         defer {
@@ -662,7 +662,7 @@ func greetLang(code: String) -> String {
     }
 }
 
-func main() -> Void {
+func main() -> void {
     let m1: Mode = .idle;
     let m2 = Mode.paused;
     let m3: Mode = .stopped;
@@ -702,6 +702,87 @@ func main() -> Void {
 		t.Fatalf("run failed: %v\n%s", err, string(out))
 	}
 	want := "m=IDLE:ACTIVE:STOP|i=zero:small:big|s=안녕:hello:?"
+	if !strings.Contains(string(out), want) {
+		t.Fatalf("got output:\n%s\nwant substring:\n%s", string(out), want)
+	}
+}
+
+func TestGuardLetAndCondEndToEnd(t *testing.T) {
+	src := `
+func parsePositive(x: i64?) -> i64 {
+    guard let v = x else {
+        return -1;
+    }
+    guard v > 0 else {
+        return 0;
+    }
+    return v * 2;
+}
+
+func greetOpt(name: String?) -> String {
+    guard let n = name else {
+        return "anon";
+    }
+    return "hi," + n;
+}
+
+func sumUntilNeg(vals: [i64]) -> i64 {
+    var total: i64 = 0;
+    for v in vals {
+        guard v != 0 else {
+            continue;
+        }
+        guard v > 0 else {
+            break;
+        }
+        total = total + v;
+    }
+    return total;
+}
+
+func main() -> void {
+    let a = parsePositive("bad".toInt());
+    let b = parsePositive("-5".toInt());
+    let c = parsePositive("7".toInt());
+    let s1 = greetOpt(nil);
+    let s2 = greetOpt("owift");
+    let loopSum = sumUntilNeg([3, 0, 4, -1, 100]);
+    print("p=${a}:${b}:${c}|s=${s1}:${s2}|sum=${loopSum}");
+}
+`
+	bag := diagnostic.NewBag()
+	f := parser.Parse("src/guard_e2e.ow", src, bag)
+	if bag.HasErrors() {
+		t.Fatalf("parse errors: %v", bag.Err())
+	}
+	res := analyzer.NewChecker(bag, nil).CheckFiles([]*ast.File{f})
+	if bag.HasErrors() {
+		t.Fatalf("analyzer errors: %v", bag.Err())
+	}
+
+	sm := diagnostic.NewSourceMap()
+	gen := codegen.NewGenerator(sm, res)
+	mod, _ := res.Modules.Get("guard_e2e")
+	unit := gen.GenerateModule(mod, true)
+
+	tmp := t.TempDir()
+	outBin := filepath.Join(tmp, "guard_e2e_bin")
+	_, err := Build([]*codegen.GeneratedUnit{unit}, Options{
+		BuildDir:  filepath.Join(tmp, ".owift-build"),
+		OutputBin: outBin,
+		Config:    config.Default(),
+		SourceMap: sm,
+		Sources:   map[string]string{"src/guard_e2e.ow": src},
+	}, bag)
+	if err != nil {
+		t.Fatalf("build failed: %v\ndiags:\n%v\nsource:\n%s", err, bag.Err(), unit.Source)
+	}
+
+	out, err := exec.Command(outBin).CombinedOutput()
+	if err != nil {
+		t.Fatalf("run failed: %v\n%s", err, string(out))
+	}
+	want := "p=-1:0:14|s=anon:hi,owift|sum=7"
 	if !strings.Contains(string(out), want) {
 		t.Fatalf("got output:\n%s\nwant substring:\n%s", string(out), want)
 	}

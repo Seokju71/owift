@@ -15,7 +15,7 @@ func mode_label(m: EdgeMode) -> String {
     }
 }
 
-func check(name: String, cond: bool, var passed: [i64], var failed: [i64]) -> Void {
+func check(name: String, cond: bool, var passed: [i64], var failed: [i64]) -> void {
     if cond {
         passed.append(1);
         print("[PASS] ${name}");
@@ -46,7 +46,7 @@ func defer_mut_counter() -> i64 {
     return n;
 }
 
-func main() -> Void {
+func main() -> void {
     var passed: [i64] = [];
     var failed: [i64] = [];
 

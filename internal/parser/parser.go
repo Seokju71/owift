@@ -372,6 +372,7 @@ func (p *Parser) parseFuncDecl(allowExport, noARC, mutating, override, inProtoco
 		ctx = "declaration"
 	}
 	exported := p.parseExportSuffix(allowExport, ctx)
+	typeParams := p.parseTypeParams()
 
 	params := p.parseParamList()
 
@@ -389,6 +390,7 @@ func (p *Parser) parseFuncDecl(allowExport, noARC, mutating, override, inProtoco
 		Override:   override,
 		Name:       nameTok.Literal,
 		NamePos:    nameTok.Pos,
+		TypeParams: typeParams,
 		Params:     params,
 		ReturnType: retType,
 	}
@@ -472,6 +474,102 @@ func (p *Parser) parseParamList() []ast.Param {
 	return params
 }
 
+func (p *Parser) parseTypeParams() []string {
+	if p.cur().Kind != token.LT {
+		return nil
+	}
+	openPos := p.advance().Pos // consume '<'
+	var params []string
+	for p.cur().Kind != token.GT && p.cur().Kind != token.EOF {
+		tok, ok := p.expect(token.IDENT)
+		if !ok {
+			break
+		}
+		params = append(params, tok.Literal)
+		if p.cur().Kind == token.COMMA {
+			p.advance()
+		} else {
+			break
+		}
+	}
+	if len(params) == 0 {
+		p.diags.Errorf(openPos, "generic type parameter list '<>' cannot be empty")
+	}
+	p.expect(token.GT)
+	return params
+}
+
+func (p *Parser) parseTypeArgs() []ast.TypeExpr {
+	openPos := p.advance().Pos // consume '<'
+	var args []ast.TypeExpr
+	for p.cur().Kind != token.GT && p.cur().Kind != token.EOF {
+		t := p.parseType()
+		if t != nil {
+			args = append(args, t)
+		}
+		if p.cur().Kind == token.COMMA {
+			p.advance()
+		} else {
+			break
+		}
+	}
+	if len(args) == 0 {
+		p.diags.Errorf(openPos, "generic type argument list '<>' cannot be empty")
+	}
+	p.expect(token.GT)
+	return args
+}
+
+// isGenericCallLookahead returns true if the upcoming `< ... >` is a well-formed
+// generic type argument list immediately followed by `(`.
+func (p *Parser) isGenericCallLookahead() bool {
+	if p.cur().Kind != token.LT {
+		return false
+	}
+	angleDepth := 0
+	parenDepth := 0
+	bracketDepth := 0
+	for i := 0; ; i++ {
+		tok := p.peek(i)
+		switch tok.Kind {
+		case token.EOF, token.SEMICOLON, token.LBRACE, token.RBRACE:
+			return false
+		case token.LT:
+			angleDepth++
+		case token.GT:
+			angleDepth--
+			if angleDepth == 0 {
+				if parenDepth != 0 || bracketDepth != 0 || i == 1 {
+					return false
+				}
+				return p.peek(i+1).Kind == token.LPAREN
+			}
+			if angleDepth < 0 {
+				return false
+			}
+		case token.LPAREN:
+			parenDepth++
+		case token.RPAREN:
+			parenDepth--
+			if parenDepth < 0 {
+				return false
+			}
+		case token.LBRACKET:
+			bracketDepth++
+		case token.RBRACKET:
+			bracketDepth--
+			if bracketDepth < 0 {
+				return false
+			}
+		case token.IDENT, token.DOT, token.COMMA, token.ARROW, token.QUESTION,
+			token.AT_CPTR, token.AT_CSTR, token.AT_CSLICE, token.AT_CFN, token.SELF_TYPE:
+			// valid token inside a type expression
+		default:
+			return false
+		}
+	}
+}
+
 func (p *Parser) parseClassDecl() *ast.ClassDecl {
 	start := p.advance() // consume 'class'
 	nameTok, ok := p.expect(token.IDENT)
@@ -479,6 +577,15 @@ func (p *Parser) parseClassDecl() *ast.ClassDecl {
 		return nil
 	}
 	exported := p.parseExportSuffix(true, "class declaration")
+
+	if p.cur().Kind == token.LT {
+		p.diags.ErrorWithHint(
+			p.cur().Pos,
+			"generic 'class' is not supported",
+			"use POD 'object<T>' or generic 'func<T>' for zero-overhead monomorphization",
+		)
+		_ = p.parseTypeParams()
+	}
 
 	var bases []string
 	if p.cur().Kind == token.COLON {
@@ -516,6 +623,7 @@ func (p *Parser) parseObjectDecl() *ast.ObjectDecl {
 		return nil
 	}
 	exported := p.parseExportSuffix(true, "object declaration")
+	typeParams := p.parseTypeParams()
 
 	if p.cur().Kind == token.COLON {
 		p.diags.ErrorWithHint(
@@ -531,11 +639,12 @@ func (p *Parser) parseObjectDecl() *ast.ObjectDecl {
 	members := p.parseTypeMembers(false)
 	p.forbidTrailingSemicolonAfterBlock("object")
 	return &ast.ObjectDecl{
-		Pos:      start.Pos,
-		Exported: exported,
-		Name:     nameTok.Literal,
-		NamePos:  nameTok.Pos,
-		Members:  members,
+		Pos:        start.Pos,
+		Exported:   exported,
+		Name:       nameTok.Literal,
+		NamePos:    nameTok.Pos,
+		TypeParams: typeParams,
+		Members:    members,
 	}
 }
 
@@ -677,16 +786,42 @@ func (p *Parser) parseEnumDecl() *ast.EnumDecl {
 		if !ok {
 			break
 		}
+		var payload []ast.TypeExpr
+		if p.cur().Kind == token.LPAREN {
+			openPos := p.advance().Pos
+			for p.cur().Kind != token.RPAREN && p.cur().Kind != token.EOF {
+				pt := p.parseType()
+				if pt != nil {
+					payload = append(payload, pt)
+				}
+				if p.cur().Kind == token.COMMA {
+					p.advance()
+				} else {
+					break
+				}
+			}
+			if len(payload) == 0 {
+				p.diags.Errorf(openPos, "enum case '%s' associated value list '()' cannot be empty", cName.Literal)
+			}
+			p.expect(token.RPAREN)
+			if decl.RawType != nil {
+				p.diags.Errorf(casePos, "enum '%s' with associated values cannot have a raw type", decl.Name)
+			}
+		}
 		var val ast.Expr
 		if p.cur().Kind == token.ASSIGN {
+			if len(payload) > 0 {
+				p.diags.Errorf(p.cur().Pos, "enum case '%s' cannot have both associated values and a raw value", cName.Literal)
+			}
 			p.advance()
 			val = p.parseExpr(precNone)
 		}
 		p.expectSemicolon()
 		decl.Cases = append(decl.Cases, ast.EnumCase{
-			Pos:   casePos,
-			Name:  cName.Literal,
-			Value: val,
+			Pos:     casePos,
+			Name:    cName.Literal,
+			Value:   val,
+			Payload: payload,
 		})
 	}
 	if _, ok := p.expect(token.RBRACE); ok {
@@ -889,16 +1024,24 @@ func (p *Parser) parsePrimaryType() ast.TypeExpr {
 			p.expect(token.GT)
 			return &ast.DictType{Pos: tok.Pos, Key: keyT, Value: valT}
 		}
-		// Module-qualified type: mod.Type
+		// Module-qualified type: mod.Type or mod.Type<A, B>
 		if p.cur().Kind == token.DOT {
 			p.advance()
 			typeTok, ok := p.expect(token.IDENT)
 			if !ok {
 				return &ast.NamedType{Pos: tok.Pos, Name: tok.Literal}
 			}
-			return &ast.NamedType{Pos: tok.Pos, Module: tok.Literal, Name: typeTok.Literal}
+			nt := &ast.NamedType{Pos: tok.Pos, Module: tok.Literal, Name: typeTok.Literal}
+			if p.cur().Kind == token.LT {
+				nt.TypeArgs = p.parseTypeArgs()
+			}
+			return nt
 		}
-		return &ast.NamedType{Pos: tok.Pos, Name: tok.Literal}
+		nt := &ast.NamedType{Pos: tok.Pos, Name: tok.Literal}
+		if p.cur().Kind == token.LT {
+			nt.TypeArgs = p.parseTypeArgs()
+		}
+		return nt
 
 	default:
 		p.diags.Errorf(p.cur().Pos, "expected type, got %s (%q)", p.cur().Kind, p.cur().Literal)
@@ -955,6 +1098,9 @@ func (p *Parser) parseStmt(allowImplicitReturn bool) ast.Stmt {
 
 	case token.IF:
 		return p.parseIfStmt()
+
+	case token.GUARD:
+		return p.parseGuardStmt()
 
 	case token.FOR:
 		return p.parseForStmt()
@@ -1086,6 +1232,37 @@ func (p *Parser) parseIfStmt() *ast.IfStmt {
 	return stmt
 }
 
+func (p *Parser) parseGuardStmt() *ast.GuardStmt {
+	start := p.advance() // consume 'guard'
+	stmt := &ast.GuardStmt{Pos: start.Pos}
+
+	if p.cur().Kind == token.LET {
+		p.advance()
+		nameTok, ok := p.expect(token.IDENT)
+		if ok {
+			stmt.GuardLetName = nameTok.Literal
+		}
+		p.expect(token.ASSIGN)
+		stmt.GuardLetExpr = p.parseExpr(precNone)
+	} else {
+		stmt.Cond = p.parseExpr(precNone)
+		if isAssignOp(p.cur().Kind) {
+			p.diags.ErrorWithHint(
+				p.cur().Pos,
+				"assignment inside 'guard' condition is not allowed",
+				"use '==' for comparison or 'guard let x = opt else { ... }' for optional binding",
+			)
+			p.advance()
+			p.parseExpr(precNone)
+		}
+	}
+
+	p.expect(token.ELSE)
+	stmt.Else = p.parseBlock(false)
+	p.forbidTrailingSemicolonAfterBlock("else")
+	return stmt
+}
+
 func (p *Parser) parseForStmt() *ast.ForStmt {
 	start := p.advance() // consume 'for'
 	nameTok, _ := p.expect(token.IDENT)
@@ -1125,7 +1302,7 @@ func (p *Parser) parseSwitchStmt() *ast.SwitchStmt {
 			caseTok := p.advance()
 			var patterns []ast.Expr
 			for {
-				pat := p.parseExpr(precNone)
+				pat := p.parseSwitchPattern()
 				if pat != nil {
 					patterns = append(patterns, pat)
 				}
@@ -1180,6 +1357,97 @@ func (p *Parser) parseSwitchStmt() *ast.SwitchStmt {
 	}
 }
 
+func (p *Parser) parseSwitchPattern() ast.Expr {
+	// Shorthand associated-value pattern: `.ok(let v)` or `.rect(let w, let h)` or `.ok(_)`
+	if p.cur().Kind == token.DOT && p.peek(1).Kind == token.IDENT && p.peek(2).Kind == token.LPAREN {
+		dotTok := p.advance()
+		caseTok := p.advance()
+		bindings := p.parseEnumPatternBindings()
+		return &ast.EnumPatternExpr{
+			Pos:      dotTok.Pos,
+			CaseName: caseTok.Literal,
+			Bindings: bindings,
+		}
+	}
+	// Qualified associated-value pattern: `Result.ok(let v)` or `mod.Result.ok(let v)`
+	if p.cur().Kind == token.IDENT && p.peek(1).Kind == token.DOT && p.peek(2).Kind == token.IDENT {
+		if p.peek(3).Kind == token.LPAREN && p.isEnumBindingListAt(4) {
+			enumTok := p.advance()
+			p.advance() // '.'
+			caseTok := p.advance()
+			bindings := p.parseEnumPatternBindings()
+			return &ast.EnumPatternExpr{
+				Pos:      enumTok.Pos,
+				EnumExpr: &ast.IdentExpr{Pos: enumTok.Pos, Name: enumTok.Literal},
+				CaseName: caseTok.Literal,
+				Bindings: bindings,
+			}
+		}
+		if p.peek(3).Kind == token.DOT && p.peek(4).Kind == token.IDENT && p.peek(5).Kind == token.LPAREN && p.isEnumBindingListAt(6) {
+			modTok := p.advance()
+			p.advance() // '.'
+			enumTok := p.advance()
+			p.advance() // '.'
+			caseTok := p.advance()
+			bindings := p.parseEnumPatternBindings()
+			return &ast.EnumPatternExpr{
+				Pos: modTok.Pos,
+				EnumExpr: &ast.MemberExpr{
+					Pos:    enumTok.Pos,
+					Object: &ast.IdentExpr{Pos: modTok.Pos, Name: modTok.Literal},
+					Member: enumTok.Literal,
+				},
+				CaseName: caseTok.Literal,
+				Bindings: bindings,
+			}
+		}
+	}
+	return p.parseExpr(precNone)
+}
+
+func (p *Parser) isEnumBindingListAt(offset int) bool {
+	i := offset
+	if p.peek(i).Kind == token.RPAREN {
+		return false
+	}
+	for {
+		if p.peek(i).Kind == token.LET {
+			i++
+		}
+		if p.peek(i).Kind != token.IDENT {
+			return false
+		}
+		i++
+		if p.peek(i).Kind == token.COMMA {
+			i++
+			continue
+		}
+		return p.peek(i).Kind == token.RPAREN
+	}
+}
+
+func (p *Parser) parseEnumPatternBindings() []string {
+	var bindings []string
+	p.expect(token.LPAREN)
+	for p.cur().Kind != token.RPAREN && p.cur().Kind != token.EOF {
+		if p.cur().Kind == token.LET {
+			p.advance()
+		}
+		idTok, ok := p.expect(token.IDENT)
+		if !ok {
+			break
+		}
+		bindings = append(bindings, idTok.Literal)
+		if p.cur().Kind == token.COMMA {
+			p.advance()
+		} else {
+			break
+		}
+	}
+	p.expect(token.RPAREN)
+	return bindings
+}
+
 // --- 10-Level Pratt Expression Parser ---
 
 func (p *Parser) parseExpr(minPrec int) ast.Expr {
@@ -1212,12 +1480,20 @@ func (p *Parser) parseExpr(minPrec int) ast.Expr {
 			return left
 		}
 
-		// Level 1 Postfix operators: (), [], ., ?., !
+		// Level 1 Postfix operators: (), <T>(...), [], ., ?., !
 		if precPostfix > minPrec {
 			switch tok.Kind {
 			case token.LPAREN:
 				left = p.parseCallExpr(left)
 				continue
+			case token.LT:
+				if p.isGenericCallLookahead() {
+					typeArgs := p.parseTypeArgs()
+					call := p.parseCallExpr(left)
+					call.TypeArgs = typeArgs
+					left = call
+					continue
+				}
 			case token.LBRACKET:
 				left = p.parseIndexExpr(left)
 				continue

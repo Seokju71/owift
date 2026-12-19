@@ -110,6 +110,11 @@
           "type": "string",
           "default": "",
           "description": "Path to the owift executable. Leave empty to auto-detect from PATH, ~/go/bin, or workspace bin/owift."
+        },
+        "owift.enableLSP": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable the built-in Owift Language Server (owift lsp) for real-time diagnostics, quick fixes, hover, go-to-definition, and completions."
         }
       }
     }

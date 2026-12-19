@@ -18,13 +18,13 @@ func isNilType(t ast.TypeExpr) bool {
 	return ok && nt.Module == "" && nt.Name == "<nil>"
 }
 
-// isVoidType reports whether t is nil or the Void type.
+// isVoidType reports whether t is nil or the void (or Void alias) type.
 func isVoidType(t ast.TypeExpr) bool {
 	if t == nil {
 		return true
 	}
 	nt, ok := t.(*ast.NamedType)
-	return ok && nt.Module == "" && nt.Name == "Void"
+	return ok && nt.Module == "" && canonicalScalarName(nt.Name) == "void"
 }
 
 // isBoolType reports whether t is the canonical `bool` type.
@@ -121,10 +121,18 @@ func FormatType(t ast.TypeExpr) string {
 	}
 	switch n := t.(type) {
 	case *ast.NamedType:
+		base := n.Name
 		if n.Module != "" {
-			return n.Module + "." + n.Name
+			base = n.Module + "." + n.Name
 		}
-		return n.Name
+		if len(n.TypeArgs) > 0 {
+			parts := make([]string, len(n.TypeArgs))
+			for i, a := range n.TypeArgs {
+				parts[i] = FormatType(a)
+			}
+			return base + "<" + strings.Join(parts, ", ") + ">"
+		}
+		return base
 	case *ast.OptionalType:
 		return FormatType(n.Inner) + "?"
 	case *ast.ArrayType:
@@ -156,7 +164,7 @@ func FormatType(t ast.TypeExpr) string {
 		if n.IsCFn {
 			prefix = "@cFn "
 		}
-		ret := "Void"
+		ret := "void"
 		if n.Return != nil {
 			ret = FormatType(n.Return)
 		}
@@ -309,8 +317,16 @@ func (c *Checker) typesMatch(mod *ModuleInfo, expected, actual ast.TypeExpr) boo
 		}
 		actCanon := canonicalScalarName(act.Name)
 
-		// Exact canonical match for built-in scalars and String/Void
+		// Exact canonical match for built-in scalars, String/void, or same-module non-generic / matching generic types
 		if exp.Module == "" && act.Module == "" && expCanon == actCanon {
+			if len(exp.TypeArgs) != len(act.TypeArgs) {
+				return false
+			}
+			for i := range exp.TypeArgs {
+				if !c.typesMatch(mod, exp.TypeArgs[i], act.TypeArgs[i]) {
+					return false
+				}
+			}
 			return true
 		}
 
@@ -356,7 +372,18 @@ func (c *Checker) typesMatch(mod *ModuleInfo, expected, actual ast.TypeExpr) boo
 		// Resolve module-qualified / user-defined types and class inheritance
 		expMod, _ := c.resolveNamedType(mod, exp)
 		actMod, _ := c.resolveNamedType(mod, act)
-		return c.isSubtypeOf(mod, actMod, act.Name, expMod, exp.Name)
+		if !c.isSubtypeOf(mod, actMod, act.Name, expMod, exp.Name) {
+			return false
+		}
+		if len(exp.TypeArgs) != len(act.TypeArgs) {
+			return false
+		}
+		for i := range exp.TypeArgs {
+			if !c.typesMatch(mod, exp.TypeArgs[i], act.TypeArgs[i]) {
+				return false
+			}
+		}
+		return true
 
 	case *ast.ArrayType:
 		act, ok := actual.(*ast.ArrayType)
@@ -453,16 +480,63 @@ func (c *Checker) resolveEnumDecl(mod *ModuleInfo, t ast.TypeExpr) *ast.EnumDecl
 	return ed
 }
 
-func enumHasCase(ed *ast.EnumDecl, name string) bool {
+func enumFindCase(ed *ast.EnumDecl, name string) *ast.EnumCase {
 	if ed == nil {
-		return false
+		return nil
 	}
-	for _, cs := range ed.Cases {
-		if cs.Name == name {
-			return true
+	for i := range ed.Cases {
+		if ed.Cases[i].Name == name {
+			return &ed.Cases[i]
 		}
 	}
-	return false
+	return nil
+}
+
+func enumHasCase(ed *ast.EnumDecl, name string) bool {
+	return enumFindCase(ed, name) != nil
+}
+
+func (c *Checker) resolveEnumDeclAndMod(mod *ModuleInfo, t ast.TypeExpr) (*ModuleInfo, *ast.EnumDecl) {
+	nt, ok := t.(*ast.NamedType)
+	if !ok {
+		return nil, nil
+	}
+	canonMod, sym := c.resolveNamedType(mod, nt)
+	if sym == nil || sym.Kind != SymEnum {
+		return nil, nil
+	}
+	ed, ok := sym.Decl.(*ast.EnumDecl)
+	if !ok {
+		return nil, nil
+	}
+	enumMod := mod
+	if tm, ok := c.modules.Get(canonMod); ok {
+		enumMod = tm
+	}
+	return enumMod, ed
+}
+
+func (c *Checker) checkEnumCaseCallArgs(mod, enumMod *ModuleInfo, ed *ast.EnumDecl, caseName string, call *ast.CallExpr, ss *ScopeStack) {
+	ec := enumFindCase(ed, caseName)
+	if ec == nil {
+		c.diags.Errorf(call.Pos, "enum '%s' has no case '%s'", ed.Name, caseName)
+		return
+	}
+	if len(ec.Payload) == 0 {
+		c.diags.Errorf(call.Pos, "enum case '%s.%s' has no associated values", ed.Name, caseName)
+		return
+	}
+	if len(call.Args) != len(ec.Payload) {
+		c.diags.Errorf(call.Pos, "wrong number of associated values for enum case '%s.%s': expected %d, got %d", ed.Name, caseName, len(ec.Payload), len(call.Args))
+	}
+	limit := len(ec.Payload)
+	if len(call.Args) < limit {
+		limit = len(call.Args)
+	}
+	for i := 0; i < limit; i++ {
+		expectedT := qualifyType(enumMod, ec.Payload[i])
+		c.checkExprAssignable(mod, expectedT, call.Args[i].Value, ss, call.Args[i].Pos, fmt.Sprintf("associated value %d of '%s.%s'", i+1, ed.Name, caseName))
+	}
 }
 
 // checkSwitchStmt checks switch value, case patterns, duplicate defaults/cases,
@@ -470,12 +544,19 @@ func enumHasCase(ed *ast.EnumDecl, name string) bool {
 func (c *Checker) checkSwitchStmt(mod *ModuleInfo, sw *ast.SwitchStmt, ctx checkCtx, ss *ScopeStack) {
 	c.checkExpr(mod, sw.Value, ctx, ss)
 	valType := c.inferExprType(mod, sw.Value, ss)
-	enumDecl := c.resolveEnumDecl(mod, valType)
+	enumMod, enumDecl := c.resolveEnumDeclAndMod(mod, valType)
 
 	hasDefault := false
 	coveredEnumCases := make(map[string]bool)
 
+	type boundVar struct {
+		name string
+		typ  ast.TypeExpr
+		pos  token.Pos
+	}
+
 	for _, sc := range sw.Cases {
+		var bindings []boundVar
 		if sc.IsDefault {
 			if hasDefault {
 				c.diags.Errorf(sc.Pos, "duplicate 'default' branch in switch statement")
@@ -484,6 +565,40 @@ func (c *Checker) checkSwitchStmt(mod *ModuleInfo, sw *ast.SwitchStmt, ctx check
 		} else {
 			for _, pat := range sc.Patterns {
 				switch p := pat.(type) {
+				case *ast.EnumPatternExpr:
+					if len(sc.Patterns) > 1 && len(p.Bindings) > 0 {
+						c.diags.Errorf(p.Pos, "cannot bind associated values across multiple patterns in one case")
+					}
+					if enumDecl == nil {
+						if valType != nil {
+							c.diags.Errorf(p.Pos, "cannot use enum pattern '.%s(...)' in switch on non-enum type '%s'", p.CaseName, FormatType(valType))
+						} else {
+							c.diags.Errorf(p.Pos, "cannot resolve enum pattern '.%s(...)' without known enum type", p.CaseName)
+						}
+					} else {
+						ec := enumFindCase(enumDecl, p.CaseName)
+						if ec == nil {
+							c.diags.Errorf(p.Pos, "enum '%s' has no case '%s'", enumDecl.Name, p.CaseName)
+						} else {
+							if coveredEnumCases[p.CaseName] {
+								c.diags.Errorf(p.Pos, "duplicate case '.%s' in switch statement", p.CaseName)
+							}
+							coveredEnumCases[p.CaseName] = true
+							if len(p.Bindings) != len(ec.Payload) {
+								c.diags.Errorf(p.Pos, "case '.%s' expects %d associated value binding(s), got %d", p.CaseName, len(ec.Payload), len(p.Bindings))
+							} else {
+								for i, bName := range p.Bindings {
+									if bName != "_" {
+										bindings = append(bindings, boundVar{
+											name: bName,
+											typ:  qualifyType(enumMod, ec.Payload[i]),
+											pos:  p.Pos,
+										})
+									}
+								}
+							}
+						}
+					}
 				case *ast.EnumShorthandExpr:
 					if enumDecl == nil {
 						if valType != nil {
@@ -522,8 +637,17 @@ func (c *Checker) checkSwitchStmt(mod *ModuleInfo, sw *ast.SwitchStmt, ctx check
 			}
 		}
 
-		// Each case body runs in its own lexical scope
+		// Each case body runs in its own lexical scope with any bound associated values
 		ss.Push()
+		for _, bv := range bindings {
+			ss.Current().Define(&Symbol{
+				Name:  bv.name,
+				Kind:  SymVar,
+				IsLet: true,
+				Type:  bv.typ,
+				Pos:   bv.pos,
+			})
+		}
 		for _, st := range sc.Body {
 			c.checkStmt(mod, st, ctx, ss)
 		}
@@ -909,9 +1033,13 @@ func (c *Checker) lookupFieldType(mod *ModuleInfo, nt *ast.NamedType, fieldName 
 	}
 	switch decl := sym.Decl.(type) {
 	case *ast.ObjectDecl:
+		var subst map[string]ast.TypeExpr
+		if len(decl.TypeParams) > 0 && len(nt.TypeArgs) == len(decl.TypeParams) {
+			subst = BuildTypeSubst(decl.TypeParams, nt.TypeArgs)
+		}
 		for _, mem := range decl.Members {
 			if vd, ok := mem.(*ast.VarDecl); ok && vd.Name == fieldName {
-				return vd.Type
+				return SubstituteType(qualifyType(targetMod, vd.Type), subst)
 			}
 		}
 	case *ast.ClassDecl:
@@ -936,7 +1064,7 @@ func (c *Checker) inferCallType(mod *ModuleInfo, e *ast.CallExpr, ss *ScopeStack
 	case *ast.IdentExpr:
 		switch cal.Name {
 		case "print", "nslog", "assert", "assertEq":
-			return &ast.NamedType{Name: "Void"}
+			return &ast.NamedType{Name: "void"}
 		case "args":
 			return &ast.ArrayType{Elem: &ast.NamedType{Name: "String"}}
 		case "readFile":
@@ -957,7 +1085,7 @@ func (c *Checker) inferCallType(mod *ModuleInfo, e *ast.CallExpr, ss *ScopeStack
 			}
 		case "sleepMs":
 			if mod == nil || !hasSymbol(mod.Scope, cal.Name) {
-				return &ast.NamedType{Name: "Void"}
+				return &ast.NamedType{Name: "void"}
 			}
 		case "abs":
 			if (mod == nil || !hasSymbol(mod.Scope, cal.Name)) && len(e.Args) == 1 {
@@ -995,14 +1123,28 @@ func (c *Checker) inferCallType(mod *ModuleInfo, e *ast.CallExpr, ss *ScopeStack
 		// Module-level symbol (function, extern func, class/object constructor)
 		if mod != nil {
 			if sym, ok := mod.Scope.Lookup(cal.Name); ok {
-				if sym.Kind == SymClass || sym.Kind == SymObject {
+				if sym.Kind == SymClass {
+					return &ast.NamedType{Name: cal.Name}
+				}
+				if sym.Kind == SymObject {
+					if obj, ok := sym.Decl.(*ast.ObjectDecl); ok && len(obj.TypeParams) > 0 {
+						tArgs := c.resolveGenericObjectCallTypeArgs(mod, mod, obj, e, ss, false)
+						return &ast.NamedType{Name: cal.Name, TypeArgs: tArgs}
+					}
 					return &ast.NamedType{Name: cal.Name}
 				}
 				if sym.Kind == SymFunc || sym.Kind == SymExternFunc {
-					if sym.Type == nil {
-						return &ast.NamedType{Name: "Void"}
+					retT := sym.Type
+					if retT == nil {
+						return &ast.NamedType{Name: "void"}
 					}
-					return sym.Type
+					if fn, ok := sym.Decl.(*ast.FuncDecl); ok && len(fn.TypeParams) > 0 {
+						tArgs := c.resolveGenericFuncCallTypeArgs(mod, mod, fn, e, ss, false)
+						if len(tArgs) == len(fn.TypeParams) {
+							return SubstituteType(retT, BuildTypeSubst(fn.TypeParams, tArgs))
+						}
+					}
+					return retT
 				}
 				if ft, ok := sym.Type.(*ast.FuncType); ok {
 					return ft.Return
@@ -1039,23 +1181,39 @@ func (c *Checker) inferCallType(mod *ModuleInfo, e *ast.CallExpr, ss *ScopeStack
 			if isModRef {
 				if targetMod, ok := c.modules.Get(tModName); ok {
 					if sym, ok := targetMod.Scope.Lookup(cal.Member); ok {
-						if sym.Kind == SymObject || sym.Kind == SymClass {
+						if sym.Kind == SymClass {
+							return &ast.NamedType{Name: cal.Member, Module: tModName}
+						}
+						if sym.Kind == SymObject {
+							if obj, ok := sym.Decl.(*ast.ObjectDecl); ok && len(obj.TypeParams) > 0 {
+								tArgs := c.resolveGenericObjectCallTypeArgs(mod, targetMod, obj, e, ss, false)
+								return &ast.NamedType{Name: cal.Member, Module: tModName, TypeArgs: tArgs}
+							}
 							return &ast.NamedType{Name: cal.Member, Module: tModName}
 						}
 						if sym.Kind == SymFunc || sym.Kind == SymExternFunc {
 							if sym.Type == nil {
-								return &ast.NamedType{Name: "Void"}
+								return &ast.NamedType{Name: "void"}
 							}
-							if nt, ok := sym.Type.(*ast.NamedType); ok && nt.Module == "" {
-								if _, inTarget := targetMod.Scope.Lookup(nt.Name); inTarget {
-									return &ast.NamedType{Name: nt.Name, Module: tModName}
+							retT := qualifyType(targetMod, sym.Type)
+							if fn, ok := sym.Decl.(*ast.FuncDecl); ok && len(fn.TypeParams) > 0 {
+								tArgs := c.resolveGenericFuncCallTypeArgs(mod, targetMod, fn, e, ss, false)
+								if len(tArgs) == len(fn.TypeParams) {
+									return SubstituteType(retT, BuildTypeSubst(fn.TypeParams, tArgs))
 								}
 							}
-							return sym.Type
+							return retT
 						}
 					}
 				}
 				return nil
+			}
+
+			// Local enum case constructor: `Result.ok(42)`
+			if mod != nil {
+				if sym, ok := mod.Scope.Lookup(objID.Name); ok && sym.Kind == SymEnum {
+					return &ast.NamedType{Name: objID.Name}
+				}
 			}
 
 			// Cocoa class static/factory method: `NSString.stringWithFormat(...)`
@@ -1063,6 +1221,21 @@ func (c *Checker) inferCallType(mod *ModuleInfo, e *ast.CallExpr, ss *ScopeStack
 				if _, isCocoa := c.bridge.Classes[objID.Name]; isCocoa {
 					if rc, err := c.bridge.ResolveMethod(objID.Name, cal.Member, callArgLabels(e.Args), true); err == nil && rc.Method.ReturnType != "" {
 						return &ast.NamedType{Name: rc.Method.ReturnType}
+					}
+				}
+			}
+		}
+
+		// Cross-module enum case constructor: `mod.Result.ok(42)`
+		if outerMem, ok := cal.Object.(*ast.MemberExpr); ok {
+			if modID, ok := outerMem.Object.(*ast.IdentExpr); ok && mod != nil {
+				tModName := modID.Name
+				if resolved, isAlias := mod.Aliases[modID.Name]; isAlias {
+					tModName = resolved
+				}
+				if targetMod, ok := c.modules.Get(tModName); ok {
+					if sym, ok := targetMod.Scope.Lookup(outerMem.Member); ok && sym.Kind == SymEnum {
+						return &ast.NamedType{Module: tModName, Name: outerMem.Member}
 					}
 				}
 			}
@@ -1096,7 +1269,7 @@ func (c *Checker) inferCallType(mod *ModuleInfo, e *ast.CallExpr, ss *ScopeStack
 			case "join":
 				return wrapOpt(&ast.NamedType{Name: "String"})
 			case "append", "removeAt", "insert", "clear":
-				return &ast.NamedType{Name: "Void"}
+				return &ast.NamedType{Name: "void"}
 			}
 		case *ast.DictType:
 			switch cal.Member {
@@ -1107,7 +1280,7 @@ func (c *Checker) inferCallType(mod *ModuleInfo, e *ast.CallExpr, ss *ScopeStack
 			case "values":
 				return wrapOpt(&ast.ArrayType{Elem: ct.Value})
 			case "remove", "clear":
-				return &ast.NamedType{Name: "Void"}
+				return &ast.NamedType{Name: "void"}
 			}
 		case *ast.NamedType:
 			if ct.Name == "String" {
@@ -1118,9 +1291,20 @@ func (c *Checker) inferCallType(mod *ModuleInfo, e *ast.CallExpr, ss *ScopeStack
 			// User-defined object or class method
 			if fn := c.lookupMethodDecl(mod, ct, cal.Member); fn != nil {
 				if fn.ReturnType == nil {
-					return &ast.NamedType{Name: "Void"}
+					return &ast.NamedType{Name: "void"}
 				}
-				return wrapOpt(fn.ReturnType)
+				retT := fn.ReturnType
+				if len(ct.TypeArgs) > 0 {
+					if canonMod, sym := c.resolveNamedType(mod, ct); sym != nil {
+						if obj, ok := sym.Decl.(*ast.ObjectDecl); ok && len(obj.TypeParams) == len(ct.TypeArgs) {
+							if tm, ok := c.modules.Get(canonMod); ok {
+								retT = qualifyType(tm, retT)
+							}
+							retT = SubstituteType(retT, BuildTypeSubst(obj.TypeParams, ct.TypeArgs))
+						}
+					}
+				}
+				return wrapOpt(retT)
 			}
 			// Cocoa bridge instance method
 			if c.bridge != nil {
@@ -1286,7 +1470,7 @@ func (c *Checker) checkCallArityAndTypes(mod *ModuleInfo, call *ast.CallExpr, ss
 			if sym, ok := mod.Scope.Lookup(cal.Name); ok {
 				switch decl := sym.Decl.(type) {
 				case *ast.FuncDecl:
-					c.checkParamList(mod, mod, cal.Name, decl.Params, false, call, ss)
+					c.checkFuncCallWithGenerics(mod, mod, cal.Name, decl, call, ss)
 				case *ast.ExternFuncDecl:
 					c.checkParamList(mod, mod, cal.Name, decl.Params, decl.Variadic, call, ss)
 				case *ast.ObjectDecl:
@@ -1323,7 +1507,7 @@ func (c *Checker) checkCallArityAndTypes(mod *ModuleInfo, call *ast.CallExpr, ss
 					if sym, ok := targetMod.Scope.Lookup(cal.Member); ok {
 						switch decl := sym.Decl.(type) {
 						case *ast.FuncDecl:
-							c.checkParamList(mod, targetMod, cal.Member, decl.Params, false, call, ss)
+							c.checkFuncCallWithGenerics(mod, targetMod, cal.Member, decl, call, ss)
 						case *ast.ExternFuncDecl:
 							c.checkParamList(mod, targetMod, cal.Member, decl.Params, decl.Variadic, call, ss)
 						case *ast.ObjectDecl:
@@ -1334,6 +1518,33 @@ func (c *Checker) checkCallArityAndTypes(mod *ModuleInfo, call *ast.CallExpr, ss
 					}
 				}
 				return
+			}
+		}
+
+		// 1b. Local enum case constructor: `Result.ok(42)`
+		if objID, ok := cal.Object.(*ast.IdentExpr); ok && mod != nil {
+			if sym, ok := mod.Scope.Lookup(objID.Name); ok && sym.Kind == SymEnum {
+				if ed, ok := sym.Decl.(*ast.EnumDecl); ok {
+					c.checkEnumCaseCallArgs(mod, mod, ed, cal.Member, call, ss)
+				}
+				return
+			}
+		}
+		// 1c. Cross-module enum case constructor: `mod.Result.ok(42)`
+		if outerMem, ok := cal.Object.(*ast.MemberExpr); ok && mod != nil {
+			if modID, ok := outerMem.Object.(*ast.IdentExpr); ok {
+				tModName := modID.Name
+				if resolved, isAlias := mod.Aliases[modID.Name]; isAlias {
+					tModName = resolved
+				}
+				if targetMod, ok := c.modules.Get(tModName); ok {
+					if sym, ok := targetMod.Scope.Lookup(outerMem.Member); ok && sym.Kind == SymEnum {
+						if ed, ok := sym.Decl.(*ast.EnumDecl); ok {
+							c.checkEnumCaseCallArgs(mod, targetMod, ed, cal.Member, call, ss)
+						}
+						return
+					}
+				}
 			}
 		}
 
@@ -1362,7 +1573,19 @@ func (c *Checker) checkCallArityAndTypes(mod *ModuleInfo, call *ast.CallExpr, ss
 				}
 			}
 			if fn := c.lookupMethodDecl(mod, rt, cal.Member); fn != nil {
-				c.checkParamList(mod, targetMod, fmt.Sprintf("%s.%s", rt.Name, cal.Member), fn.Params, false, call, ss)
+				params := fn.Params
+				if len(rt.TypeArgs) > 0 {
+					if obj, ok := sym.Decl.(*ast.ObjectDecl); ok && len(obj.TypeParams) == len(rt.TypeArgs) {
+						subst := BuildTypeSubst(obj.TypeParams, rt.TypeArgs)
+						subParams := make([]ast.Param, len(fn.Params))
+						for i, p := range fn.Params {
+							p.Type = SubstituteType(qualifyType(targetMod, p.Type), subst)
+							subParams[i] = p
+						}
+						params = subParams
+					}
+				}
+				c.checkParamList(mod, targetMod, fmt.Sprintf("%s.%s", rt.Name, cal.Member), params, false, call, ss)
 			}
 		}
 	}
@@ -1414,7 +1637,68 @@ func (c *Checker) checkFuncTypeArgs(mod *ModuleInfo, name string, ft *ast.FuncTy
 	}
 }
 
+func (c *Checker) checkFuncCallWithGenerics(mod, declMod *ModuleInfo, name string, fn *ast.FuncDecl, call *ast.CallExpr, ss *ScopeStack) {
+	if len(fn.TypeParams) == 0 {
+		if len(call.TypeArgs) > 0 {
+			c.diags.Errorf(call.Pos, "function '%s' is not generic", fn.Name)
+		}
+		c.checkParamList(mod, declMod, name, fn.Params, false, call, ss)
+		return
+	}
+	for _, a := range call.TypeArgs {
+		c.checkTypeUse(mod, a)
+	}
+	tArgs := c.resolveGenericFuncCallTypeArgs(mod, declMod, fn, call, ss, true)
+	if len(tArgs) != len(fn.TypeParams) {
+		return
+	}
+	if fn.NoARC {
+		for _, a := range tArgs {
+			if !containsTypeParam(a, c.activeTypeParams) && c.typeContainsARC(mod, a) {
+				c.diags.ErrorWithHint(
+					call.Pos,
+					fmt.Sprintf("ARC type '%s' cannot be used as type argument for @noarc generic function '%s'", FormatType(a), fn.Name),
+					"@noarc generic functions only accept pure POD / non-ARC type arguments",
+				)
+			}
+		}
+	}
+	ownerModName := declMod.Name
+	c.recordGenericFuncInst(mod, ownerModName, fn.Name, tArgs)
+
+	subst := BuildTypeSubst(fn.TypeParams, tArgs)
+	subParams := make([]ast.Param, len(fn.Params))
+	for i, p := range fn.Params {
+		p.Type = SubstituteType(qualifyType(declMod, p.Type), subst)
+		subParams[i] = p
+	}
+	c.checkParamList(mod, declMod, name, subParams, false, call, ss)
+}
+
 func (c *Checker) checkObjectInitArgs(mod, declMod *ModuleInfo, obj *ast.ObjectDecl, call *ast.CallExpr, ss *ScopeStack) {
+	var subst map[string]ast.TypeExpr
+	if len(obj.TypeParams) > 0 {
+		for _, a := range call.TypeArgs {
+			c.checkTypeUse(mod, a)
+		}
+		tArgs := c.resolveGenericObjectCallTypeArgs(mod, declMod, obj, call, ss, true)
+		if len(tArgs) == len(obj.TypeParams) {
+			for _, a := range tArgs {
+				if !containsTypeParam(a, c.activeTypeParams) && c.typeContainsARC(mod, a) {
+					c.diags.ErrorWithHint(
+						call.Pos,
+						fmt.Sprintf("ARC type '%s' cannot be used as type argument for pure POD generic object '%s'", FormatType(a), obj.Name),
+						"generic objects are pure POD C structs; use primitive, POD object, enum, @cPtr, or @cSlice types",
+					)
+				}
+			}
+			c.recordGenericObjectInst(mod, declMod.Name, obj.Name, tArgs)
+			subst = BuildTypeSubst(obj.TypeParams, tArgs)
+		}
+	} else if len(call.TypeArgs) > 0 {
+		c.diags.Errorf(call.Pos, "object '%s' is not generic", obj.Name)
+	}
+
 	var fields []*ast.VarDecl
 	fieldMap := make(map[string]*ast.VarDecl)
 	for _, m := range obj.Members {
@@ -1431,7 +1715,8 @@ func (c *Checker) checkObjectInitArgs(mod, declMod *ModuleInfo, obj *ast.ObjectD
 				continue
 			}
 			if vd.Type != nil {
-				c.checkExprAssignable(mod, qualifyType(declMod, vd.Type), arg.Value, ss, arg.Pos, fmt.Sprintf("field '%s' of '%s'", vd.Name, obj.Name))
+				expectedT := SubstituteType(qualifyType(declMod, vd.Type), subst)
+				c.checkExprAssignable(mod, expectedT, arg.Value, ss, arg.Pos, fmt.Sprintf("field '%s' of '%s'", vd.Name, obj.Name))
 			}
 		} else {
 			if i >= len(fields) {
@@ -1440,7 +1725,8 @@ func (c *Checker) checkObjectInitArgs(mod, declMod *ModuleInfo, obj *ast.ObjectD
 			}
 			vd := fields[i]
 			if vd.Type != nil {
-				c.checkExprAssignable(mod, qualifyType(declMod, vd.Type), arg.Value, ss, arg.Pos, fmt.Sprintf("field '%s' of '%s'", vd.Name, obj.Name))
+				expectedT := SubstituteType(qualifyType(declMod, vd.Type), subst)
+				c.checkExprAssignable(mod, expectedT, arg.Value, ss, arg.Pos, fmt.Sprintf("field '%s' of '%s'", vd.Name, obj.Name))
 			}
 		}
 	}
@@ -1585,7 +1871,7 @@ func (c *Checker) checkBuiltinCallArgs(mod *ModuleInfo, name string, call *ast.C
 // checkUnaryOp verifies Phase 2 rule ⑥ for unary expressions.
 func (c *Checker) checkUnaryOp(mod *ModuleInfo, e *ast.UnaryExpr, ss *ScopeStack) {
 	opT := c.inferExprType(mod, e.Operand, ss)
-	if opT == nil {
+	if opT == nil || c.isActiveTypeParam(opT) {
 		return
 	}
 	switch e.Op {
@@ -1608,6 +1894,9 @@ func (c *Checker) checkUnaryOp(mod *ModuleInfo, e *ast.UnaryExpr, ss *ScopeStack
 func (c *Checker) checkBinaryOp(mod *ModuleInfo, e *ast.BinaryExpr, ss *ScopeStack) {
 	lt := c.inferExprType(mod, e.Left, ss)
 	rt := c.inferExprType(mod, e.Right, ss)
+	if c.isActiveTypeParam(lt) || c.isActiveTypeParam(rt) {
+		return
+	}
 
 	isNamedScalar := func(t ast.TypeExpr) (string, bool) {
 		nt, ok := t.(*ast.NamedType)
@@ -1859,38 +2148,50 @@ func (c *Checker) checkIdentResolved(mod *ModuleInfo, id *ast.IdentExpr, ss *Sco
 
 // blockAlwaysReturns checks Phase 2 rule ⑧: whether every control-flow path in blk ends with a return.
 func blockAlwaysReturns(blk *ast.BlockStmt) bool {
+	return blockTerminates(blk, false)
+}
+
+// blockAlwaysExits checks whether every control-flow path in blk exits the current scope
+// (via return, or via break/continue).
+func blockAlwaysExits(blk *ast.BlockStmt) bool {
+	return blockTerminates(blk, true)
+}
+
+func blockTerminates(blk *ast.BlockStmt, allowLoopExit bool) bool {
 	if blk == nil {
 		return false
 	}
 	for _, s := range blk.Stmts {
-		if stmtAlwaysReturns(s) {
+		if stmtTerminates(s, allowLoopExit) {
 			return true
 		}
 	}
 	return false
 }
 
-func stmtAlwaysReturns(stmt ast.Stmt) bool {
+func stmtTerminates(stmt ast.Stmt, allowLoopExit bool) bool {
 	if stmt == nil {
 		return false
 	}
 	switch s := stmt.(type) {
 	case *ast.ReturnStmt:
 		return true
+	case *ast.BreakStmt, *ast.ContinueStmt:
+		return allowLoopExit
 	case *ast.BlockStmt:
-		return blockAlwaysReturns(s)
+		return blockTerminates(s, allowLoopExit)
 	case *ast.IfStmt:
 		if s.Else == nil {
 			return false
 		}
-		return blockAlwaysReturns(s.Then) && stmtAlwaysReturns(s.Else)
+		return blockTerminates(s.Then, allowLoopExit) && stmtTerminates(s.Else, allowLoopExit)
 	case *ast.WhileStmt:
 		if b, ok := s.Cond.(*ast.BoolLit); ok && b.Value && !blockContainsBreak(s.Body) {
 			return true
 		}
 		return false
 	case *ast.SwitchStmt:
-		return switchAlwaysReturns(s)
+		return switchTerminates(s, allowLoopExit)
 	case *ast.RawObjCStmt:
 		// Conservative: raw @objc blocks may execute a C/ObjC return statement
 		return strings.Contains(s.Body, "return")
@@ -1898,7 +2199,7 @@ func stmtAlwaysReturns(stmt ast.Stmt) bool {
 	return false
 }
 
-func switchAlwaysReturns(sw *ast.SwitchStmt) bool {
+func switchTerminates(sw *ast.SwitchStmt, allowLoopExit bool) bool {
 	if len(sw.Cases) == 0 {
 		return false
 	}
@@ -1909,14 +2210,14 @@ func switchAlwaysReturns(sw *ast.SwitchStmt) bool {
 			hasDefault = true
 		} else {
 			for _, p := range sc.Patterns {
-				if _, isSh := p.(*ast.EnumShorthandExpr); !isSh {
-					if _, isMem := p.(*ast.MemberExpr); !isMem {
-						allEnumShorthand = false
-					}
+				switch p.(type) {
+				case *ast.EnumShorthandExpr, *ast.EnumPatternExpr, *ast.MemberExpr:
+				default:
+					allEnumShorthand = false
 				}
 			}
 		}
-		if !stmtsAlwaysReturn(sc.Body) {
+		if !stmtsTerminate(sc.Body, allowLoopExit) {
 			return false
 		}
 	}
@@ -1925,9 +2226,9 @@ func switchAlwaysReturns(sw *ast.SwitchStmt) bool {
 	return hasDefault || allEnumShorthand
 }
 
-func stmtsAlwaysReturn(stmts []ast.Stmt) bool {
+func stmtsTerminate(stmts []ast.Stmt, allowLoopExit bool) bool {
 	for _, s := range stmts {
-		if stmtAlwaysReturns(s) {
+		if stmtTerminates(s, allowLoopExit) {
 			return true
 		}
 	}
@@ -1957,6 +2258,10 @@ func blockContainsBreak(blk *ast.BlockStmt) bool {
 				if blockContainsBreak(&ast.BlockStmt{Stmts: []ast.Stmt{ei}}) {
 					return true
 				}
+			}
+		case *ast.GuardStmt:
+			if blockContainsBreak(st.Else) {
+				return true
 			}
 		}
 	}

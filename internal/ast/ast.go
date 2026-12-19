@@ -56,9 +56,10 @@ type Param struct {
 }
 
 type EnumCase struct {
-	Pos   token.Pos
-	Name  string
-	Value Expr // optional explicit raw value
+	Pos     token.Pos
+	Name    string
+	Value   Expr       // optional explicit raw value
+	Payload []TypeExpr // optional associated value types: case ok(i64)
 }
 
 type CallArg struct {
@@ -125,6 +126,7 @@ type FuncDecl struct {
 	Override   bool
 	Name       string
 	NamePos    token.Pos
+	TypeParams []string
 	Params     []Param
 	ReturnType TypeExpr
 	Body       *BlockStmt // nil for protocol method requirements
@@ -166,11 +168,12 @@ func (d *ClassDecl) Span() token.Pos { return d.Pos }
 func (d *ClassDecl) declNode()       {}
 
 type ObjectDecl struct {
-	Pos      token.Pos
-	Exported bool
-	Name     string
-	NamePos  token.Pos
-	Members  []Decl
+	Pos        token.Pos
+	Exported   bool
+	Name       string
+	NamePos    token.Pos
+	TypeParams []string
+	Members    []Decl
 }
 
 func (d *ObjectDecl) Span() token.Pos { return d.Pos }
@@ -200,6 +203,16 @@ type EnumDecl struct {
 func (d *EnumDecl) Span() token.Pos { return d.Pos }
 func (d *EnumDecl) declNode()       {}
 
+// HasAssociatedValues reports whether any case of this enum carries payload types.
+func (d *EnumDecl) HasAssociatedValues() bool {
+	for _, c := range d.Cases {
+		if len(c.Payload) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 type ExternFuncDecl struct {
 	Pos        token.Pos
 	ABI        string // "C"
@@ -227,9 +240,10 @@ func (s *RawObjCStmt) stmtNode()       {}
 // --- Type Expressions ---
 
 type NamedType struct {
-	Pos    token.Pos
-	Module string // optional module qualifier
-	Name   string
+	Pos      token.Pos
+	Module   string // optional module qualifier
+	Name     string
+	TypeArgs []TypeExpr
 }
 
 func (t *NamedType) Span() token.Pos { return t.Pos }
@@ -334,6 +348,17 @@ type IfStmt struct {
 
 func (s *IfStmt) Span() token.Pos { return s.Pos }
 func (s *IfStmt) stmtNode()       {}
+
+type GuardStmt struct {
+	Pos          token.Pos
+	GuardLetName string // non-empty for `guard let x = expr else { ... }`
+	GuardLetExpr Expr
+	Cond         Expr // non-nil for `guard cond else { ... }`
+	Else         *BlockStmt
+}
+
+func (s *GuardStmt) Span() token.Pos { return s.Pos }
+func (s *GuardStmt) stmtNode()       {}
 
 type ForStmt struct {
 	Pos     token.Pos
@@ -503,9 +528,10 @@ func (e *CastExpr) Span() token.Pos { return e.Pos }
 func (e *CastExpr) exprNode()       {}
 
 type CallExpr struct {
-	Pos    token.Pos
-	Callee Expr
-	Args   []CallArg
+	Pos      token.Pos
+	Callee   Expr
+	TypeArgs []TypeExpr
+	Args     []CallArg
 }
 
 func (e *CallExpr) Span() token.Pos { return e.Pos }
@@ -592,6 +618,18 @@ type SelectorExpr struct {
 
 func (e *SelectorExpr) Span() token.Pos { return e.Pos }
 func (e *SelectorExpr) exprNode()       {}
+
+// EnumPatternExpr represents an enum associated-value pattern in a switch case,
+// e.g. `.ok(let v)`, `Result.ok(let v)`, or `.rect(let w, let h)`.
+type EnumPatternExpr struct {
+	Pos      token.Pos
+	EnumExpr Expr     // nil for shorthand `.case(...)`, or Enum / mod.Enum
+	CaseName string
+	Bindings []string // binding names ("_" means ignore)
+}
+
+func (e *EnumPatternExpr) Span() token.Pos { return e.Pos }
+func (e *EnumPatternExpr) exprNode()       {}
 
 type EnumShorthandExpr struct {
 	Pos  token.Pos

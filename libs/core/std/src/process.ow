@@ -1,0 +1,69 @@
+// std.process — External process execution and stdout/stderr capture
+
+class ProcessResult* : NSObject {
+    var exitCode*: i64 = 0;
+    var stdout*: String = "";
+    var stderr*: String = "";
+
+    func ok*() -> bool {
+        return self.exitCode == 0;
+    }
+}
+
+func run*(executable: String, argv: [String]) -> ProcessResult? {
+    let res = ProcessResult();
+    var launched: bool = false;
+    @objc {
+        @try {
+            NSTask *task = [[NSTask alloc] init];
+            [task setLaunchPath:executable];
+            [task setArguments:argv];
+
+            NSPipe *outPipe = [NSPipe pipe];
+            NSPipe *errPipe = [NSPipe pipe];
+            [task setStandardOutput:outPipe];
+            [task setStandardError:errPipe];
+
+            [task launch];
+            NSData *outData = [[outPipe fileHandleForReading] readDataToEndOfFile];
+            NSData *errData = [[errPipe fileHandleForReading] readDataToEndOfFile];
+            [task waitUntilExit];
+
+            NSString *outStr = [[NSString alloc] initWithData:outData encoding:NSUTF8StringEncoding];
+            NSString *errStr = [[NSString alloc] initWithData:errData encoding:NSUTF8StringEncoding];
+            res.stdout = outStr != nil ? outStr : @"";
+            res.stderr = errStr != nil ? errStr : @"";
+            res.exitCode = (int64_t)[task terminationStatus];
+            launched = YES;
+        } @catch (NSException *ex) {
+            launched = NO;
+        }
+    }
+    if launched {
+        return res;
+    }
+    return nil;
+}
+
+func runShell*(command: String) -> ProcessResult? {
+    return run("/bin/sh", ["-c", command]);
+}
+
+func pid*() -> i64 {
+    var out: i64 = 0;
+    @objc {
+        out = (int64_t)[[NSProcessInfo processInfo] processIdentifier];
+    }
+    return out;
+}
+
+func processArgs*() -> [String] {
+    var out: [String] = [];
+    @objc {
+        NSArray<NSString *> *list = [[NSProcessInfo processInfo] arguments];
+        if (list != nil) {
+            out = [NSMutableArray arrayWithArray:list];
+        }
+    }
+    return out;
+}

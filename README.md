@@ -84,7 +84,7 @@ object Vec2* {
         return self.x * self.x + self.y * self.y;
     }
 
-    mutating func translate*(dx: f64, dy: f64) -> Void {
+    mutating func translate*(dx: f64, dy: f64) -> void {
         self.x += dx;
         self.y += dy;
     }
@@ -94,7 +94,7 @@ object Vec2* {
     return clamp(sample * (1.5 as f32), -1.0 as f32, 1.0 as f32);
 }
 
-func main() -> Void {
+func main() -> void {
     var v = Vec2(x: 3.0, y: 4.0);
     v.translate(1.0, 2.0);
 

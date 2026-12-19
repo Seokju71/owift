@@ -1,0 +1,136 @@
+// std.fs — File system, directory, and environment variable helpers
+
+func exists*(p: String) -> bool {
+    var out: bool = false;
+    @objc {
+        out = [[NSFileManager defaultManager] fileExistsAtPath:p];
+    }
+    return out;
+}
+
+func isDir*(p: String) -> bool {
+    var out: bool = false;
+    @objc {
+        BOOL dirFlag = NO;
+        BOOL ex = [[NSFileManager defaultManager] fileExistsAtPath:p isDirectory:&dirFlag];
+        out = (ex && dirFlag);
+    }
+    return out;
+}
+
+func isFile*(p: String) -> bool {
+    var out: bool = false;
+    @objc {
+        BOOL dirFlag = NO;
+        BOOL ex = [[NSFileManager defaultManager] fileExistsAtPath:p isDirectory:&dirFlag];
+        out = (ex && !dirFlag);
+    }
+    return out;
+}
+
+func readText*(p: String) -> String? {
+    var ok: bool = false;
+    var out: String = "";
+    @objc {
+        NSError *err = nil;
+        NSString *s = [NSString stringWithContentsOfFile:p encoding:NSUTF8StringEncoding error:&err];
+        if (s != nil && err == nil) {
+            out = s;
+            ok = YES;
+        }
+    }
+    if ok {
+        return out;
+    }
+    return nil;
+}
+
+func writeText*(p: String, content: String) -> bool {
+    var ok: bool = false;
+    @objc {
+        NSError *err = nil;
+        ok = [content writeToFile:p atomically:YES encoding:NSUTF8StringEncoding error:&err];
+    }
+    return ok;
+}
+
+func mkdir*(p: String) -> bool {
+    var ok: bool = false;
+    @objc {
+        NSError *err = nil;
+        ok = [[NSFileManager defaultManager] createDirectoryAtPath:p
+                                       withIntermediateDirectories:YES
+                                                        attributes:nil
+                                                             error:&err];
+    }
+    return ok;
+}
+
+func remove*(p: String) -> bool {
+    var ok: bool = false;
+    @objc {
+        NSError *err = nil;
+        ok = [[NSFileManager defaultManager] removeItemAtPath:p error:&err];
+    }
+    return ok;
+}
+
+func move*(src: String, dst: String) -> bool {
+    var ok: bool = false;
+    @objc {
+        NSError *err = nil;
+        ok = [[NSFileManager defaultManager] moveItemAtPath:src toPath:dst error:&err];
+    }
+    return ok;
+}
+
+func copy*(src: String, dst: String) -> bool {
+    var ok: bool = false;
+    @objc {
+        NSError *err = nil;
+        ok = [[NSFileManager defaultManager] copyItemAtPath:src toPath:dst error:&err];
+    }
+    return ok;
+}
+
+func listDir*(p: String) -> [String]? {
+    var ok: bool = false;
+    var items: [String] = [];
+    @objc {
+        NSError *err = nil;
+        NSArray<NSString *> *list = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:p error:&err];
+        if (list != nil && err == nil) {
+            items = [NSMutableArray arrayWithArray:list];
+            ok = YES;
+        }
+    }
+    if ok {
+        return items;
+    }
+    return nil;
+}
+
+func cwd*() -> String {
+    var out: String = "";
+    @objc {
+        out = [[NSFileManager defaultManager] currentDirectoryPath];
+    }
+    return out;
+}
+
+func env*(name: String) -> String? {
+    var ok: bool = false;
+    var out: String = "";
+    @objc {
+        NSDictionary<NSString *, NSString *> *envMap = [[NSProcessInfo processInfo] environment];
+        NSString *v = [envMap objectForKey:name];
+        if (v != nil) {
+            out = v;
+            ok = YES;
+        }
+    }
+    if ok {
+        return out;
+    }
+    return nil;
+}

@@ -39,6 +39,7 @@ type Generator struct {
 	inCMain       bool
 	inMutatingObj bool
 	TestMode      bool
+	typeSubst     map[string]ast.TypeExpr
 }
 
 // TestEntry describes a discovered Owift test function for GenerateTestRunner.
@@ -48,7 +49,7 @@ type TestEntry struct {
 	CSymbol    string
 }
 
-// IsTestFunc reports whether fn is a zero-argument Void test function (func test...() -> Void).
+// IsTestFunc reports whether fn is a zero-argument void test function (func test...() -> void).
 func IsTestFunc(fn *ast.FuncDecl) bool {
 	if fn == nil || fn.Body == nil || !strings.HasPrefix(fn.Name, "test") || len(fn.Params) != 0 {
 		return false
@@ -57,7 +58,14 @@ func IsTestFunc(fn *ast.FuncDecl) bool {
 		return true
 	}
 	nt, ok := fn.ReturnType.(*ast.NamedType)
-	return ok && nt.Module == "" && nt.Name == "Void"
+	if !ok || nt.Module != "" {
+		return false
+	}
+	canon := nt.Name
+	if c, isSoft := token.CanonicalSoftType(nt.Name); isSoft {
+		canon = c
+	}
+	return canon == "void"
 }
 
 // GenerateTestRunner emits a standalone Objective-C test harness unit that invokes all tests.
@@ -260,6 +268,7 @@ func (g *Generator) GenerateModule(mod *analyzer.ModuleInfo, isEntry bool) *Gene
 	for _, d := range mod.File.Decls {
 		g.emitHeaderDecl(h, mod, d)
 	}
+	g.emitMonomorphized(h, mod, true)
 
 	// --- Pass 2: Implementation (.m) ---
 	m.writeln(fmt.Sprintf("#import \"%s\"", hdrName))
@@ -311,6 +320,7 @@ func (g *Generator) GenerateModule(mod *analyzer.ModuleInfo, isEntry bool) *Gene
 	for _, d := range mod.File.Decls {
 		g.emitPrivateDeclForward(m, mod, d)
 	}
+	g.emitMonomorphized(m, mod, false)
 
 	// Emit implementations
 	var entryMain *ast.FuncDecl
@@ -441,6 +451,10 @@ func (g *Generator) collectSyntheticTypes(mod *analyzer.ModuleInfo) {
 		case *ast.IfStmt:
 			visitStmt(n.Then)
 			visitStmt(n.Else)
+		case *ast.GuardStmt:
+			visitExpr(n.Cond)
+			visitExpr(n.GuardLetExpr)
+			visitStmt(n.Else)
 		case *ast.ForStmt:
 			visitStmt(n.Body)
 		case *ast.WhileStmt:
@@ -463,6 +477,9 @@ func (g *Generator) collectSyntheticTypes(mod *analyzer.ModuleInfo) {
 	for _, d := range mod.File.Decls {
 		switch n := d.(type) {
 		case *ast.FuncDecl:
+			if len(n.TypeParams) > 0 {
+				continue
+			}
 			for _, p := range n.Params {
 				visitType(p.Type)
 			}
@@ -475,7 +492,16 @@ func (g *Generator) collectSyntheticTypes(mod *analyzer.ModuleInfo) {
 			visitType(n.ReturnType)
 		case *ast.VarDecl:
 			visitType(n.Type)
+		case *ast.EnumDecl:
+			for _, ec := range n.Cases {
+				for _, pt := range ec.Payload {
+					visitType(pt)
+				}
+			}
 		case *ast.ObjectDecl:
+			if len(n.TypeParams) > 0 {
+				continue
+			}
 			for _, mem := range n.Members {
 				if v, ok := mem.(*ast.VarDecl); ok {
 					visitType(v.Type)
@@ -510,7 +536,7 @@ func (g *Generator) emitHeaderDecl(h *lineWriter, mod *analyzer.ModuleInfo, d as
 			g.emitEnum(h, mod, n)
 		}
 	case *ast.ObjectDecl:
-		if n.Exported {
+		if n.Exported && len(n.TypeParams) == 0 {
 			g.emitObjectHeader(h, mod, n)
 		}
 	case *ast.ProtocolDecl:
@@ -522,7 +548,7 @@ func (g *Generator) emitHeaderDecl(h *lineWriter, mod *analyzer.ModuleInfo, d as
 			g.emitClassInterface(h, mod, n)
 		}
 	case *ast.FuncDecl:
-		if n.Exported && n.Name != "main" {
+		if n.Exported && n.Name != "main" && len(n.TypeParams) == 0 {
 			h.writelnMapped(n.Pos, diagnostic.OriginInternalBug, g.funcSignature(mod, n, false)+";")
 		}
 	case *ast.ExternFuncDecl:
@@ -545,7 +571,7 @@ func (g *Generator) emitPrivateDeclForward(m *lineWriter, mod *analyzer.ModuleIn
 			g.emitEnum(m, mod, n)
 		}
 	case *ast.ObjectDecl:
-		if !n.Exported {
+		if !n.Exported && len(n.TypeParams) == 0 {
 			g.emitObjectHeader(m, mod, n)
 		}
 	case *ast.ProtocolDecl:
@@ -557,7 +583,7 @@ func (g *Generator) emitPrivateDeclForward(m *lineWriter, mod *analyzer.ModuleIn
 			g.emitClassInterface(m, mod, n)
 		}
 	case *ast.FuncDecl:
-		if !n.Exported && n.Name != "main" {
+		if !n.Exported && n.Name != "main" && len(n.TypeParams) == 0 {
 			isStatic := !(g.TestMode && IsTestFunc(n))
 			m.writelnMapped(n.Pos, diagnostic.OriginInternalBug, g.funcSignature(mod, n, isStatic)+";")
 		}
@@ -579,22 +605,86 @@ func (g *Generator) emitPrivateDeclForward(m *lineWriter, mod *analyzer.ModuleIn
 	}
 }
 
-func (g *Generator) emitEnum(w *lineWriter, mod *analyzer.ModuleInfo, e *ast.EnumDecl) {
-	rawC := "NSInteger"
-	if e.RawType != nil {
-		rawC = g.cType(mod, e.RawType)
-	}
-	mangled := MangleSymbol(mod.Name, e.Name)
-	w.writelnMapped(e.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("typedef NS_ENUM(%s, %s) {", rawC, mangled))
-	for _, c := range e.Cases {
-		caseSym := mangled + "_" + c.Name
-		if c.Value != nil {
-			w.writeln(fmt.Sprintf("    %s = %s,", caseSym, g.emitExpr(mod, c.Value, nil)))
-		} else {
-			w.writeln(fmt.Sprintf("    %s,", caseSym))
+func (g *Generator) enumHasARCPayload(mod *analyzer.ModuleInfo, e *ast.EnumDecl) bool {
+	for _, ec := range e.Cases {
+		for _, pt := range ec.Payload {
+			if !g.isValueType(mod, pt) {
+				return true
+			}
 		}
 	}
+	return false
+}
+
+func (g *Generator) emitEnum(w *lineWriter, mod *analyzer.ModuleInfo, e *ast.EnumDecl) {
+	mangled := MangleSymbol(mod.Name, e.Name)
+	if !e.HasAssociatedValues() {
+		rawC := "NSInteger"
+		if e.RawType != nil {
+			rawC = g.cType(mod, e.RawType)
+		}
+		w.writelnMapped(e.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("typedef NS_ENUM(%s, %s) {", rawC, mangled))
+		for _, c := range e.Cases {
+			caseSym := mangled + "_" + c.Name
+			if c.Value != nil {
+				w.writeln(fmt.Sprintf("    %s = %s,", caseSym, g.emitExpr(mod, c.Value, nil)))
+			} else {
+				w.writeln(fmt.Sprintf("    %s,", caseSym))
+			}
+		}
+		w.writeln("};")
+		w.writeln("")
+		return
+	}
+
+	// Associated-value enum (Tagged Union for pure POD, ARC-safe struct when any payload holds ARC)
+	tagType := mangled + "_Tag"
+	w.writelnMapped(e.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("typedef NS_ENUM(NSInteger, %s) {", tagType))
+	for i, c := range e.Cases {
+		w.writeln(fmt.Sprintf("    %s_%s = %d,", tagType, c.Name, i))
+	}
 	w.writeln("};")
+
+	hasARC := g.enumHasARCPayload(mod, e)
+	containerKw := "union"
+	if hasARC {
+		containerKw = "struct"
+	}
+	w.writeln("typedef struct {")
+	w.writeln(fmt.Sprintf("    %s tag;", tagType))
+	w.writeln(fmt.Sprintf("    %s {", containerKw))
+	for _, c := range e.Cases {
+		if len(c.Payload) == 0 {
+			continue
+		}
+		var fields []string
+		for i, pt := range c.Payload {
+			fields = append(fields, fmt.Sprintf("%s _%d;", g.cStructFieldType(mod, pt), i))
+		}
+		w.writeln(fmt.Sprintf("        struct { %s } %s;", strings.Join(fields, " "), SafeLocalIdent(c.Name)))
+	}
+	w.writeln("    } data;")
+	w.writeln(fmt.Sprintf("} %s;", mangled))
+
+	// Static inline constructors for every case
+	for _, c := range e.Cases {
+		ctorName := mangled + "_" + c.Name
+		if len(c.Payload) == 0 {
+			w.writeln(fmt.Sprintf("static inline %s %s(void) { %s _r = { 0 }; _r.tag = %s_%s; return _r; }",
+				mangled, ctorName, mangled, tagType, c.Name))
+			continue
+		}
+		var params []string
+		var assigns []string
+		safeCase := SafeLocalIdent(c.Name)
+		for i, pt := range c.Payload {
+			pName := fmt.Sprintf("_%d", i)
+			params = append(params, g.cDecl(mod, pt, pName))
+			assigns = append(assigns, fmt.Sprintf("_r.data.%s.%s = %s;", safeCase, pName, pName))
+		}
+		w.writeln(fmt.Sprintf("static inline %s %s(%s) { %s _r = { 0 }; _r.tag = %s_%s; %s return _r; }",
+			mangled, ctorName, strings.Join(params, ", "), mangled, tagType, c.Name, strings.Join(assigns, " ")))
+	}
 	w.writeln("")
 }
 
@@ -706,6 +796,9 @@ func (g *Generator) emitExternDecl(w *lineWriter, mod *analyzer.ModuleInfo, ext 
 func (g *Generator) emitImplDecl(m *lineWriter, mod *analyzer.ModuleInfo, d ast.Decl) {
 	switch n := d.(type) {
 	case *ast.FuncDecl:
+		if len(n.TypeParams) > 0 {
+			return
+		}
 		isStatic := !n.Exported && !(g.TestMode && IsTestFunc(n))
 		g.curRetCType = g.cType(mod, n.ReturnType)
 		g.curRetType = n.ReturnType
@@ -728,6 +821,9 @@ func (g *Generator) emitImplDecl(m *lineWriter, mod *analyzer.ModuleInfo, d ast.
 		g.curRetType = nil
 
 	case *ast.ObjectDecl:
+		if len(n.TypeParams) > 0 {
+			return
+		}
 		for _, mem := range n.Members {
 			if fn, ok := mem.(*ast.FuncDecl); ok {
 				isStatic := !n.Exported || !fn.Exported
@@ -994,6 +1090,38 @@ func (g *Generator) emitStmt(w *lineWriter, mod *analyzer.ModuleInfo, stmt ast.S
 			w.writeln(indent + "}")
 		}
 
+	case *ast.GuardStmt:
+		if s.GuardLetName != "" {
+			tmp := SafeLocalIdent(s.GuardLetName)
+			exprT := g.inferExprType(mod, s.GuardLetExpr, localTypes)
+			if opt, ok := exprT.(*ast.OptionalType); ok && g.isValueType(mod, opt.Inner) {
+				optVar := fmt.Sprintf("_ow_opt_%d", g.deferCounter)
+				g.deferCounter++
+				w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s__auto_type %s = %s;", indent, optVar, g.emitExpr(mod, s.GuardLetExpr, localTypes)))
+				w.writeln(fmt.Sprintf("%sif (!%s.has_value) {", indent, optVar))
+				g.emitBlockStmts(w, mod, s.Else, indent+"    ", cloneLocalTypes(localTypes))
+				w.writeln(indent + "}")
+				localTypes[s.GuardLetName] = opt.Inner
+				w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s%s = %s.value;", indent, g.cDecl(mod, opt.Inner, tmp), optVar))
+			} else {
+				var unwrappedType ast.TypeExpr
+				if opt, ok := exprT.(*ast.OptionalType); ok {
+					unwrappedType = opt.Inner
+				} else {
+					unwrappedType = exprT
+				}
+				w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s__auto_type %s = %s;", indent, tmp, g.emitExpr(mod, s.GuardLetExpr, localTypes)))
+				w.writeln(fmt.Sprintf("%sif (%s == nil) {", indent, tmp))
+				g.emitBlockStmts(w, mod, s.Else, indent+"    ", cloneLocalTypes(localTypes))
+				w.writeln(indent + "}")
+				localTypes[s.GuardLetName] = unwrappedType
+			}
+		} else {
+			w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%sif (!(%s)) {", indent, g.emitExpr(mod, s.Cond, localTypes)))
+			g.emitBlockStmts(w, mod, s.Else, indent+"    ", cloneLocalTypes(localTypes))
+			w.writeln(indent + "}")
+		}
+
 	case *ast.ForStmt:
 		if bin, ok := s.Iter.(*ast.BinaryExpr); ok && (bin.Op == token.RANGE_HALF || bin.Op == token.RANGE_FULL) {
 			cmp := "<"
@@ -1118,6 +1246,75 @@ func (g *Generator) emitSwitchStmt(w *lineWriter, mod *analyzer.ModuleInfo, s *a
 			}
 			w.writeln(indent + "    }")
 		}
+		w.writeln(indent + "}")
+		return
+	}
+
+	// Tagged union (associated-value enum) switch
+	if enumMod, enumDecl, isTagged := g.resolveTaggedEnumType(mod, valType); isTagged {
+		tmpName := fmt.Sprintf("_ow_sw_%d", g.deferCounter)
+		g.deferCounter++
+		mangled := MangleSymbol(enumMod.Name, enumDecl.Name)
+		tagPrefix := mangled + "_Tag_"
+		w.writeln(indent + "{")
+		w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s    __auto_type %s = %s;", indent, tmpName, g.emitExpr(mod, s.Value, localTypes)))
+		w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s    switch (%s.tag) {", indent, tmpName))
+		for _, sc := range s.Cases {
+			caseTypes := cloneLocalTypes(localTypes)
+			var bindLines []string
+			if sc.IsDefault {
+				w.writelnMapped(sc.Pos, diagnostic.OriginInternalBug, indent+"        default: {")
+			} else {
+				for idx, p := range sc.Patterns {
+					var caseName string
+					switch pat := p.(type) {
+					case *ast.EnumPatternExpr:
+						caseName = pat.CaseName
+						for _, ec := range enumDecl.Cases {
+							if ec.Name == caseName {
+								safeCase := SafeLocalIdent(caseName)
+								for bi, bName := range pat.Bindings {
+									if bName != "_" && bi < len(ec.Payload) {
+										pt := ec.Payload[bi]
+										caseTypes[bName] = g.qualifyTypeInModule(enumMod, enumMod.Name, pt)
+										bindLines = append(bindLines, fmt.Sprintf("%s            %s = %s.data.%s._%d;", indent, g.cDecl(enumMod, pt, SafeLocalIdent(bName)), tmpName, safeCase, bi))
+									}
+								}
+								break
+							}
+						}
+					case *ast.EnumShorthandExpr:
+						caseName = pat.Name
+					case *ast.MemberExpr:
+						caseName = pat.Member
+					}
+					tagSym := tagPrefix + caseName
+					if idx == len(sc.Patterns)-1 {
+						w.writelnMapped(sc.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s        case %s: {", indent, tagSym))
+					} else {
+						w.writelnMapped(sc.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s        case %s:", indent, tagSym))
+					}
+				}
+			}
+			for _, bl := range bindLines {
+				w.writeln(bl)
+			}
+			for _, st := range sc.Body {
+				g.emitStmt(w, mod, st, indent+"            ", caseTypes)
+			}
+			endsWithTerm := false
+			if len(sc.Body) > 0 {
+				switch sc.Body[len(sc.Body)-1].(type) {
+				case *ast.ReturnStmt, *ast.BreakStmt, *ast.ContinueStmt:
+					endsWithTerm = true
+				}
+			}
+			if !endsWithTerm {
+				w.writeln(indent + "            break;")
+			}
+			w.writeln(indent + "        }")
+		}
+		w.writeln(indent + "    }")
 		w.writeln(indent + "}")
 		return
 	}
@@ -1267,6 +1464,17 @@ func (g *Generator) emitExprExpected(mod *analyzer.ModuleInfo, expr ast.Expr, ex
 	if expr == nil {
 		return ""
 	}
+	if opt, ok := expected.(*ast.OptionalType); ok && g.isValueType(mod, opt.Inner) {
+		optCType := g.cType(mod, expected)
+		if _, isNil := expr.(*ast.NilLit); isNil {
+			return fmt.Sprintf("((%s){ NO })", optCType)
+		}
+		exprT := g.inferExprType(mod, expr, localTypes)
+		if _, alreadyOpt := exprT.(*ast.OptionalType); !alreadyOpt {
+			innerVal := g.emitExprExpected(mod, expr, opt.Inner, localTypes)
+			return fmt.Sprintf("((%s){ YES, (%s) })", optCType, innerVal)
+		}
+	}
 	switch e := expr.(type) {
 	case *ast.IntLit:
 		lit := strings.ReplaceAll(e.Raw, "_", "")
@@ -1371,6 +1579,13 @@ func (g *Generator) emitExprExpected(mod *analyzer.ModuleInfo, expr ast.Expr, ex
 		switch e.Op {
 		case token.AND_AND, token.OR_OR, token.BITAND, token.BITOR, token.XOR, token.SHL, token.SHR, token.PERCENT:
 			// Keep operands non-float for logical/bitwise/integer-modulo ops.
+		case token.COALESCE:
+			leftExpected = nil
+			if leftT := g.inferExprType(mod, e.Left, localTypes); leftT != nil {
+				if opt, ok := leftT.(*ast.OptionalType); ok {
+					rightExpected = opt.Inner
+				}
+			}
 		default:
 			leftT := g.inferExprType(mod, e.Left, localTypes)
 			rightT := g.inferExprType(mod, e.Right, localTypes)
@@ -1446,12 +1661,20 @@ func (g *Generator) emitExprExpected(mod *analyzer.ModuleInfo, expr ast.Expr, ex
 			if g.analysis != nil && g.analysis.Modules.Has(id.Name) {
 				return MangleSymbol(id.Name, e.Member)
 			}
-			// Enum case access: `Mode.idle` -> `_ow_mod_Mode_idle`
+			// Enum case access: `Mode.idle` -> `_ow_mod_Mode_idle` (or `_ow_mod_Shape_point()` for tagged unit case)
 			if sym, found := mod.Scope.Lookup(id.Name); found && sym.Kind == analyzer.SymEnum {
-				return MangleSymbol(mod.Name, id.Name) + "_" + e.Member
+				base := MangleSymbol(mod.Name, id.Name) + "_" + e.Member
+				if ed, ok := sym.Decl.(*ast.EnumDecl); ok && ed.HasAssociatedValues() {
+					for _, ec := range ed.Cases {
+						if ec.Name == e.Member && len(ec.Payload) == 0 {
+							return base + "()"
+						}
+					}
+				}
+				return base
 			}
 		}
-		// Module-qualified enum case access: `m.Mode.idle` -> `_ow_m_Mode_idle`
+		// Module-qualified enum case access: `m.Mode.idle` -> `_ow_m_Mode_idle` (or `()` for tagged unit case)
 		if outerMem, ok := e.Object.(*ast.MemberExpr); ok {
 			if modID, ok := outerMem.Object.(*ast.IdentExpr); ok && g.analysis != nil {
 				tModName := modID.Name
@@ -1460,7 +1683,15 @@ func (g *Generator) emitExprExpected(mod *analyzer.ModuleInfo, expr ast.Expr, ex
 				}
 				if targetMod, ok := g.analysis.Modules.Get(tModName); ok {
 					if sym, found := targetMod.Scope.Lookup(outerMem.Member); found && sym.Kind == analyzer.SymEnum {
-						return MangleSymbol(tModName, outerMem.Member) + "_" + e.Member
+						base := MangleSymbol(tModName, outerMem.Member) + "_" + e.Member
+						if ed, ok := sym.Decl.(*ast.EnumDecl); ok && ed.HasAssociatedValues() {
+							for _, ec := range ed.Cases {
+								if ec.Name == e.Member && len(ec.Payload) == 0 {
+									return base + "()"
+								}
+							}
+						}
+						return base
 					}
 				}
 			}
@@ -1587,10 +1818,23 @@ func (g *Generator) emitExprExpected(mod *analyzer.ModuleInfo, expr ast.Expr, ex
 			if sym, found := mod.Scope.Lookup(id.Name); found && sym.Kind == analyzer.SymClass && len(e.Args) == 0 {
 				return fmt.Sprintf("[[%s alloc] init]", MangleSymbol(mod.Name, id.Name))
 			}
-			// POD object instantiation: Vec2() or Vec2(x: 1.0, y: 2.0) or Vec2(1.0, 2.0)
+			// POD object instantiation: Vec2() or Vec2(x: 1.0, y: 2.0) or Pair<i64, f32>(1, 2.0)
 			if sym, found := mod.Scope.Lookup(id.Name); found && sym.Kind == analyzer.SymObject {
 				if objDecl, ok := sym.Decl.(*ast.ObjectDecl); ok {
+					if len(objDecl.TypeParams) > 0 {
+						if tArgs := g.callTypeArgs(mod, e); len(tArgs) == len(objDecl.TypeParams) {
+							return g.emitGenericObjectInitCall(mod, mod.Name, objDecl, tArgs, e.Args, localTypes)
+						}
+					}
 					return g.emitObjectInitCall(mod, mod.Name, objDecl, e.Args, localTypes)
+				}
+			}
+			// Generic function call: swap<i64>(&a, &b) or swap(&a, &b)
+			if sym, found := mod.Scope.Lookup(id.Name); found && sym.Kind == analyzer.SymFunc {
+				if fnDecl, ok := sym.Decl.(*ast.FuncDecl); ok && len(fnDecl.TypeParams) > 0 {
+					if tArgs := g.callTypeArgs(mod, e); len(tArgs) == len(fnDecl.TypeParams) {
+						return g.emitGenericFuncCall(mod, mod.Name, fnDecl, tArgs, e.Args, localTypes)
+					}
 				}
 			}
 			// Cocoa class instantiation: NSWindow(contentRect: ...) -> [[NSWindow alloc] initWithContentRect:...]
@@ -1609,16 +1853,29 @@ func (g *Generator) emitExprExpected(mod *analyzer.ModuleInfo, expr ast.Expr, ex
 					return code
 				}
 			}
-			// Cross-module POD object instantiation: dsp.FilterState(...)
+			// Cross-module POD object instantiation & generic function calls: dsp.FilterState(...), util.swap<i64>(...)
 			if objID, ok := mem.Object.(*ast.IdentExpr); ok && g.analysis != nil {
 				tModName := objID.Name
 				if resolved, isAlias := mod.Aliases[objID.Name]; isAlias {
 					tModName = resolved
 				}
 				if targetMod, ok := g.analysis.Modules.Get(tModName); ok {
-					if sym, found := targetMod.Scope.Lookup(mem.Member); found && sym.Kind == analyzer.SymObject {
-						if objDecl, ok := sym.Decl.(*ast.ObjectDecl); ok {
-							return g.emitObjectInitCall(mod, tModName, objDecl, e.Args, localTypes)
+					if sym, found := targetMod.Scope.Lookup(mem.Member); found {
+						if sym.Kind == analyzer.SymObject {
+							if objDecl, ok := sym.Decl.(*ast.ObjectDecl); ok {
+								if len(objDecl.TypeParams) > 0 {
+									if tArgs := g.callTypeArgs(mod, e); len(tArgs) == len(objDecl.TypeParams) {
+										return g.emitGenericObjectInitCall(mod, tModName, objDecl, tArgs, e.Args, localTypes)
+									}
+								}
+								return g.emitObjectInitCall(mod, tModName, objDecl, e.Args, localTypes)
+							}
+						} else if sym.Kind == analyzer.SymFunc {
+							if fnDecl, ok := sym.Decl.(*ast.FuncDecl); ok && len(fnDecl.TypeParams) > 0 {
+								if tArgs := g.callTypeArgs(mod, e); len(tArgs) == len(fnDecl.TypeParams) {
+									return g.emitGenericFuncCall(mod, tModName, fnDecl, tArgs, e.Args, localTypes)
+								}
+							}
 						}
 					}
 				}
@@ -2013,17 +2270,29 @@ func (g *Generator) objcMethodHeader(mod *analyzer.ModuleInfo, fn *ast.FuncDecl)
 }
 
 func (g *Generator) cType(mod *analyzer.ModuleInfo, t ast.TypeExpr) string {
+	t = g.applySubst(t)
 	if t == nil {
 		return "void"
 	}
 	switch n := t.(type) {
 	case *ast.NamedType:
+		if len(n.TypeArgs) > 0 {
+			targetMod := mod.Name
+			if n.Module != "" {
+				targetMod = n.Module
+				if resolved, ok := mod.Aliases[n.Module]; ok {
+					targetMod = resolved
+				}
+			}
+			canonArgs := g.canonicalizeTypeArgs(mod, n.TypeArgs)
+			return analyzer.MangleGenericSymbol(targetMod, n.Name, canonArgs)
+		}
 		canon := n.Name
 		if c, ok := token.CanonicalSoftType(n.Name); ok {
 			canon = c
 		}
 		switch canon {
-		case "Void":
+		case "void":
 			return "void"
 		case "i8":
 			return "int8_t"
@@ -2166,7 +2435,7 @@ func (g *Generator) isValueType(mod *analyzer.ModuleInfo, t ast.TypeExpr) bool {
 	switch nt.Name {
 	case "i8", "ui8", "i16", "ui16", "i32", "ui32", "i64", "ui64",
 		"isize", "usize", "int", "uint", "f32", "f64", "float", "double",
-		"bool", "Void", "@cPtr", "@cStr", "NSRect", "NSPoint", "NSSize":
+		"bool", "void", "Void", "@cPtr", "@cStr", "NSRect", "NSPoint", "NSSize":
 		return true
 	}
 	if sym, ok := mod.Scope.Lookup(nt.Name); ok {
@@ -2297,6 +2566,36 @@ func (g *Generator) emitStringMethodCall(mod *analyzer.ModuleInfo, obj ast.Expr,
 	return "", false
 }
 
+func (g *Generator) resolveTaggedEnumType(mod *analyzer.ModuleInfo, t ast.TypeExpr) (*analyzer.ModuleInfo, *ast.EnumDecl, bool) {
+	t = g.applySubst(t)
+	if opt, ok := t.(*ast.OptionalType); ok {
+		t = opt.Inner
+	}
+	nt, ok := t.(*ast.NamedType)
+	if !ok {
+		return nil, nil, false
+	}
+	lookupMod := mod
+	if nt.Module != "" && g.analysis != nil {
+		tModName := nt.Module
+		if resolved, isAlias := mod.Aliases[nt.Module]; isAlias {
+			tModName = resolved
+		}
+		if tm, ok := g.analysis.Modules.Get(tModName); ok {
+			lookupMod = tm
+		}
+	}
+	if lookupMod == nil {
+		return nil, nil, false
+	}
+	if sym, found := lookupMod.Scope.Lookup(nt.Name); found && sym.Kind == analyzer.SymEnum {
+		if ed, ok := sym.Decl.(*ast.EnumDecl); ok && ed.HasAssociatedValues() {
+			return lookupMod, ed, true
+		}
+	}
+	return nil, nil, false
+}
+
 func (g *Generator) resolveObjectType(mod *analyzer.ModuleInfo, t ast.TypeExpr) (string, *ast.ObjectDecl, bool) {
 	if opt, ok := t.(*ast.OptionalType); ok {
 		t = opt.Inner
@@ -2360,7 +2659,8 @@ func (g *Generator) emitObjectInitCall(mod *analyzer.ModuleInfo, objMod string, 
 }
 
 func (g *Generator) emitObjectMethodCall(mod *analyzer.ModuleInfo, obj ast.Expr, method string, args []ast.CallArg, localTypes map[string]ast.TypeExpr) (string, bool) {
-	objMod, objDecl, ok := g.resolveObjectType(mod, g.inferExprType(mod, obj, localTypes))
+	recvType := g.applySubst(g.inferExprType(mod, obj, localTypes))
+	objMod, objDecl, ok := g.resolveObjectType(mod, recvType)
 	if !ok {
 		return "", false
 	}
@@ -2373,6 +2673,18 @@ func (g *Generator) emitObjectMethodCall(mod *analyzer.ModuleInfo, obj ast.Expr,
 	}
 	if targetFn == nil {
 		return "", false
+	}
+
+	var typeArgs []ast.TypeExpr
+	if opt, ok := recvType.(*ast.OptionalType); ok {
+		recvType = opt.Inner
+	}
+	if nt, ok := recvType.(*ast.NamedType); ok && len(nt.TypeArgs) > 0 {
+		typeArgs = nt.TypeArgs
+	}
+	var subst map[string]ast.TypeExpr
+	if len(objDecl.TypeParams) > 0 && len(typeArgs) == len(objDecl.TypeParams) {
+		subst = analyzer.BuildTypeSubst(objDecl.TypeParams, typeArgs)
 	}
 
 	recv := g.emitExpr(mod, obj, localTypes)
@@ -2403,11 +2715,16 @@ func (g *Generator) emitObjectMethodCall(mod *analyzer.ModuleInfo, obj ast.Expr,
 	for i, a := range args {
 		var pType ast.TypeExpr
 		if i < len(targetFn.Params) {
-			pType = targetFn.Params[i].Type
+			pType = analyzer.SubstituteType(targetFn.Params[i].Type, subst)
 		}
 		callArgs = append(callArgs, g.emitExprExpected(mod, a.Value, pType, localTypes))
 	}
-	fnSym := fmt.Sprintf("%s_%s", MangleSymbol(objMod, objDecl.Name), method)
+	objSym := MangleSymbol(objMod, objDecl.Name)
+	if len(objDecl.TypeParams) > 0 && len(typeArgs) == len(objDecl.TypeParams) {
+		canonArgs := g.canonicalizeTypeArgs(mod, typeArgs)
+		objSym = analyzer.MangleGenericSymbol(objMod, objDecl.Name, canonArgs)
+	}
+	fnSym := fmt.Sprintf("%s_%s", objSym, method)
 	return fmt.Sprintf("%s(%s)", fnSym, strings.Join(callArgs, ", ")), true
 }
 
@@ -2675,6 +2992,10 @@ func collectClosureMutatedVars(blk *ast.BlockStmt) map[string]bool {
 			walkExpr(n.Cond, inClosure)
 			walkExpr(n.IfLetExpr, inClosure)
 			walkStmt(n.Then, inClosure)
+			walkStmt(n.Else, inClosure)
+		case *ast.GuardStmt:
+			walkExpr(n.Cond, inClosure)
+			walkExpr(n.GuardLetExpr, inClosure)
 			walkStmt(n.Else, inClosure)
 		case *ast.ForStmt:
 			walkExpr(n.Iter, inClosure)
@@ -3027,9 +3348,13 @@ func (g *Generator) inferExprType(mod *analyzer.ModuleInfo, expr ast.Expr, local
 						}
 					}
 				case *ast.ObjectDecl:
+					var subst map[string]ast.TypeExpr
+					if len(decl.TypeParams) > 0 && len(nt.TypeArgs) == len(decl.TypeParams) {
+						subst = analyzer.BuildTypeSubst(decl.TypeParams, nt.TypeArgs)
+					}
 					for _, mem := range decl.Members {
 						if vd, ok := mem.(*ast.VarDecl); ok && vd.Name == e.Member {
-							return vd.Type
+							return g.applySubst(analyzer.SubstituteType(vd.Type, subst))
 						}
 					}
 				}
@@ -3059,7 +3384,7 @@ func (g *Generator) inferExprType(mod *analyzer.ModuleInfo, expr ast.Expr, local
 				}
 			case "sleepMs":
 				if _, shadowed := mod.Scope.Lookup(cal.Name); !shadowed {
-					return &ast.NamedType{Name: "Void"}
+					return &ast.NamedType{Name: "void"}
 				}
 			case "abs":
 				if _, shadowed := mod.Scope.Lookup(cal.Name); !shadowed && len(e.Args) == 1 {
@@ -3100,10 +3425,21 @@ func (g *Generator) inferExprType(mod *analyzer.ModuleInfo, expr ast.Expr, local
 				}
 			}
 			if sym, ok := mod.Scope.Lookup(cal.Name); ok {
-				if sym.Kind == analyzer.SymClass || sym.Kind == analyzer.SymObject {
+				if sym.Kind == analyzer.SymClass {
 					return &ast.NamedType{Name: cal.Name}
 				}
-				return sym.Type
+				if sym.Kind == analyzer.SymObject {
+					if objDecl, ok := sym.Decl.(*ast.ObjectDecl); ok && len(objDecl.TypeParams) > 0 {
+						return &ast.NamedType{Name: cal.Name, TypeArgs: g.callTypeArgs(mod, e)}
+					}
+					return &ast.NamedType{Name: cal.Name}
+				}
+				if fnDecl, ok := sym.Decl.(*ast.FuncDecl); ok && len(fnDecl.TypeParams) > 0 {
+					if tArgs := g.callTypeArgs(mod, e); len(tArgs) == len(fnDecl.TypeParams) {
+						return g.applySubst(analyzer.SubstituteType(sym.Type, analyzer.BuildTypeSubst(fnDecl.TypeParams, tArgs)))
+					}
+				}
+				return g.applySubst(sym.Type)
 			}
 		case *ast.MemberExpr:
 			switch ct := g.inferExprType(mod, cal.Object, localTypes).(type) {
@@ -3116,7 +3452,7 @@ func (g *Generator) inferExprType(mod *analyzer.ModuleInfo, expr ast.Expr, local
 				case "join":
 					return &ast.NamedType{Name: "String"}
 				case "append", "removeAt", "insert", "clear":
-					return &ast.NamedType{Name: "Void"}
+					return &ast.NamedType{Name: "void"}
 				}
 			case *ast.DictType:
 				switch cal.Member {
@@ -3127,7 +3463,7 @@ func (g *Generator) inferExprType(mod *analyzer.ModuleInfo, expr ast.Expr, local
 				case "values":
 					return &ast.ArrayType{Elem: ct.Value}
 				case "remove", "clear":
-					return &ast.NamedType{Name: "Void"}
+					return &ast.NamedType{Name: "void"}
 				}
 			}
 			if objID, ok := cal.Object.(*ast.IdentExpr); ok && g.analysis != nil {
@@ -3137,16 +3473,26 @@ func (g *Generator) inferExprType(mod *analyzer.ModuleInfo, expr ast.Expr, local
 				}
 				if targetMod, ok := g.analysis.Modules.Get(targetModName); ok {
 					if sym, ok := targetMod.Scope.Lookup(cal.Member); ok {
-						if sym.Kind == analyzer.SymObject || sym.Kind == analyzer.SymClass {
+						if sym.Kind == analyzer.SymClass {
 							return &ast.NamedType{Name: cal.Member, Module: targetModName}
 						}
-						if nt, ok := sym.Type.(*ast.NamedType); ok && nt.Module == "" {
-							if _, inTarget := targetMod.Scope.Lookup(nt.Name); inTarget {
-								return &ast.NamedType{Name: nt.Name, Module: targetModName}
+						if sym.Kind == analyzer.SymObject {
+							if objDecl, ok := sym.Decl.(*ast.ObjectDecl); ok && len(objDecl.TypeParams) > 0 {
+								return &ast.NamedType{Name: cal.Member, Module: targetModName, TypeArgs: g.callTypeArgs(mod, e)}
+							}
+							return &ast.NamedType{Name: cal.Member, Module: targetModName}
+						}
+						retT := g.qualifyTypeInModule(targetMod, targetModName, sym.Type)
+						if fnDecl, ok := sym.Decl.(*ast.FuncDecl); ok && len(fnDecl.TypeParams) > 0 {
+							if tArgs := g.callTypeArgs(mod, e); len(tArgs) == len(fnDecl.TypeParams) {
+								return g.applySubst(analyzer.SubstituteType(retT, analyzer.BuildTypeSubst(fnDecl.TypeParams, tArgs)))
 							}
 						}
-						return sym.Type
+						return g.applySubst(retT)
 					}
+				}
+				if sym, found := mod.Scope.Lookup(objID.Name); found && sym.Kind == analyzer.SymEnum {
+					return &ast.NamedType{Name: objID.Name}
 				}
 				if g.isCocoaClass(objID.Name) && g.Bridge != nil {
 					if rc, err := g.Bridge.ResolveMethod(objID.Name, cal.Member, argLabelsOf(e.Args), true); err == nil {
@@ -3154,21 +3500,47 @@ func (g *Generator) inferExprType(mod *analyzer.ModuleInfo, expr ast.Expr, local
 					}
 				}
 			}
-			if _, objDecl, ok := g.resolveObjectType(mod, g.inferExprType(mod, cal.Object, localTypes)); ok {
-				for _, m := range objDecl.Members {
-					if fn, ok := m.(*ast.FuncDecl); ok && fn.Name == cal.Member {
-						return fn.ReturnType
+			if outerMem, ok := cal.Object.(*ast.MemberExpr); ok && g.analysis != nil {
+				if modID, ok := outerMem.Object.(*ast.IdentExpr); ok {
+					tModName := modID.Name
+					if resolved, isAlias := mod.Aliases[modID.Name]; isAlias {
+						tModName = resolved
+					}
+					if targetMod, ok := g.analysis.Modules.Get(tModName); ok {
+						if sym, found := targetMod.Scope.Lookup(outerMem.Member); found && sym.Kind == analyzer.SymEnum {
+							return &ast.NamedType{Module: tModName, Name: outerMem.Member}
+						}
 					}
 				}
 			}
-			if recvClass, ok := g.objCReceiverClass(mod, cal.Object, localTypes); ok && g.Bridge != nil {
-				if recvClass == "String" {
-					if rt := stringMethodReturnType(cal.Member); rt != nil {
-						return rt
+			recvObjType := g.applySubst(g.inferExprType(mod, cal.Object, localTypes))
+			if _, objDecl, ok := g.resolveObjectType(mod, recvObjType); ok {
+				var subst map[string]ast.TypeExpr
+				if opt, ok := recvObjType.(*ast.OptionalType); ok {
+					recvObjType = opt.Inner
+				}
+				if nt, ok := recvObjType.(*ast.NamedType); ok && len(objDecl.TypeParams) > 0 && len(nt.TypeArgs) == len(objDecl.TypeParams) {
+					subst = analyzer.BuildTypeSubst(objDecl.TypeParams, nt.TypeArgs)
+				}
+				for _, m := range objDecl.Members {
+					if fn, ok := m.(*ast.FuncDecl); ok && fn.Name == cal.Member {
+						return g.applySubst(analyzer.SubstituteType(fn.ReturnType, subst))
 					}
 				}
-				if rc, err := g.Bridge.ResolveMethod(recvClass, cal.Member, argLabelsOf(e.Args), false); err == nil {
-					return &ast.NamedType{Name: rc.Method.ReturnType}
+			}
+			if recvClass, ok := g.objCReceiverClass(mod, cal.Object, localTypes); ok {
+				if rt := g.lookupClassMethodReturnType(mod, recvClass, cal.Member); rt != nil {
+					return rt
+				}
+				if g.Bridge != nil {
+					if recvClass == "String" {
+						if rt := stringMethodReturnType(cal.Member); rt != nil {
+							return rt
+						}
+					}
+					if rc, err := g.Bridge.ResolveMethod(recvClass, cal.Member, argLabelsOf(e.Args), false); err == nil {
+						return &ast.NamedType{Name: rc.Method.ReturnType}
+					}
 				}
 			}
 		}
@@ -3196,6 +3568,73 @@ func (g *Generator) inferExprType(mod *analyzer.ModuleInfo, expr ast.Expr, local
 			return lt
 		}
 		return g.inferExprType(mod, e.Right, localTypes)
+	}
+	return nil
+}
+
+// qualifyTypeInModule attaches targetModName to unqualified NamedTypes defined in targetMod,
+// so cross-module Optional/Array/Dict/Tuple return types preserve their owning module for codegen.
+func (g *Generator) qualifyTypeInModule(targetMod *analyzer.ModuleInfo, targetModName string, t ast.TypeExpr) ast.TypeExpr {
+	if t == nil || targetMod == nil {
+		return t
+	}
+	switch ty := t.(type) {
+	case *ast.NamedType:
+		if ty.Module == "" {
+			if _, inTarget := targetMod.Scope.Lookup(ty.Name); inTarget {
+				return &ast.NamedType{Pos: ty.Pos, Module: targetModName, Name: ty.Name}
+			}
+		}
+		return ty
+	case *ast.OptionalType:
+		return &ast.OptionalType{Pos: ty.Pos, Inner: g.qualifyTypeInModule(targetMod, targetModName, ty.Inner)}
+	case *ast.ArrayType:
+		return &ast.ArrayType{Pos: ty.Pos, Elem: g.qualifyTypeInModule(targetMod, targetModName, ty.Elem)}
+	case *ast.DictType:
+		return &ast.DictType{
+			Pos:   ty.Pos,
+			Key:   g.qualifyTypeInModule(targetMod, targetModName, ty.Key),
+			Value: g.qualifyTypeInModule(targetMod, targetModName, ty.Value),
+		}
+	case *ast.TupleType:
+		elems := make([]ast.TypeExpr, len(ty.Elems))
+		for i, el := range ty.Elems {
+			elems[i] = g.qualifyTypeInModule(targetMod, targetModName, el)
+		}
+		return &ast.TupleType{Pos: ty.Pos, Elems: elems}
+	}
+	return t
+}
+
+func (g *Generator) lookupClassMethodReturnType(mod *analyzer.ModuleInfo, recvClass, methodName string) ast.TypeExpr {
+	lookupMod := mod
+	modName := ""
+	className := recvClass
+	if dot := strings.IndexByte(recvClass, '.'); dot >= 0 && g.analysis != nil {
+		modName = recvClass[:dot]
+		className = recvClass[dot+1:]
+		if tm, ok := g.analysis.Modules.Get(modName); ok {
+			lookupMod = tm
+		}
+	}
+	if lookupMod == nil {
+		return nil
+	}
+	sym, found := lookupMod.Scope.Lookup(className)
+	if !found || sym.Kind != analyzer.SymClass {
+		return nil
+	}
+	cls, ok := sym.Decl.(*ast.ClassDecl)
+	if !ok {
+		return nil
+	}
+	for _, m := range cls.Members {
+		if fn, ok := m.(*ast.FuncDecl); ok && fn.Name == methodName {
+			if modName != "" {
+				return g.qualifyTypeInModule(lookupMod, modName, fn.ReturnType)
+			}
+			return fn.ReturnType
+		}
 	}
 	return nil
 }
@@ -3248,6 +3687,8 @@ func (g *Generator) moduleHasDefer(mod *analyzer.ModuleInfo) bool {
 			}
 		case *ast.IfStmt:
 			return has(n.Then) || has(n.Else)
+		case *ast.GuardStmt:
+			return has(n.Else)
 		case *ast.ForStmt:
 			return has(n.Body)
 		case *ast.WhileStmt:

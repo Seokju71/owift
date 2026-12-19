@@ -52,7 +52,7 @@ func map_sum*(arr: [i64], fn: (i64) -> i64) -> i64 {
     return total;
 }
 
-func bubble_sort*(var arr: [i64]) -> Void {
+func bubble_sort*(var arr: [i64]) -> void {
     let n: i64 = arr.count as i64;
     for i in 0..<n {
         for j in 0..<(n - 1 - i) {
@@ -88,7 +88,7 @@ func binary_search*(arr: [i64], target: i64) -> i64 {
     return -1;
 }
 
-func main() -> Void {
+func main() -> void {
     defer {
         print("defer: all stress tests completed cleanly");
     }

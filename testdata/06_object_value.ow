@@ -6,13 +6,13 @@ object Vec2* {
         return self.x * self.x + self.y * self.y;
     }
 
-    mutating func translate*(dx: f64, dy: f64) -> Void {
+    mutating func translate*(dx: f64, dy: f64) -> void {
         self.x += dx;
         self.y += dy;
     }
 }
 
-@noarc func process_dsp*(buf: @cPtr, frames: i32, cb: @cFn(f32) -> f32) -> Void {
+@noarc func process_dsp*(buf: @cPtr, frames: i32, cb: @cFn(f32) -> f32) -> void {
     for i in 0..<frames {
         let _ = i;
     }

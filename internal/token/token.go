@@ -89,6 +89,7 @@ const (
 	IN
 	IF
 	ELSE
+	GUARD
 	FOR
 	WHILE
 	RETURN
@@ -187,6 +188,7 @@ var kindNames = map[Kind]string{
 	IN:           "in",
 	IF:           "if",
 	ELSE:         "else",
+	GUARD:        "guard",
 	FOR:          "for",
 	WHILE:        "while",
 	RETURN:       "return",
@@ -236,6 +238,7 @@ var keywords = map[string]Kind{
 	"in":       IN,
 	"if":       IF,
 	"else":     ELSE,
+	"guard":    GUARD,
 	"for":      FOR,
 	"while":    WHILE,
 	"return":   RETURN,
@@ -283,9 +286,10 @@ var softTypeNames = map[string]string{
 	"f64":    "f64",
 	"bool":   "bool",
 	"String": "String",
-	"Void":   "Void",
+	"void":   "void",
 	"Dict":   "Dict",
 	// Soft aliases
+	"Void":   "void",
 	"int":    "isize",
 	"uint":   "usize",
 	"float":  "f32",

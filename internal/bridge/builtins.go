@@ -79,11 +79,11 @@ func ApplyBuiltins(r *Registry) {
 
 	ensureClass("NSApplication", "NSObject",
 		&MethodInfo{Selector: "sharedApplication", IsClassMethod: true, ReturnType: "NSApplication"},
-		&MethodInfo{Selector: "run", ReturnType: "Void"},
+		&MethodInfo{Selector: "run", ReturnType: "void"},
 		&MethodInfo{
 			Selector:   "setDelegate:",
 			Params:     []ParamInfo{{Label: "setDelegate", Type: "NSApplicationDelegate"}},
-			ReturnType: "Void",
+			ReturnType: "void",
 		},
 		&MethodInfo{
 			Selector:     "setActivationPolicy:",
@@ -94,12 +94,12 @@ func ApplyBuiltins(r *Registry) {
 		&MethodInfo{
 			Selector:   "activateIgnoringOtherApps:",
 			Params:     []ParamInfo{{Label: "activateIgnoringOtherApps", Type: "bool"}},
-			ReturnType: "Void",
+			ReturnType: "void",
 		},
 		&MethodInfo{
 			Selector:   "terminate:",
 			Params:     []ParamInfo{{Label: "terminate", Type: "NSObject?"}},
-			ReturnType: "Void",
+			ReturnType: "void",
 		},
 	)
 
@@ -117,28 +117,28 @@ func ApplyBuiltins(r *Registry) {
 		&MethodInfo{
 			Selector:   "setTitle:",
 			Params:     []ParamInfo{{Label: "setTitle", Type: "String"}},
-			ReturnType: "Void",
+			ReturnType: "void",
 		},
 		&MethodInfo{Selector: "title", ReturnType: "String"},
 		&MethodInfo{Selector: "contentView", ReturnType: "NSView"},
 		&MethodInfo{
 			Selector:   "makeKeyAndOrderFront:",
 			Params:     []ParamInfo{{Label: "makeKeyAndOrderFront", Type: "NSObject?"}},
-			ReturnType: "Void",
+			ReturnType: "void",
 		},
 		&MethodInfo{
 			Selector:   "setReleasedWhenClosed:",
 			Params:     []ParamInfo{{Label: "setReleasedWhenClosed", Type: "bool"}},
-			ReturnType: "Void",
+			ReturnType: "void",
 		},
-		&MethodInfo{Selector: "center", ReturnType: "Void"},
+		&MethodInfo{Selector: "center", ReturnType: "void"},
 	)
 
 	ensureClass("NSView", "NSObject",
 		&MethodInfo{
 			Selector:   "addSubview:",
 			Params:     []ParamInfo{{Label: "addSubview", Type: "NSView"}},
-			ReturnType: "Void",
+			ReturnType: "void",
 		},
 	)
 
@@ -146,28 +146,28 @@ func ApplyBuiltins(r *Registry) {
 		&MethodInfo{
 			Selector:   "setStringValue:",
 			Params:     []ParamInfo{{Label: "setStringValue", Type: "String"}},
-			ReturnType: "Void",
+			ReturnType: "void",
 		},
 		&MethodInfo{Selector: "stringValue", ReturnType: "String"},
 		&MethodInfo{
 			Selector:   "setAlignment:",
 			Params:     []ParamInfo{{Label: "setAlignment", Type: "isize"}},
-			ReturnType: "Void",
+			ReturnType: "void",
 		},
 		&MethodInfo{
 			Selector:   "setFont:",
 			Params:     []ParamInfo{{Label: "setFont", Type: "NSFont"}},
-			ReturnType: "Void",
+			ReturnType: "void",
 		},
 		&MethodInfo{
 			Selector:   "setTarget:",
 			Params:     []ParamInfo{{Label: "setTarget", Type: "NSObject?"}},
-			ReturnType: "Void",
+			ReturnType: "void",
 		},
 		&MethodInfo{
 			Selector:   "setAction:",
 			Params:     []ParamInfo{{Label: "setAction", Type: "@cPtr"}},
-			ReturnType: "Void",
+			ReturnType: "void",
 		},
 	)
 
@@ -180,22 +180,22 @@ func ApplyBuiltins(r *Registry) {
 		&MethodInfo{
 			Selector:   "setBezeled:",
 			Params:     []ParamInfo{{Label: "setBezeled", Type: "bool"}},
-			ReturnType: "Void",
+			ReturnType: "void",
 		},
 		&MethodInfo{
 			Selector:   "setDrawsBackground:",
 			Params:     []ParamInfo{{Label: "setDrawsBackground", Type: "bool"}},
-			ReturnType: "Void",
+			ReturnType: "void",
 		},
 		&MethodInfo{
 			Selector:   "setEditable:",
 			Params:     []ParamInfo{{Label: "setEditable", Type: "bool"}},
-			ReturnType: "Void",
+			ReturnType: "void",
 		},
 		&MethodInfo{
 			Selector:   "setSelectable:",
 			Params:     []ParamInfo{{Label: "setSelectable", Type: "bool"}},
-			ReturnType: "Void",
+			ReturnType: "void",
 		},
 	)
 
@@ -208,12 +208,12 @@ func ApplyBuiltins(r *Registry) {
 		&MethodInfo{
 			Selector:   "setTitle:",
 			Params:     []ParamInfo{{Label: "setTitle", Type: "String"}},
-			ReturnType: "Void",
+			ReturnType: "void",
 		},
 		&MethodInfo{
 			Selector:   "setBezelStyle:",
 			Params:     []ParamInfo{{Label: "setBezelStyle", Type: "usize"}},
-			ReturnType: "Void",
+			ReturnType: "void",
 		},
 		&MethodInfo{
 			Selector:      "buttonWithTitle:target:action:",
@@ -248,7 +248,7 @@ func ApplyBuiltins(r *Registry) {
 			Selector:   "applicationDidFinishLaunching:",
 			Optional:   true,
 			Params:     []ParamInfo{{Label: "notification", Type: "NSNotification"}},
-			ReturnType: "Void",
+			ReturnType: "void",
 		},
 		&MethodInfo{
 			Selector:   "applicationShouldTerminateAfterLastWindowClosed:",

@@ -12,7 +12,7 @@ Swift/C/Objective-C 습관으로 코드를 작성하면 컴파일 에러가 발�
 
 | ❌ 금지 (에러 발생) | ✅ 올바른 Owift 문법 | 이유 |
 | :--- | :--- | :--- |
-| `let x = 1` (세미콜론 생략) | `let x = 1;` | 비블록 문장은 `;` 필수 |
+| `let x = 1` (세미콜론 생략) | `let x = 1;` | 비블록 문장은 `;` 필수 (`import` 문만 `;` 생략 허용) |
 | `defer { ... };` / `@objc { ... };` / `if a { ... };` | `defer { ... }` / `@objc { ... }` | 블록 문장 뒤에 `;` 금지, 빈 문장 `;;` 금지 |
 | `a & b`, `a \| b`, `a ^ b`, `~a`, `a << 2`, `a >> 1` | `a bitand b`, `a bitor b`, `a xor b`, `bitnot a`, `a shl 2`, `a shr 1` | 일반 `.ow` 모드에서 C 비트 기호 금지 (단항 `&var`는 `inout` 전달 전용) |
 | `let z = foo*;` / `let y*: i32 = 0;` | `func foo*() -> i32 { ... }` | `*`는 최상위/타입 멤버 선언 직후(공백 없이)에만 허용 |
@@ -40,6 +40,8 @@ owift check [file.ow]                     # Clang 없이 문법/타입/의미 �
 owift build [--debug | --release] [--app] [--verbose] [file.ow]
 owift run   [--debug | --release] [--verbose] [file.ow] [-- <args...>]
 owift test  [--verbose] [path]            # *_test.ow 테스트 자동 수집 및 실행 (assert / assertEq)
+owift fmt   [--check | --stdout] [paths...] # .ow 소스 코드 표준 포매팅 (4칸 들여쓰기)
+owift lsp                                 # stdio 기반 LSP 3.17 언어 서버 실행 (VS Code / Neovim)
 owift clean                               # .owift-build/, ./<name>, ./<App>.app 삭제
 owift install [--dir <path>]              # owift 바이너리와 libs/를 ~/.owift (또는 OWIFT_HOME)에 설치
 owift version                             # owift 버전, Apple Clang, macOS SDK 출력
@@ -47,7 +49,9 @@ owift --rebuild-cache                     # Cocoa .bridgesupport gob 캐시 재�
 ```
 - **`owift init` 실행 스크립트(`run.sh`):** 생성 시 현재 디렉토리 이름으로 `[package].name`과 `[bundle].name`을 자동 설정하고, `./run.sh`로 바로 실행하거나 `./run.sh --app`으로 `<디렉토리명>.app`을 빌드·실행할 수 있는 `run.sh`를 함께 생성합니다.
 - 기본 컴파일러는 macOS **Apple Clang (`/usr/bin/clang`)**을 우선 사용합니다(`OWIFT_CLANG` 환경 변수로 재정의 가능).
-- **`owift test` 내장 테스트 러너:** 프로젝트 내 `*_test.ow` 파일(또는 지정한 단일 `.ow` 파일)에서 파라미터 없는 `func test...() -> Void` 함수를 자동 수집해 실행합니다. 일반 `build`/`run`/`check`에서는 `*_test.ow`가 자동 제외됩니다.
+- **`owift test` 내장 테스트 러너:** 프로젝트 내 `*_test.ow` 파일(또는 지정한 단일 `.ow` 파일)에서 파라미터 없는 `func test...() -> void` 함수를 자동 수집해 실행합니다. 일반 `build`/`run`/`check`에서는 `*_test.ow`가 자동 제외됩니다.
+- **`owift fmt` 코드 포매터:** `owift fmt`(재귀 포매팅), `owift fmt --check`(CI 포맷 검사), `owift fmt --stdout file.ow`(표준 출력 미리보기)를 지원합니다. 주석과 `@objc { ... }` 블록을 보존하며 멱등성을 보장합니다.
+- **`owift lsp` 언어 서버:** 표준 LSP 3.17 JSON-RPC 2.0(stdio) 서버로 실시간 진단, Quick Fix, 호버, 정의 이동, 자동완성, 문서 포매팅을 제공합니다. `editors/vscode-owift/` 확장이 `owift.enableLSP`(기본값 `true`) 설정으로 자동 연동합니다.
 - **출력 위치 분리:**
   - `owift run`: 중간 파일과 실행 바이너리를 모두 `.owift-build/`에 격리 빌드해 실행합니다.
   - `owift build`: 중간 파일(`.h`/`.m`/`.o`/`cache.json`)은 `.owift-build/`에 숨기고 최종 실행 바이너리만 프로젝트 루트(`./<name>`)에 생성합니다.
@@ -105,12 +109,26 @@ cocoa_ui = "core/cocoa_ui"
 ```owift
 import math_util
 import audio.processing.dsp_filter as dsp_filter
+import std.json as json
 ```
+- `import` 문 뒤의 세미콜론(`;`)은 생략 가능합니다(`import a.b`와 `import a.b;` 모두 허용, 세미콜론 생략을 권장 스타일로 공식화).
 - 별칭은 **모듈에만** 허용됩니다(함수/타입/변수 별칭 금지).
 - 별칭은 **최소 2자 이상**이어야 하며(`as d` 에러), 선언된 파일 안에서만 유효합니다.
 - 한 파일에서 별칭 중복 선언 금지, 별칭과 같은 이름의 변수/함수/타입 선언 금지(예약어처럼 보호).
 - `X.Y` 해석 순서: `1. 현재 파일 모듈 별칭/모듈명` → `2. 타입명` → `3. 변수`.
 - 별칭은 컴파일 타임에만 존재하며 생성 코드에는 `_ow_audio_processing_dsp_filter_...`로 치환됩니다.
+
+### 2.4 표준 라이브러리 (`std.*` 자동 해석)
+`owift.toml`에 `[dependencies]`를 적지 않아도 단일 파일 및 프로젝트 어디서나 `import std.<모듈>`로 바로 사용할 수 있습니다(`libs/core/std/src/` 자동 탐색):
+
+| 모듈 | 주요 제공 API |
+| :--- | :--- |
+| `std.path` | `join`, `base`, `dir`, `ext`, `stem`, `clean`, `isAbs` |
+| `std.fs` | `exists`, `isDir`, `isFile`, `readText`, `writeText`, `mkdir`, `remove`, `move`, `copy`, `listDir`, `cwd`, `env` |
+| `std.json` | `JsonValue`, `parse`, `stringify`, `parseDict`, `stringifyDict`, `fromString`/`fromInt`/`fromFloat`/`fromBool`, `emptyObject`/`emptyArray`, `set`, `push` |
+| `std.regex` | `Regex`, `RegexMatch`, `compile`, `isMatch`, `find`, `findAll`, `replaceAll` |
+| `std.process` | `ProcessResult`, `run`, `runShell`, `pid`, `processArgs` |
+| `std.http` | `HttpResponse`, `request`, `get`, `post` (`NSURLSession` 동기 HTTP) |
 
 ---
 
@@ -127,7 +145,7 @@ import audio.processing.dsp_filter as dsp_filter
 | `f32` / `f64` | `float` / `double` | `float` / `double` | `%f` |
 | `bool` | - | `BOOL` (`YES`/`NO`) | `%@` (`@"YES"`/`@"NO"`) |
 | `String` | - | `NSString *` | `%@` |
-| `Void` | - | `void` | - |
+| `void` | `Void` | `void` | - |
 | `@cPtr` / `@cPtr<T>` / `@cStr` | - | `void *` / `T *` / `const char *` | `%p` / `%p` / `%s` |
 | `@cSlice<T>` | - | `_ow_cslice_<T>` (`{ T *ptr; int64_t len; }`) | - |
 | `@cFn(Args) -> R` | - | `R (*)(Args)` | `%p` |
@@ -190,7 +208,7 @@ if let s = opt {
 - 원시 타입(`i8`~`f64`, `bool`) 요소는 컬렉션 저장 시 `@(...)`(`NSNumber *`)로 자동 박싱되고, 인덱스 조회·`for v in arr` 순회 시 자동 언박싱됩니다.
 - **내장 배열 메서드 (`[T]`):** `count`, `isEmpty()`, `contains(v)`, `first()`, `last()`, `append(v)`, `pop()`, `removeAt(i)`, `insert(i, v)`, `clear()`, `join(sep)`(`[String]`). 인덱스 읽기/쓰기·`removeAt`·`insert`·`pop`은 범위 초과/빈 배열 시 크래시 없이 안전하게 기본값(`0`/`nil`) 또는 클램핑으로 처리됩니다.
 - **내장 딕셔너리 메서드 (`Dict<K, V>`):** `count`, `isEmpty()`, `has(k)`, `remove(k)`, `keys()`, `values()`, `clear()` (`nil` 키/값 방어 포함).
-- 함수 파라미터에 `var`를 붙이면(`func sort*(var arr: [i64]) -> Void`) 가변 컬렉션(`NSMutableArray *` / `NSMutableDictionary *`)으로 전달받아 인플레이스 수정이 가능합니다. 불변(`let`/일반 파라미터) 컬렉션에 대입·`append`/`pop`/`removeAt`/`insert`/`remove`/`clear`를 호출하거나 `var` 파라미터에 `let` 컬렉션을 넘기면 `analyzer`가 컴파일 에러로 차단합니다.
+- 함수 파라미터에 `var`를 붙이면(`func sort*(var arr: [i64]) -> void`) 가변 컬렉션(`NSMutableArray *` / `NSMutableDictionary *`)으로 전달받아 인플레이스 수정이 가능합니다. 불변(`let`/일반 파라미터) 컬렉션에 대입·`append`/`pop`/`removeAt`/`insert`/`remove`/`clear`를 호출하거나 `var` 파라미터에 `let` 컬렉션을 넘기면 `analyzer`가 컴파일 에러로 차단합니다.
 - `??` 연산자는 Clang 블록 표현식(`({ ... })`)으로 생성되므로 좌변 표현식(`dict[nextKey()] ?? 0` 등)이 부수 효과와 무관하게 **정확히 1회만 평가**됩니다.
 - 값 타입 옵셔널(`i64?`, `Point?`)은 태그드 구조체 `_ow_opt_<Type>`로, 참조 타입 옵셔널은 `nil`로 매핑됩니다.
 
@@ -231,7 +249,7 @@ let elapsed = nowMs() - t0;
 // src/math_test.ow
 import math
 
-func test_add() -> Void {
+func test_add() -> void {
     assert(math.add(2, 3) == 5);
     assertEq(math.add(-1, 1), 0, "합이 0이어야 함");
 }
@@ -269,7 +287,7 @@ func load_pair*(id: i64) -> (String?, NSError?) {
     return ("ok", nil);
 }
 
-func use_pair*() -> Void {
+func use_pair*() -> void {
     let (text, err) = load_pair(1);   // 구조 분해
     let onlyText = load_pair(2)._0;   // ._0 인덱스 접근
 }
@@ -280,14 +298,14 @@ func use_pair*() -> Void {
 ### 5.2 클로저
 ```owift
 let add = (x: i32, y: i32) -> i32 { x + y };       // 단일 표현식 암묵 반환
-let cb = ([weak self] v: i32) -> Void {
+let cb = ([weak self] v: i32) -> void {
     print("v=${v}");
 };
 ```
 - 캡처 리스트 `[weak self]`, `[unowned self]`를 지원합니다.
 - POD `object`를 캡처할 때는 값 복사가 수행됩니다.
 
-### 5.3 제어 흐름 (`switch`, `if let`, `for`, `while`, `defer`, `enum`)
+### 5.3 제어 흐름 (`guard`, `switch`, `if let`, `for`, `while`, `defer`, 연관값 `enum`)
 ```owift
 enum Mode* : i32 {
     case idle = 0;
@@ -295,16 +313,31 @@ enum Mode* : i32 {
     case paused = 2;
 }
 
-func describe*(m: Mode) -> String {
-    switch m {
-        case .idle:
-            return "idle";
-        case .running, .paused:
-            return "active";
+enum Result* {
+    case ok(i64);
+    case err(String);
+}
+
+func unwrapPositive*(x: i64?) -> i64 {
+    guard let v = x else {
+        return -1;
+    }
+    guard v > 0 else {
+        return 0;
+    }
+    return v;
+}
+
+func describe*(r: Result) -> String {
+    switch r {
+    case .ok(let v):
+        return "ok:${v}";
+    case .err(let msg):
+        return "err:${msg}";
     }
 }
 
-func run*() -> Void {
+func run*() -> void {
     defer {
         print("cleanup in LIFO order");
     }
@@ -315,12 +348,16 @@ func run*() -> Void {
     }
 }
 ```
-- **`switch` 문:**
-  - 정수, `enum`(`.case` 축약형 또는 `Mode.case`), `bool`, `String` 분기를 지원합니다.
+- **`guard` 조기 탈출 (`guard let` / `guard cond`):**
+  - `else { ... }` 블록은 반드시 `return`, `break`, `continue` 중 하나로 스코프를 탈출해야 합니다(누락 시 컴파일 에러).
+  - `guard let v = opt else { ... }`로 언래핑한 변수 `v`는 `else` 이후의 현재 스코프 전체에서 비옵셔널로 사용 가능합니다.
+- **`switch` 문 & 연관값 `enum` (Tagged Union):**
+  - 정수, `enum`(`.case` 축약형, `Mode.case`, 연관값 바인딩 `case .ok(let v):` / `case .err(_):`), `bool`, `String` 분기를 지원합니다.
   - **암묵적 fallthrough 금지:** 각 `case`는 독립 스코프로 격리되며 자동으로 종료됩니다(복수 조건은 `case .a, .b:`처럼 쉼표로 나열).
   - **`enum` 완전성(Exhaustiveness) 검사:** `default:` 없이 `enum`을 `switch`할 때 누락된 케이스가 있으면 `owift check` 단계에서 컴파일 에러를 발생시킵니다.
+  - 순수 POD 페이로드만 가진 연관값 `enum`(예: `enum Shape { case point; case circle(f64); case rect(f64, f64); }`)은 0-overhead 태그드 C `struct`+`union`으로 생성되어 `@noarc` 함수 및 POD `object` 내부에서도 사용할 수 있습니다. ARC 페이로드(`String` 등)가 포함된 경우 ARC 안전 태그드 `struct`로 생성됩니다.
 - `defer { ... }`는 스코프 종료 시 LIFO 순서로 실행되며 뒤에 `;`를 붙이지 않습니다.
-- `enum`은 Objective-C `NS_ENUM`과 1:1 매핑됩니다.
+- 일반 `enum`은 Objective-C `NS_ENUM`과 1:1 매핑됩니다.
 
 ---
 
@@ -336,7 +373,7 @@ object Vec2* {
         return self.x * self.x + self.y * self.y;
     }
 
-    mutating func translate*(dx: f64, dy: f64) -> Void {
+    mutating func translate*(dx: f64, dy: f64) -> void {
         self.x += dx;
         self.y += dy;
     }
@@ -348,20 +385,46 @@ object Vec2* {
 - 필드와 메서드 모두 ARC 객체(`String`, `class`, `[T]`, `Dict`, `print`, `@objc`) 사용이 전면 금지됩니다.
 - 상속 및 프로토콜 채택 불가.
 
+### 6.1.1 사용자 정의 제네릭 (`object<T>`, `func<T>` C 단형화)
+```owift
+object Pair*<T, U> {
+    var first*: T;
+    var second*: U;
+
+    func getFirst*() -> T {
+        return self.first;
+    }
+}
+
+@noarc func swap*<T>(a: inout T, b: inout T) -> void {
+    let tmp: T = a;
+    a = b;
+    b = tmp;
+}
+
+var a: i64 = 10;
+var b: i64 = 20;
+swap<i64>(&a, &b);     // 명시적 타입 인자
+swap(&a, &b);          // 인자 타입으로부터 자동 추론
+let p = Pair<i64, f32>(first: a, second: 1.5);
+```
+- 인스턴스화 시점에 구체 타입별 C 구조체와 `static inline` 함수(`_ow_<mod>_Pair_i64_f32`, `_ow_<mod>_swap_i64`)로 단형화(Monomorphization)되어 런타임 오버헤드가 0입니다.
+- **제약:** `class<T>` 제네릭은 지원하지 않습니다. POD `object<T>`와 `@noarc func<T>`에는 비-ARC POD 타입 인자만 허용되며(`Box<String>` 컴파일 에러), 일반 `func<T>`는 `String` 등 ARC 타입도 허용합니다. 외부 노출 `*`는 타입 파라미터 앞에 붙입니다(`object Box*<T>`, `func swap*<T>`).
+
 ### 6.2 `protocol` & `class` (ARC 참조 타입)
 ```owift
 protocol AudioRenderable* : NSObject {
-    func render*(frames: i32) -> Void;
+    func render*(frames: i32) -> void;
 }
 
 class AppDelegate* : NSObject, NSApplicationDelegate, AudioRenderable {
     weak var owner: NSObject?;
 
-    override func applicationDidFinishLaunching(notification: NSNotification) -> Void {
+    override func applicationDidFinishLaunching(notification: NSNotification) -> void {
         // ...
     }
 
-    func render*(frames: i32) -> Void {
+    func render*(frames: i32) -> void {
         // ...
     }
 
@@ -410,7 +473,7 @@ let out = process(&st, 1.0);
 
 ### 7.3 `@cSlice<T>` 비소유 C 버퍼 뷰
 ```owift
-@noarc func process_block*(state: inout FilterState, var buf: @cSlice<f32>) -> Void {
+@noarc func process_block*(state: inout FilterState, var buf: @cSlice<f32>) -> void {
     for i in 0..<buf.count {
         let x: f32 = buf[i];
         buf[i] = x * state.a0 + 0.25;
@@ -429,7 +492,7 @@ let out = process(&st, 1.0);
 
 ### 7.4 `@objc { ... }` 원시 블록
 ```owift
-func log_value(x: i64) -> Void {
+func log_value(x: i64) -> void {
     @objc {
         // 6상태 스캐너가 주석/문자열/문자 리터럴 내 중괄호를 안전하게 무시함
         NSLog(@"value = %lld", (long long)${x});

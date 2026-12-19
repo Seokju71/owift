@@ -6,7 +6,7 @@ object Accum* {
     var scale: f32;
     var count: i32;
 
-    mutating func reset*() -> Void {
+    mutating func reset*() -> void {
         self.sum = 0.0;
         self.count = 0;
     }
@@ -30,7 +30,7 @@ object Accum* {
     return add_scaled(&acc, x);
 }
 
-@noarc func bump_scalar*(v: inout f32, delta: f32) -> Void {
+@noarc func bump_scalar*(v: inout f32, delta: f32) -> void {
     v += delta;
 }
 

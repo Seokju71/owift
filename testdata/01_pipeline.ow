@@ -1,7 +1,7 @@
 import math_util
 import audio.processing.dsp_filter as dsp_filter
 
-func main() -> Void {
+func main() -> void {
     let x: i32 = 42;
     let y = x + 1;
     if y > 40 {

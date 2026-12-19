@@ -95,7 +95,7 @@ func ParseBridgeSupportXML(r io.Reader, reg *Registry) error {
 	}
 
 	for _, xf := range sig.Functions {
-		fn := &FuncInfo{Name: xf.Name, ReturnType: "Void"}
+		fn := &FuncInfo{Name: xf.Name, ReturnType: "void"}
 		for _, a := range xf.Args {
 			enc := pickEncode(a.Type64, a.Type)
 			fn.Params = append(fn.Params, ParamInfo{Type: EncodeToOwift(enc)})
@@ -124,7 +124,7 @@ func convertXMLMethod(xm xmlMethod) *MethodInfo {
 		Selector:      xm.Selector,
 		IsClassMethod: xm.ClassMethod == "true",
 		Optional:      xm.Optional == "true",
-		ReturnType:    "Void",
+		ReturnType:    "void",
 		FromXML:       true,
 	}
 	if xm.RetVal != nil {

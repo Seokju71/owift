@@ -82,7 +82,7 @@ func EncodeToOwift(enc string) string {
 	}
 	switch enc {
 	case "v":
-		return "Void"
+		return "void"
 	case "c":
 		return "i8"
 	case "C":
@@ -110,7 +110,7 @@ func EncodeToOwift(enc string) string {
 	case "^v":
 		return "@cPtr"
 	case "^?":
-		return "@cFn() -> Void"
+		return "@cFn() -> void"
 	case "@":
 		return "NSObject"
 	case "^@":
@@ -134,7 +134,7 @@ func EncodeToOwift(enc string) string {
 // OwiftToEncode converts an Owift type name to its Objective-C @encode string (SPEC §4.5).
 func OwiftToEncode(owType string) string {
 	switch owType {
-	case "Void":
+	case "void", "Void":
 		return "v"
 	case "i8", "bool":
 		return "c"

@@ -16,7 +16,7 @@ func TestLookupIdent(t *testing.T) {
 		t.Fatalf("LookupIdent(Self) = %v, want SELF_TYPE", got)
 	}
 	// Soft types must stay IDENT
-	for _, soft := range []string{"i32", "int", "String", "Dict", "Void"} {
+	for _, soft := range []string{"i32", "int", "String", "Dict", "void", "Void"} {
 		if got := LookupIdent(soft); got != IDENT {
 			t.Fatalf("LookupIdent(%q) = %v, want IDENT", soft, got)
 		}
@@ -26,6 +26,12 @@ func TestLookupIdent(t *testing.T) {
 	}
 	if canon, ok := CanonicalSoftType("int"); !ok || canon != "isize" {
 		t.Fatalf("CanonicalSoftType(int) = (%q, %v), want (isize, true)", canon, ok)
+	}
+	if canon, ok := CanonicalSoftType("void"); !ok || canon != "void" {
+		t.Fatalf("CanonicalSoftType(void) = (%q, %v), want (void, true)", canon, ok)
+	}
+	if canon, ok := CanonicalSoftType("Void"); !ok || canon != "void" {
+		t.Fatalf("CanonicalSoftType(Void) = (%q, %v), want (void, true)", canon, ok)
 	}
 }
 

@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>content</key>
-	<string>func main() -&gt; Void {
+	<string>func main() -&gt; void {
 	$0
 }</string>
 	<key>name</key>

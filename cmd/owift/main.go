@@ -17,6 +17,7 @@ import (
 	"owift/internal/compiler"
 	"owift/internal/config"
 	"owift/internal/diagnostic"
+	"owift/internal/lsp"
 	"owift/internal/parser"
 )
 
@@ -132,6 +133,10 @@ func runCLI(args []string) error {
 		return cmd.Run()
 	case "test":
 		return cmdTest(".", args[1:])
+	case "fmt":
+		return cmdFmt(".", args[1:])
+	case "lsp":
+		return lsp.NewServer(os.Stdin, os.Stdout, resolveDependencyRoot).Serve()
 	case "clean":
 		return cmdClean(".")
 	case "install":
@@ -142,7 +147,7 @@ func runCLI(args []string) error {
 		printUsage()
 		return nil
 	default:
-		return fmt.Errorf("unknown command %q (try: init, new, check, build, run, test, clean, install, version, --rebuild-cache)", args[0])
+		return fmt.Errorf("unknown command %q (try: init, new, check, build, run, test, fmt, lsp, clean, install, version, --rebuild-cache)", args[0])
 	}
 }
 
@@ -155,6 +160,8 @@ func printUsage() {
 	fmt.Println("  owift build [--debug | --release] [--app] [--verbose] [file.ow]")
 	fmt.Println("  owift run   [--debug | --release] [--verbose] [file.ow]")
 	fmt.Println("  owift test  [--verbose] [path]")
+	fmt.Println("  owift fmt   [--check | --stdout] [paths...]")
+	fmt.Println("  owift lsp")
 	fmt.Println("  owift clean")
 	fmt.Println("  owift install [--dir <path>]")
 	fmt.Println("  owift version")
@@ -548,6 +555,9 @@ func resolveDependencyRoot(projectRoot, depName, depRel string) string {
 	if home, err := os.UserHomeDir(); err == nil {
 		libDirs = append(libDirs, filepath.Join(home, ".owift", "libs"))
 	}
+	if cwd, err := os.Getwd(); err == nil {
+		libDirs = append(libDirs, filepath.Join(cwd, "libs"))
+	}
 
 	for _, ld := range libDirs {
 		// Explicit path under libs/ (e.g. "core/cocoa_ui", "vendor/sdl2", "user/myutil")
@@ -564,6 +574,77 @@ func resolveDependencyRoot(projectRoot, depName, depRel string) string {
 		}
 	}
 	return depRoot
+}
+
+// resolveStdImports automatically discovers and loads `std.*` modules imported
+// by any parsed file (and transitively by std modules themselves), allowing
+// single-file scripts and projects without explicit owift.toml dependencies
+// to use `import std.json`, `import std.fs`, `import std.process`, etc.
+func resolveStdImports(
+	projectRoot string,
+	parsedFiles []*ast.File,
+	sources map[string]string,
+	bag *diagnostic.Bag,
+) ([]*ast.File, error) {
+	loaded := make(map[string]bool, len(parsedFiles))
+	for _, f := range parsedFiles {
+		loaded[analyzer.DeriveModuleName(f.Path)] = true
+	}
+
+	var stdSrcDir string
+	stdResolved := false
+
+	queue := append([]*ast.File(nil), parsedFiles...)
+	for len(queue) > 0 {
+		f := queue[0]
+		queue = queue[1:]
+
+		for _, d := range f.Decls {
+			imp, ok := d.(*ast.ImportDecl)
+			if !ok || len(imp.Path) < 2 || imp.Path[0] != "std" {
+				continue
+			}
+			modName := analyzer.ImportPathToModule(imp.Path)
+			if loaded[modName] {
+				continue
+			}
+
+			if !stdResolved {
+				stdRoot := resolveDependencyRoot(projectRoot, "std", "@std")
+				cand := filepath.Join(stdRoot, "src")
+				if st, err := os.Stat(cand); err == nil && st.IsDir() {
+					stdSrcDir = cand
+				}
+				stdResolved = true
+			}
+			if stdSrcDir == "" {
+				// Let analyzer report "module 'std.xxx' not found" at imp.Pos
+				continue
+			}
+
+			relParts := append([]string(nil), imp.Path[1:]...)
+			relPath := filepath.Join(relParts...) + ".ow"
+			diskPath := filepath.Join(stdSrcDir, relPath)
+			data, err := os.ReadFile(diskPath)
+			if err != nil {
+				if os.IsNotExist(err) {
+					// Let analyzer report missing module with source position
+					continue
+				}
+				return nil, fmt.Errorf("failed to read std module %s: %w", strings.Join(imp.Path, "."), err)
+			}
+
+			logicalPath := filepath.ToSlash(filepath.Join("std", relPath))
+			srcText := string(data)
+			sources[logicalPath] = srcText
+			stdFile := parser.Parse(logicalPath, srcText, bag)
+			loaded[modName] = true
+			parsedFiles = append(parsedFiles, stdFile)
+			queue = append(queue, stdFile)
+		}
+	}
+
+	return parsedFiles, nil
 }
 
 func analyzeProject(root, singleFile string) (*analyzer.Result, *config.Config, string, *bridge.Registry, *diagnostic.Bag, map[string]string, string, error) {
@@ -660,6 +741,15 @@ func analyzeProject(root, singleFile string) (*analyzer.Result, *config.Config, 
 		parsedFiles = append(parsedFiles, parser.Parse(ent.logicalPath, srcText, bag))
 	}
 
+	if bag.HasErrors() {
+		return nil, nil, "", nil, bag, sources, "", fmt.Errorf("%s", bag.Render(sources))
+	}
+
+	var err error
+	parsedFiles, err = resolveStdImports(root, parsedFiles, sources, bag)
+	if err != nil {
+		return nil, nil, "", nil, bag, sources, "", err
+	}
 	if bag.HasErrors() {
 		return nil, nil, "", nil, bag, sources, "", fmt.Errorf("%s", bag.Render(sources))
 	}

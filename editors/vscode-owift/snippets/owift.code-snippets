@@ -2,7 +2,7 @@
   "Owift Main": {
     "prefix": "main",
     "body": [
-      "func main() -> Void {",
+      "func main() -> void {",
       "    $0",
       "}"
     ],
@@ -11,7 +11,7 @@
   "Exported Function": {
     "prefix": "func*",
     "body": [
-      "func ${1:name}*(${2:params}) -> ${3:Void} {",
+      "func ${1:name}*(${2:params}) -> ${3:void} {",
       "    $0",
       "}"
     ],

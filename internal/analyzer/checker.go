@@ -13,14 +13,23 @@ import (
 
 // Result holds the analyzed program state for codegen.
 type Result struct {
-	Modules *util.OrderedMap[string, *ModuleInfo]
+	Modules          *util.OrderedMap[string, *ModuleInfo]
+	GenericObjects   []*GenericObjectInst
+	GenericFuncs     []*GenericFuncInst
+	InferredTypeArgs map[*ast.CallExpr][]ast.TypeExpr
 }
 
 // Checker performs semantic analysis across one or more Owift modules.
 type Checker struct {
-	diags   *diagnostic.Bag
-	bridge  *bridge.Registry
-	modules *util.OrderedMap[string, *ModuleInfo]
+	diags              *diagnostic.Bag
+	bridge             *bridge.Registry
+	modules            *util.OrderedMap[string, *ModuleInfo]
+	activeTypeParams   map[string]bool
+	genericObjects     []*GenericObjectInst
+	seenGenericObjects map[string]bool
+	genericFuncs       []*GenericFuncInst
+	seenGenericFuncs   map[string]bool
+	inferredTypeArgs   map[*ast.CallExpr][]ast.TypeExpr
 }
 
 // NewChecker creates a semantic Checker.
@@ -33,9 +42,13 @@ func NewChecker(diags *diagnostic.Bag, reg *bridge.Registry) *Checker {
 		bridge.ApplyBuiltins(reg)
 	}
 	return &Checker{
-		diags:   diags,
-		bridge:  reg,
-		modules: util.NewOrderedMap[string, *ModuleInfo](),
+		diags:              diags,
+		bridge:             reg,
+		modules:            util.NewOrderedMap[string, *ModuleInfo](),
+		activeTypeParams:   make(map[string]bool),
+		seenGenericObjects: make(map[string]bool),
+		seenGenericFuncs:   make(map[string]bool),
+		inferredTypeArgs:   make(map[*ast.CallExpr][]ast.TypeExpr),
 	}
 }
 
@@ -75,7 +88,15 @@ func (c *Checker) CheckFiles(files []*ast.File) *Result {
 		return true
 	})
 
-	return &Result{Modules: c.modules}
+	// Pass 4: Expand transitive generic instantiations (generic calling/using generic)
+	c.expandTransitiveGenerics()
+
+	return &Result{
+		Modules:          c.modules,
+		GenericObjects:   c.genericObjects,
+		GenericFuncs:     c.genericFuncs,
+		InferredTypeArgs: c.inferredTypeArgs,
+	}
 }
 
 func (c *Checker) collectTopLevel(mod *ModuleInfo) {
@@ -178,6 +199,17 @@ func (c *Checker) checkModule(mod *ModuleInfo) {
 			c.checkClassDecl(mod, n)
 		case *ast.ProtocolDecl:
 			c.checkProtocolDecl(mod, n)
+		case *ast.EnumDecl:
+			seenCase := make(map[string]token.Pos)
+			for _, ec := range n.Cases {
+				if prev, dup := seenCase[ec.Name]; dup {
+					c.diags.Errorf(ec.Pos, "duplicate case '%s' in enum '%s' (previously declared at %s)", ec.Name, n.Name, prev.String())
+				}
+				seenCase[ec.Name] = ec.Pos
+				for _, pt := range ec.Payload {
+					c.checkTypeUse(mod, pt)
+				}
+			}
 		case *ast.FuncDecl:
 			c.checkFuncDecl(mod, n, checkCtx{inNoARC: n.NoARC, expectedRet: n.ReturnType})
 		}
@@ -186,7 +218,25 @@ func (c *Checker) checkModule(mod *ModuleInfo) {
 
 // checkObjectDecl enforces SPEC §4.3: 100% pure POD object (no ARC in fields or methods).
 func (c *Checker) checkObjectDecl(mod *ModuleInfo, obj *ast.ObjectDecl) {
-	selfType := &ast.NamedType{Name: obj.Name}
+	var selfTypeArgs []ast.TypeExpr
+	if len(obj.TypeParams) > 0 {
+		prev := make(map[string]bool, len(c.activeTypeParams))
+		for k, v := range c.activeTypeParams {
+			prev[k] = v
+		}
+		defer func() { c.activeTypeParams = prev }()
+
+		seenTP := make(map[string]bool, len(obj.TypeParams))
+		for _, tp := range obj.TypeParams {
+			if seenTP[tp] {
+				c.diags.Errorf(obj.NamePos, "duplicate generic type parameter '%s' in object '%s'", tp, obj.Name)
+			}
+			seenTP[tp] = true
+			c.activeTypeParams[tp] = true
+			selfTypeArgs = append(selfTypeArgs, &ast.NamedType{Name: tp})
+		}
+	}
+	selfType := &ast.NamedType{Name: obj.Name, TypeArgs: selfTypeArgs}
 	memberNames := make(map[string]token.Pos)
 	for _, m := range obj.Members {
 		switch mem := m.(type) {
@@ -195,6 +245,9 @@ func (c *Checker) checkObjectDecl(mod *ModuleInfo, obj *ast.ObjectDecl) {
 				c.diags.Errorf(mem.NamePos, "duplicate member %q in object %q (previously declared at %s)", mem.Name, obj.Name, prev.String())
 			}
 			memberNames[mem.Name] = mem.NamePos
+			if mem.Type != nil {
+				c.checkTypeUse(mod, mem.Type)
+			}
 			if mem.Type != nil && c.typeContainsARC(mod, mem.Type) {
 				c.diags.ErrorWithHint(
 					mem.NamePos,
@@ -335,6 +388,30 @@ func (c *Checker) checkProtocolDecl(mod *ModuleInfo, proto *ast.ProtocolDecl) {
 }
 
 func (c *Checker) checkFuncDecl(mod *ModuleInfo, fn *ast.FuncDecl, ctx checkCtx) {
+	if len(fn.TypeParams) > 0 {
+		prev := make(map[string]bool, len(c.activeTypeParams))
+		for k, v := range c.activeTypeParams {
+			prev[k] = v
+		}
+		defer func() { c.activeTypeParams = prev }()
+
+		seenTP := make(map[string]bool, len(fn.TypeParams))
+		for _, tp := range fn.TypeParams {
+			if seenTP[tp] {
+				c.diags.Errorf(fn.NamePos, "duplicate generic type parameter '%s' in function '%s'", tp, fn.Name)
+			}
+			seenTP[tp] = true
+			c.activeTypeParams[tp] = true
+		}
+	}
+	if fn.ReturnType != nil {
+		c.checkTypeUse(mod, fn.ReturnType)
+	}
+	for _, p := range fn.Params {
+		if p.Type != nil {
+			c.checkTypeUse(mod, p.Type)
+		}
+	}
 	if ctx.inNoARC {
 		if fn.ReturnType != nil && c.typeContainsARC(mod, fn.ReturnType) {
 			c.diags.Errorf(fn.NamePos, "@noarc function '%s' cannot return ARC type", fn.Name)
@@ -389,6 +466,9 @@ func (c *Checker) checkStmt(mod *ModuleInfo, stmt ast.Stmt, ctx checkCtx, ss *Sc
 		// Module alias collision check (Module Alias Spec §4.3)
 		if _, isAlias := mod.Aliases[s.Name]; isAlias {
 			c.diags.Errorf(s.NamePos, "name '%s' conflicts with module alias '%s'", s.Name, s.Name)
+		}
+		if s.Type != nil {
+			c.checkTypeUse(mod, s.Type)
 		}
 		if (ctx.inObject || ctx.inNoARC) && s.Type != nil && c.typeContainsARC(mod, s.Type) {
 			area := "@noarc"
@@ -500,6 +580,38 @@ func (c *Checker) checkStmt(mod *ModuleInfo, stmt ast.Stmt, ctx checkCtx, ss *Sc
 		}
 		if s.Else != nil {
 			c.checkStmt(mod, s.Else, ctx, ss)
+		}
+
+	case *ast.GuardStmt:
+		if s.GuardLetName != "" {
+			if _, isAlias := mod.Aliases[s.GuardLetName]; isAlias {
+				c.diags.Errorf(s.Pos, "name '%s' conflicts with module alias '%s'", s.GuardLetName, s.GuardLetName)
+			}
+			c.checkExpr(mod, s.GuardLetExpr, ctx, ss)
+			var unwrappedType ast.TypeExpr
+			if exprT := c.inferExprType(mod, s.GuardLetExpr, ss); exprT != nil {
+				if opt, ok := exprT.(*ast.OptionalType); ok {
+					unwrappedType = opt.Inner
+				} else if !isNilType(exprT) {
+					c.diags.Errorf(s.GuardLetExpr.Span(), "initializer for conditional binding must have Optional type, not '%s'", FormatType(exprT))
+					unwrappedType = exprT
+				}
+			}
+			// Check else block before binding GuardLetName in the enclosing scope.
+			c.checkBlock(mod, s.Else, ctx, ss)
+			if !blockAlwaysExits(s.Else) {
+				c.diags.Errorf(s.Pos, "'guard' body must not fall through, consider using 'return', 'break', or 'continue'")
+			}
+			ss.Current().Define(&Symbol{Name: s.GuardLetName, Kind: SymVar, IsLet: true, Type: unwrappedType, Pos: s.Pos})
+		} else {
+			c.checkExpr(mod, s.Cond, ctx, ss)
+			if condT := c.inferExprType(mod, s.Cond, ss); condT != nil && !isBoolType(condT) {
+				c.diags.Errorf(s.Cond.Span(), "condition in 'guard' statement must be 'bool', got '%s'", FormatType(condT))
+			}
+			c.checkBlock(mod, s.Else, ctx, ss)
+			if !blockAlwaysExits(s.Else) {
+				c.diags.Errorf(s.Pos, "'guard' body must not fall through, consider using 'return', 'break', or 'continue'")
+			}
 		}
 
 	case *ast.ForStmt:
@@ -1013,6 +1125,14 @@ func (c *Checker) checkClosureNoInoutCapture(blk *ast.BlockStmt, ss *ScopeStack)
 				}
 			}
 			walkStmt(s.Else)
+		case *ast.GuardStmt:
+			walkExpr(s.Cond)
+			walkExpr(s.GuardLetExpr)
+			if s.Else != nil {
+				for _, st := range s.Else.Stmts {
+					walkStmt(st)
+				}
+			}
 		case *ast.ForStmt:
 			walkExpr(s.Iter)
 			if s.Body != nil {
@@ -1098,10 +1218,18 @@ func (c *Checker) typeContainsARC(mod *ModuleInfo, t ast.TypeExpr) bool {
 	case *ast.FuncType:
 		return !n.IsCFn // @cFn is pure C function pointer; Owift closures are ARC blocks
 	case *ast.NamedType:
+		if c.isActiveTypeParam(n) {
+			return false
+		}
+		for _, a := range n.TypeArgs {
+			if c.typeContainsARC(mod, a) {
+				return true
+			}
+		}
 		switch n.Name {
 		case "i8", "ui8", "i16", "ui16", "i32", "ui32", "i64", "ui64",
 			"isize", "usize", "int", "uint", "f32", "f64", "float", "double",
-			"bool", "Void", "@cPtr", "@cStr":
+			"bool", "void", "Void", "@cPtr", "@cStr":
 			return false
 		case "String":
 			return true
@@ -1115,13 +1243,27 @@ func (c *Checker) typeContainsARC(mod *ModuleInfo, t ast.TypeExpr) bool {
 		if _, isCocoaProto := c.bridge.Protocols[n.Name]; isCocoaProto {
 			return true
 		}
-		if mod != nil {
-			if sym, ok := mod.Scope.Lookup(n.Name); ok {
-				if sym.Kind == SymObject || sym.Kind == SymEnum {
-					return false
-				}
-				return true
+		if canonMod, sym := c.resolveNamedType(mod, n); sym != nil {
+			if sym.Kind == SymObject {
+				return false
 			}
+			if sym.Kind == SymEnum {
+				if ed, ok := sym.Decl.(*ast.EnumDecl); ok && ed.HasAssociatedValues() {
+					enumMod := mod
+					if tm, ok := c.modules.Get(canonMod); ok {
+						enumMod = tm
+					}
+					for _, ec := range ed.Cases {
+						for _, pt := range ec.Payload {
+							if c.typeContainsARC(enumMod, pt) {
+								return true
+							}
+						}
+					}
+				}
+				return false
+			}
+			return true
 		}
 		return true
 	}
@@ -1189,7 +1331,7 @@ func (c *Checker) cocoaOrProtoHasMethod(superName string, protocols []string, me
 // SanitizeTypeName implements the recursive tuple/optional mangling rule (SPEC §4.3).
 func SanitizeTypeName(t ast.TypeExpr, curMod string) string {
 	if t == nil {
-		return "Void"
+		return "void"
 	}
 	switch n := t.(type) {
 	case *ast.NamedType:

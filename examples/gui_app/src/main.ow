@@ -1,12 +1,12 @@
 import cocoa_ui.app as app
 import cocoa_ui.controls as ui
 
-func main() -> Void {
+func main() -> void {
     let win = app.window("Owift AppKit Demo", 360.0, 180.0);
     let label = ui.label(win, "Hello from Owift + AppKit!", 20.0, 110.0, 320.0, 30.0);
     var clickCount: i32 = 0;
 
-    let btn = ui.button(win, "Click Me", 110.0, 45.0, 140.0, 32.0, () -> Void {
+    let btn = ui.button(win, "Click Me", 110.0, 45.0, 140.0, 32.0, () -> void {
         clickCount += 1;
         let msg = "Button clicked ${clickCount} time(s)";
         label.setText(msg);

@@ -717,7 +717,7 @@ func (l *Lexer) scanOperatorOrPunct(noSpace bool) token.Token {
 			l.advance()
 			return makeTok(token.GTE, ">=")
 		}
-		if l.peek() == '>' {
+		if l.peek() == '>' && !noSpace {
 			l.advance()
 			p := startPos
 			p.Length = 2

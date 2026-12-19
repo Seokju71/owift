@@ -33,53 +33,66 @@
 
 ## P1 — 언어 표현력 및 표준 라이브러리 확장
 
-### 4. 사용자 정의 제네릭 (`object`, `func`)
-- **현재 한계:** 제네릭은 `[T]`, `Dict<K, V>`, `@cSlice<T>`, `@cPtr<T>` 4종 내장 타입만 지원합니다.
-- **개선 방향 (단형화 / Monomorphization):**
-  - POD `object RingBuffer<T>` 및 `@noarc func swap<T>(a: inout T, b: inout T) -> Void` 지원
-  - 호출/인스턴스화 시점에 구체 타입별 C `struct`/함수(`_ow_mod_RingBuffer_f32`)로 단형화해 0-overhead 유지
-- **대상 파일:** `internal/ast/ast.go`, `internal/parser/parser.go`, `internal/analyzer/checker.go`, `internal/codegen/objc_gen.go`
+### 4. 사용자 정의 제네릭 (`object`, `func`) — ✅ 완료
+- **구현 내역:**
+  - `internal/ast/ast.go`, `internal/parser/parser.go`, `internal/lexer/lexer.go`: `object Name*<T, U>`, `func name*<T>(...)` / `@noarc func name*<T>(...)`, `Type<A, B>` 타입 인자, `callee<A, B>(...)` 제네릭 호출 파싱 및 중첩 제네릭(`Box<Pair<i64, f32>>`) `>>` 토큰 처리, `class Foo<T>` 명시적 차단
+  - `internal/analyzer/generics.go`, `internal/analyzer/checker.go`, `internal/analyzer/types.go`: 제네릭 타입 파라미터 스코프, 타입 치환(`SubstituteType`), 호출부 타입 인자 추론(`swap(&a, &b)`), POD `object<T>` / `@noarc func<T>`의 ARC 타입 인자 차단, 전이적 인스턴스화 수집(`expandTransitiveGenerics`)
+  - `internal/codegen/generics.go`, `internal/codegen/objc_gen.go`: 구체 타입별 0-overhead C 단형화(`_ow_<mod>_<Name>_<T1>_<T2>`, `#ifndef _OW_MONO_...` 가드, `static inline` 메서드/함수), 크로스 모듈 및 호출자 로컬 타입 인자(`util.Box<Point>`) 지원
+  - 단위 테스트(`TestAnalyzerGenericsValidAndNegative`) 및 멀티모듈 E2E 테스트(`TestGenericsMonomorphizationEndToEnd`) 통과 확인.
 
-### 5. 에러 전파 문법 개선 (`try` / `?` 또는 `guard let`)
-- **현재 한계:** `(T?, NSError?)` 튜플을 매 호출마다 수동으로 분해·검사해야 합니다.
-- **개선 후보:**
-  - `guard let v = opt else { return ...; }` 조기 탈출 구문 추가 (가독성 향상, 구현 난이도 낮음)
-  - `(T?, NSError?)` 반환 함수에 대한 조기 에러 반환 축약 문법 검토
-  - `@cPtr<T>?` 옵셔널 포인터 또는 `nil` 체크 강제 린트 규칙 검토 (원시 포인터 역참조 세그폴트 방지)
-- **대상 파일:** `internal/parser/parser.go`, `internal/codegen/objc_gen.go`
+### 5. 에러 전파 문법 개선 (`try` / `?` 또는 `guard let`) — 🟡 1단계 완료 (`guard let` / `guard cond`)
+- **1단계 구현 완료 (`guard let` + `guard cond`):**
+  - `internal/token/token.go`: `GUARD` (`guard`) 키워드 추가
+  - `internal/ast/ast.go`, `internal/parser/parser.go`: `GuardStmt` AST 및 `parseGuardStmt` 추가 (`guard let x = opt else { ... }`, `guard cond else { ... }`)
+  - `internal/analyzer/types.go`, `internal/analyzer/checker.go`: `blockAlwaysExits`로 `else` 블록 탈출(`return`/`break`/`continue`) 강제, `else` 스코프 이후에 언래핑 변수 바인딩, 비옵셔널/`bool` 외 조건식 차단
+  - `internal/codegen/objc_gen.go`: 값 타입 옵셔널(`.has_value`) 및 참조/ARC 옵셔널(`== nil`), `guard cond` 코드 생성
+  - 단위 테스트(`TestAnalyzerGuardStmt`) 및 E2E 테스트(`TestGuardLetAndCondEndToEnd`), `go test ./...` 전체 통과 확인
+- **후속 검토 항목 (필요 시 확장):**
+  - `(T?, NSError?)` 반환 함수에 대한 조기 에러 반환 축약 문법(`try` 등)
+  - `@cPtr<T>?` 옵셔널 포인터 또는 `nil` 체크 강제 린트 규칙
 
-### 6. 표준 라이브러리(`libs/std` 또는 내장 모듈) 확충
-- **현재 한계:** 기본 문자열/컬렉션/파일 I/O/수학 외의 실전 기능은 `@objc { ... }` 블록에 의존해야 합니다.
-- **우선 확충 후보 (`~/.owift/libs/` 배포 활용):**
-  - `std.json`: `NSJSONSerialization` 기반 JSON 파싱/직렬화
-  - `std.path` / `std.fs`: 디렉터리 목록, 경로 결합, 파일 삭제/이동, 환경 변수(`env`)
-  - `std.http`: `NSURLSession` 기반 간단한 동기/비동기 HTTP 요청
-  - `std.regex`: `NSRegularExpression` 래퍼
-  - `std.process`: 외부 프로세스 실행 및 stdout 캡처
+### 6. 표준 라이브러리(`libs/std` 또는 내장 모듈) 확충 — ✅ 완료
+- **구현 내역:**
+  - `cmd/owift/main.go` (`resolveStdImports`), `cmd/owift/test_cmd.go`: `owift.toml` 의존성 설정 없이 단일 파일 및 프로젝트/테스트(`owift test`)에서 `import std.*` 자동 해석 지원 (`$OWIFT_HOME/libs`, `<exe>/../libs`, `~/.owift/libs`, `./libs`)
+  - `libs/core/std/` (`owift.toml` + `src/*.ow`) 6개 핵심 모듈 구현:
+    - `std.path`: `join`, `base`, `dir`, `ext`, `stem`, `clean`, `isAbs`
+    - `std.fs`: `exists`, `isDir`, `isFile`, `readText`, `writeText`, `mkdir`, `remove`, `move`, `copy`, `listDir`, `cwd`, `env`
+    - `std.json`: `NSJSONSerialization` 기반 `JsonValue` (`parse`, `stringify`, `parseDict`, `stringifyDict`, `fromString`/`fromInt`/`fromFloat`/`fromBool`, `emptyObject`/`emptyArray`, `set`, `push`, `get`, `at`, `keys`)
+    - `std.regex`: `NSRegularExpression` 기반 `Regex` / `RegexMatch` (`compile`, `isMatch`, `find`, `findAll`, `replaceAll`)
+    - `std.process`: `NSTask` 기반 `ProcessResult` (`run`, `runShell`, `pid`, `processArgs`)
+    - `std.http`: `NSURLSession` 기반 동기 HTTP (`HttpResponse`, `request`, `get`, `post`)
+  - 코드젠 보완 (`internal/codegen/objc_gen.go`): 크로스 모듈 `class` 반환 타입(`Optional`/`Array`/`Dict`/`Tuple`) 모듈 한정(`qualifyTypeInModule`) 및 값 타입 옵셔널 반환 래핑(`emitExprExpected`)
+  - E2E 테스트(`TestStdLibEndToEnd`) 통과 확인.
 
-### 7. `import` 세미콜론 공식 규칙 확정 (`SPEC_NOTES.md` #5)
-- **현재 한계:** `import` 뒤 `;`를 선택 허용하여 호환성을 유지 중입니다.
-- **개선 방향:** v0.3.0에서 공식 스타일(세미콜론 생략 통일 또는 필수 통일)을 하나로 확정하고 린터/포매터와 맞춥니다.
+### 7. `import` 세미콜론 공식 규칙 확정 (`SPEC_NOTES.md` #5) — ✅ 완료
+- **구현 내역:** `import` 문은 세미콜론 생략을 공식 권장 스타일로 확정하고 기존 호환성을 위해 `;` 유무 모두 허용(`import a.b` / `import a.b;`)하도록 `doc/owift-SPEC.md` 및 `doc/MANUAL.md`에 반영.
 
 ---
 
 ## P2 — 개발 도구 및 생태계 (DX)
 
-### 8. Owift Language Server (`owift lsp`)
-- **목표:** VS Code 및 TextMate/Neovim에서 실시간 편집 경험 제공
-- **단계별 기능:**
-  1. 실시간 진단(Diagnostics) — `parser` + `analyzer` 결과를 저장 전에도 즉시 표시
-  2. Quick Fix — 블록 뒤 세미콜론(`if { ... };`) 자동 제거 등 Owift 전용 규칙 즉시 수정
-  3. 정의 이동(Go to Definition) 및 호버 타입 정보(Hover)
-  4. 모듈 멤버·메서드·Cocoa 브리지 자동완성(Completion)
-- **대상 위치:** `internal/lsp/` + `cmd/owift/main.go` (`owift lsp`) + `editors/vscode-owift/`
+### 8. Owift Language Server (`owift lsp`) — ✅ 완료
+- **구현 내역 (`internal/lsp/`, `cmd/owift/main.go`, `editors/vscode-owift/`):**
+  1. **실시간 진단(Diagnostics):** 표준 LSP 3.17 JSON-RPC 2.0(stdio) 서버로 `didOpen`/`didChange`/`didSave` 시 저장 전 버퍼까지 `parser` + `analyzer`로 즉시 분석해 `publishDiagnostics` 전송 (`std.*` 및 `[dependencies]` 포함)
+  2. **Quick Fix (`textDocument/codeAction`):** 블록 뒤 세미콜론(`;`) 제거, 금지된 C 비트 연산자(`&`/`|`/`^`/`~`/`<<`/`>>`) 자동 치환, 누락된 `override` 추가, `[:]` → `Dict<String, String>{}` 치환
+  3. **정의 이동(Go to Definition) & 호버(Hover):** 모듈 별칭·크로스 모듈 심볼·로컬 변수/파라미터·제네릭 `object` 필드/메서드(치환된 타입 표시)·Cocoa 브리지 심볼 지원
+  4. **자동완성(Completion):** `mod.`(공개 `*` 심볼), `var.`(타입별 필드·메서드·String/Array/Dict/`@cSlice`/제네릭/Cocoa 브리지), `import std.`, 일반 식별자/키워드 자동완성
+  5. **VS Code 연동 (`editors/vscode-owift/`):** 외부 npm 의존성 없는 내장 stdio LSP 클라이언트 연결 (`owift.enableLSP` 설정)
+  - 프로토콜 통합 테스트(`TestLSPDiagnosticsQuickFixHoverDefinitionCompletion`) 통과 확인.
 
-### 9. 코드 포매터 (`owift fmt`)
-- **목표:** AST 또는 토큰 스트림 기반 일관된 코드 포매팅(들여쓰기, 세미콜론, 공백 규칙 통일).
-- **대상 위치:** `internal/fmt/` + `cmd/owift/main.go` (`owift fmt`)
+### 9. 코드 포매터 (`owift fmt`) — ✅ 완료
+- **구현 내역 (`internal/owiftfmt/`, `cmd/owift/fmt_cmd.go`, `internal/lsp/`):**
+  - `owift fmt [--check | --stdout] [paths...]` CLI 명령 추가 (단일 파일·디렉터리 재귀 포매팅, CI용 `--check` 모드, `--stdout` 미리보기)
+  - 4칸 들여쓰기, `switch` `case`/`default` 정렬, 연산자·제네릭 `<T, U>`·공개 접미사 `*`·단항 `-`/`!`/`&`·`import` 세미콜론 생략 정규화, 주석 및 `@objc { ... }` 블록 원형 보존, 멱등성(`Format(Format(x)) == Format(x)`) 보장
+  - `owift lsp`에 `textDocument/formatting` 연동 및 VS Code 확장 `Format Document` 지원 추가
+  - 단위 테스트(`TestFormatCanonicalAndIdempotent`) 통과 확인.
 
-### 10. 연관값 `enum` (Tagged Union)
-- **목표:** `enum Result { case ok(i64); case err(String); }`를 태그드 C `struct` + `union`(또는 ARC 안전 struct)으로 지원하고 `switch` 패턴 매칭과 결합.
+### 10. 연관값 `enum` (Tagged Union) — ✅ 완료
+- **구현 내역:**
+  - `internal/ast/ast.go`, `internal/parser/parser.go`: `EnumCase.Payload`, `EnumDecl.HasAssociatedValues()`, `EnumPatternExpr` AST 및 `case ok(i64);`, `case .ok(let v):`, `case Result.err(let msg):`, `case .rect(let w, let h):`, `case .err(_):` 패턴 파싱 추가
+  - `internal/analyzer/checker.go`, `internal/analyzer/types.go`: 연관값 생성자 인자 개수/타입 검사, `switch` 바인딩 변수 타입 추론 및 완전성(Exhaustiveness) 검사 연동, ARC 페이로드 포함 시 POD `object`/`@noarc` 자동 차단(순수 POD 페이로드 `enum`은 `@noarc` 허용)
+  - `internal/codegen/objc_gen.go`: 순수 POD `enum`은 0-overhead 태그드 C `struct`+`union`, ARC 페이로드 `enum`은 `__strong` 필드를 갖춘 ARC 안전 태그드 `struct` + `static inline` 생성자 및 `switch (tmp.tag)` 패턴 바인딩 코드 생성
+  - 단위 테스트(`TestAnalyzerTaggedEnumValidAndNegative`) 및 멀티모듈 E2E 테스트(`TestTaggedEnumEndToEnd`) 통과 확인.
 
 ---
 
@@ -87,9 +100,12 @@
 
 | 순서 | 항목 | 기대 효과 |
 | :---: | :--- | :--- |
-| **1** | **P0-1. 프론트엔드 타입 체커 강화** | `owift check` 신뢰도 급상승, Clang `[owift:internal-bug]` 제거 |
-| **2** | **P0-2. `switch` 문 + `enum` 완전성 검사** | 실전 제어 흐름/상태 머신 작성 생산성 향상 |
-| **3** | **P0-3. `owift test` 내장 테스트 러너** | Owift 자체 라이브러리(`libs/`)의 자동 회귀 테스트 기반 확보 |
-| **4** | **P1-5. `guard let`** | 옵셔널/에러 처리 코드의 중첩 대폭 감소 |
-| **5** | **P1-6. `libs/std` (json, fs, process)** | `@objc` 없이 실전 CLI/앱 개발 가능 범위 확대 |
-| **6** | **P2-8. `owift lsp`** | VS Code/에디터 실시간 진단·자동완성으로 DX 완성 |
+| **1** | **P0-1. 프론트엔드 타입 체커 강화** | ✅ 완료 — `owift check` 신뢰도 급상승, Clang `[owift:internal-bug]` 제거 |
+| **2** | **P0-2. `switch` 문 + `enum` 완전성 검사** | ✅ 완료 — 실전 제어 흐름/상태 머신 작성 생산성 향상 |
+| **3** | **P0-3. `owift test` 내장 테스트 러너** | ✅ 완료 — Owift 자체 라이브러리(`libs/`)의 자동 회귀 테스트 기반 확보 |
+| **4** | **P1-5 (1단계). `guard let` / `guard cond`** | ✅ 완료 — 옵셔널/조건 조기 탈출로 코드 중첩 대폭 감소 |
+| **5** | **P1-7 + P1-6 (`import` 규칙 반영 + `libs/std` 자동 해석)** | ✅ 완료 — `@objc` 없이 `std.json`, `std.fs`, `std.path`, `std.regex`, `std.process`, `std.http` 활용 |
+| **6** | **P1-4. 사용자 정의 제네릭 (POD `object`, `@noarc func` 단형화)** | ✅ 완료 — 0-overhead 자료구조/DSP 제네릭 지원 (P1 완료!) |
+| **7** | **P2-8. `owift lsp`** | ✅ 완료 — 실시간 진단·Quick Fix·Hover·Definition·Completion + VS Code 연동 |
+| **8** | **P2-10. 연관값 `enum` (Tagged Union)** | ✅ 완료 — POD `struct`+`union` / ARC 안전 `struct` + `switch` 패턴 바인딩 |
+| **9** | **P2-9. 코드 포매터 (`owift fmt`)** | ✅ 완료 — 4칸 표준 포매팅(`--check`/`--stdout`) + LSP/VS Code 문서 포매팅 연동 |

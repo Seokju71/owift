@@ -1,7 +1,7 @@
 # Owift Language Specification & AI Programming Reference (`owift-SPEC.md`)
 
 > **Target Audience:** AI coding agents and developers writing production Owift (`.ow`) programs.  
-> **Scope:** Complete, implementation-verified specification of Owift (v0.2.5 + `f32` contextual literal inference, `inout`/`&`, `@cSlice<T>`, `switch`/`enum` exhaustiveness, frontend static type checker, and `owift test`).  
+> **Scope:** Complete, implementation-verified specification of Owift (v0.2.5+ with `f32` contextual literal inference, `inout`/`&`, `@cSlice<T>`, `switch`/`enum` exhaustiveness, associated-value `enum` tagged unions, `guard let`/`guard cond`, user-defined POD `object<T>` & `func<T>` monomorphization, auto-resolved `std.*` library, frontend static type checker, `owift test`, `owift fmt`, and `owift lsp`).  
 > **Compilation Target:** Objective-C (`.h`/`.m`) + C hybrid compiled with Apple Clang (`/usr/bin/clang`, `-fobjc-arc`, `macos_min = "10.9"`+).
 
 ---
@@ -12,7 +12,7 @@ Violating any rule below causes an immediate compile error. Never assume Swift, 
 
 | Forbidden | Required Owift Syntax | Reason |
 | :--- | :--- | :--- |
-| `let x = 1` | `let x = 1;` | Every non-block statement requires `;`. |
+| `let x = 1` | `let x = 1;` | Every non-block statement requires `;` (except `import`, where `;` is optional). |
 | `if a { ... };`, `defer { ... };`, `@objc { ... };` | No `;` after block statements; no empty `;;` | Trailing `;` after block statements and empty `;` are syntax errors. |
 | `a & b`, `a \| b`, `a ^ b`, `~a`, `a << 2`, `a >> 1` | `a bitand b`, `a bitor b`, `a xor b`, `bitnot a`, `a shl 2`, `a shr 1` | C bitwise operators are banned outside `@objc { ... }`. Unary `&var` is ONLY for `inout` arguments. |
 | `let x*: i32 = 0;`, `foo*()` | `func foo*() -> i32 { ... }` | Export suffix `*` is only allowed immediately (no space) after top-level or direct type-member declaration names. |
@@ -41,13 +41,15 @@ owift check [file.ow]                     # Fast parse + semantic/safety check (
 owift build [--debug | --release] [--app] [--verbose] [file.ow]
 owift run   [--debug | --release] [--verbose] [file.ow] [-- <prog_args...>]
 owift test  [--verbose] [path]            # Run *_test.ow tests with assert/assertEq
+owift fmt   [--check | --stdout] [paths...] # Format .ow files (4-space canonical style)
+owift lsp                                 # Start LSP 3.17 server over stdio (VS Code / Neovim)
 owift clean                               # Remove .owift-build/, ./<name>, ./<App>.app
 owift install [--dir <path>]              # Install owift binary and libs/ to ~/.owift (or OWIFT_HOME)
 owift version                             # Print version, Clang path, macOS SDK
 owift --rebuild-cache                     # Rebuild Cocoa .bridgesupport cache
 ```
 - **Single-file mode:** Pass a `.ow` file directly (`owift run hello.ow`, `owift check hello.ow`, `owift test foo_test.ow`) without needing `owift.toml`.
-- **Project mode:** Run from a directory containing `owift.toml`. All non-test `.ow` files under `src/` and `[dependencies]` are compiled together. `owift test` additionally discovers `*_test.ow` files and executes all zero-arg `func test...() -> Void` functions.
+- **Project mode:** Run from a directory containing `owift.toml`. All non-test `.ow` files under `src/` and `[dependencies]` are compiled together. `owift test` additionally discovers `*_test.ow` files and executes all zero-arg `func test...() -> void` functions.
 - **Compiler:** Prefers Apple Clang (`/usr/bin/clang`); override via `OWIFT_CLANG`.
 - **Build outputs:** `owift run` builds inside `.owift-build/`; `owift build` places the final binary at `./<package.name>`; `owift build --app` creates `./<bundle.name>.app`.
 
@@ -90,7 +92,7 @@ identifier = "com.owift.myapp"
 - Booleans & nil: `true`, `false`, `nil`.
 
 ### 3.2 Hard Keywords
-`func`, `let`, `var`, `class`, `object`, `protocol`, `enum`, `case`, `switch`, `default`, `mutating`, `inout`, `override`, `defer`, `extern`, `as`, `in`, `if`, `else`, `for`, `while`, `return`, `break`, `continue`, `nil`, `true`, `false`, `self`, `Self`, `super`, `weak`, `unowned`, `import`, `bitand`, `bitor`, `xor`, `bitnot`, `shl`, `shr`.
+`func`, `let`, `var`, `class`, `object`, `protocol`, `enum`, `case`, `switch`, `default`, `guard`, `mutating`, `inout`, `override`, `defer`, `extern`, `as`, `in`, `if`, `else`, `for`, `while`, `return`, `break`, `continue`, `nil`, `true`, `false`, `self`, `Self`, `super`, `weak`, `unowned`, `import`, `bitand`, `bitor`, `xor`, `bitnot`, `shl`, `shr`.
 
 ### 3.3 `@` Directives
 - `@objc { ... }`: Raw Objective-C/C block (6-state scanner safely ignores braces inside comments/strings/chars; supports `${var}` substitution).
@@ -112,7 +114,10 @@ identifier = "com.owift.myapp"
   ```owift
   import math_util
   import audio.dsp as dsp
+  import std.json
   ```
+  - Semicolon after `import` is optional (`import a.b` and `import a.b;` are both valid; omitting `;` is the canonical style).
+  - **Automatic `std.*` resolution:** `import std.json`, `import std.fs`, `import std.path`, `import std.regex`, `import std.process`, `import std.http` are automatically resolved from `libs/core/std/src/` (via `$OWIFT_HOME/libs`, `<exe>/../libs`, `~/.owift/libs`, or `./libs`) in both single-file and project modes without declaring `[dependencies]` in `owift.toml`.
   - Circular imports are rejected via DAG check.
   - Aliases are module-only, file-scoped, >= 2 chars, and cannot be shadowed by local/module symbols.
   - Member resolution priority for `X.Y`: `1. Module/Alias` → `2. Type` → `3. Variable`.
@@ -132,7 +137,7 @@ identifier = "com.owift.myapp"
 | `f32` / `f64` | `float` / `double` | `float` / `double` | `%f` |
 | `bool` | - | `BOOL` (`YES` / `NO`) | `%@` (`YES` / `NO`) |
 | `String` | - | `NSString *` | `%@` |
-| `Void` | - | `void` | - |
+| `void` | `Void` | `void` | - |
 | `[T]` | - | `NSArray *` / `NSMutableArray *` (if `var`) | `%@` |
 | `Dict<K, V>` | - | `NSDictionary *` / `NSMutableDictionary *` (if `var`) | `%@` |
 | `(T0, T1, ...)` | - | `_ow_tuple_<Sanitized>` C `struct` | - |
@@ -187,11 +192,11 @@ let (q, ok) = divide(10, 2);
 let first = divide(10, 2)._0;
 ```
 - Tuples compile to native C `struct`s (`_ow_tuple_*`), even when containing ARC objects (`__strong` fields).
-- External parameter labels are supported (`func resize*(withWidth w: i32, height h: i32) -> Void`).
+- External parameter labels are supported (`func resize*(withWidth w: i32, height h: i32) -> void`).
 
 ### 7.2 `inout` Parameters & `&` Pass-by-Pointer
 ```owift
-@noarc func bump*(acc: inout f32, delta: f32) -> Void {
+@noarc func bump*(acc: inout f32, delta: f32) -> void {
     acc += delta;
 }
 
@@ -218,7 +223,7 @@ let out = process(&st, 1.0);
 ### 7.3 Closures
 ```owift
 let add = (x: i64, y: i64) -> i64 { x + y };       // Single-expression implicit return
-let cb = ([weak self] v: i32) -> Void {
+let cb = ([weak self] v: i32) -> void {
     print("v=${v}");
 };
 ```
@@ -255,9 +260,23 @@ defer {
     print("runs on scope exit in LIFO order");
 }
 ```
+- **`guard` early exit (`guard let` / `guard cond`):**
+  ```owift
+  func unwrapPositive(x: i64?) -> i64 {
+      guard let v = x else {
+          return -1;
+      }
+      guard v > 0 else {
+          return 0;
+      }
+      return v;
+  }
+  ```
+  - The `else` block **must** exit the enclosing scope (`return`, `break`, or `continue`); falling through is a static compile error.
+  - Variables bound via `guard let v = opt else { ... }` are in scope for all subsequent statements in the enclosing block (not inside the `else` block).
 - **`switch` rules:**
-  - Supports integers, `enum` (with `.case` shorthand or `Enum.case`), `bool`, and `String`.
-  - **No implicit fallthrough:** each `case` is isolated in its own scope and automatically terminates (use `case .a, .b:` to match multiple patterns).
+  - Supports integers, `enum` (with `.case` shorthand, `Enum.case`, or associated-value binding `case .ok(let v):` / `case .err(_):`), `bool`, and `String`.
+  - **No implicit fallthrough:** each `case` is isolated in its own scope and automatically terminates (use `case .a, .b:` to match multiple unit patterns).
   - **Enum exhaustiveness:** switching on an `enum` without `default:` requires all cases to be covered (checked statically by `owift check`).
 - `defer` is forbidden inside `@noarc` functions.
 
@@ -275,7 +294,7 @@ object Vec2* {
         return self.x * self.x + self.y * self.y;
     }
 
-    mutating func translate*(dx: f64, dy: f64) -> Void {
+    mutating func translate*(dx: f64, dy: f64) -> void {
         self.x += dx;
         self.y += dy;
     }
@@ -287,36 +306,62 @@ object Vec2* {
 - Strictly POD: ARC fields (`String`, `[T]`, `Dict`, `class`) and ARC calls are rejected at compile time by the analyzer; no inheritance, no protocol conformance.
 - **Copy semantics:** Nested pure POD `object` fields are copied by value (full struct copy). However, if an `object` contains raw pointer/view fields (`@cPtr`, `@cPtr<T>`, `@cSlice<T>`), copying the `object` copies only the pointer address (the backing memory is shared).
 
-### 8.2 `class`, `protocol` & `enum`
+### 8.1.1 User-Defined Generics (`object<T>` & `func<T>` Monomorphization)
+```owift
+object Pair*<T, U> {
+    var first*: T;
+    var second*: U;
+
+    func getFirst*() -> T {
+        return self.first;
+    }
+}
+
+@noarc func swap*<T>(a: inout T, b: inout T) -> void {
+    let tmp: T = a;
+    a = b;
+    b = tmp;
+}
+
+var x: i64 = 1;
+var y: i64 = 2;
+swap<i64>(&x, &y);                  // Explicit type argument
+swap(&x, &y);                       // Type argument inferred from arguments
+let p = Pair<i64, f32>(first: x, second: 1.5);
+let nested: Box<Pair<i64, f32>> = Box<Pair<i64, f32>>(value: p);
+```
+- **Monomorphization:** Concrete instantiations compile to zero-overhead C structs and `static inline` functions (`_ow_<mod>_Pair_i64_f32`, `_ow_<mod>_swap_i64`) with `#ifndef _OW_MONO_...` header guards.
+- **Constraints:**
+  - Generic `class<T>` is **not supported** (use POD `object<T>` or generic `func<T>`).
+  - Type arguments to POD `object<T>` and `@noarc func<T>` must be non-ARC POD types (`Box<String>` is a compile error; regular non-`@noarc` `func identity<T>(v: T) -> T` accepts ARC types such as `String`).
+  - Export `*` attaches directly to the name before `<T>` (`object Box*<T>`, `func swap*<T>`).
+
+### 8.2 `class`, `protocol` & `enum` (Including Associated-Value Tagged Unions)
 ```owift
 enum Mode* : i32 {
     case idle = 0;
     case running = 1;
 }
 
-protocol Renderable* : NSObject {
-    func render*(frames: i32) -> Void;
+enum Result* {
+    case ok(i64);
+    case err(String);
 }
 
-class AppDelegate* : NSObject, NSApplicationDelegate, Renderable {
-    weak var owner: NSObject?;
-
-    override func applicationDidFinishLaunching(notification: NSNotification) -> Void {
-        // ...
-    }
-
-    func render*(frames: i32) -> Void {
-        // ...
-    }
-
-    deinit {
-        return;
-    }
+enum Shape* {
+    case point;
+    case circle(f64);
+    case rect(f64, f64);
 }
 ```
 - `class`: single inheritance + multiple protocols, ARC reference semantics, `weak`/`unowned` properties, mandatory `override` on superclass overrides, `deinit`.
 - `protocol`: explicit conformance checking for user-defined protocols; no implicit `<NSObject>`.
-- `enum`: maps 1:1 to `NS_ENUM`.
+- **Plain `enum`:** maps 1:1 to `NS_ENUM`.
+- **Associated-value `enum` (Tagged Union):**
+  - Pure POD payload enums (like `Shape`) compile to a zero-overhead C `struct { Tag tag; union { ... } data; }` and are allowed inside `@noarc` functions and POD `object`s.
+  - ARC-containing payload enums (like `Result`) compile to an ARC-safe C `struct { Tag tag; struct { ... __strong ... } data; }` and are rejected inside `@noarc` / POD `object`.
+  - Construct values with `Result.ok(42)`, `Shape.rect(3.0, 4.0)`, or `Shape.point` (unit case); destructure exhaustively in `switch` via `case .ok(let v):`, `case Result.err(let msg):`, `case .err(_):`.
+  - An enum cannot combine a raw type (`: i64`) with associated values.
 
 ---
 
@@ -336,7 +381,7 @@ extern "C" func tanhf(x: f32) -> f32;
 
 ### 9.2 `@cSlice<T>` (Zero-Overhead C Buffer View)
 ```owift
-@noarc func process_block*(state: inout FilterState, var buf: @cSlice<f32>) -> Void {
+@noarc func process_block*(state: inout FilterState, var buf: @cSlice<f32>) -> void {
     for i in 0..<buf.count {
         let x: f32 = buf[i];
         buf[i] = x * state.a0 + 0.25;
@@ -359,7 +404,7 @@ extern "C" func tanhf(x: f32) -> f32;
 
 ### 9.3 `@objc { ... }` Raw Escape Hatch
 ```owift
-func dispatch_audio(raw: @cPtr, n: i64) -> Void {
+func dispatch_audio(raw: @cPtr, n: i64) -> void {
     @objc {
         // Native C/Obj-C syntax (including &, |, <<, Cocoa selectors)
         NSLog(@"frames=%lld", (long long)${n});
@@ -380,10 +425,10 @@ func dispatch_audio(raw: @cPtr, n: i64) -> Void {
   - `fileExists(path: String) -> bool`
 - **Math & Time (`@noarc`-safe, pure C):**
   - `min(a, b)`, `max(a, b)`, `abs(x)`, `clamp(x, lo, hi)`
-  - `nowMs() -> i64` (monotonic ms), `sleepMs(ms: i64) -> Void`
+  - `nowMs() -> i64` (monotonic ms), `sleepMs(ms: i64) -> void`
 - **Assertions & Testing:**
-  - `assert(cond: bool [, msg: String]) -> Void`
-  - `assertEq(actual, expected [, msg: String]) -> Void`
+  - `assert(cond: bool [, msg: String]) -> void`
+  - `assertEq(actual, expected [, msg: String]) -> void`
   - Under `owift test`, failed assertions record `FAIL <file>:<line>: <msg>` and mark the test failed while continuing subsequent tests; outside `owift test`, they print to `stderr` and `abort()`.
 
 ### 10.2 `String` Operators & Methods
@@ -396,12 +441,27 @@ func dispatch_audio(raw: @cPtr, n: i64) -> Void {
 - **Dict `Dict<K, V>`:** `count`, `isEmpty()`, `has(k)`, `keys()`, `values()`; mutating (requires `var`): `remove(k)`, `clear()`, `dict[k] = v`.
 - Out-of-bounds/nil accesses are bounds-checked and return safe defaults (`0`/`nil`) rather than crashing.
 
+### 10.4 Standard Library (`std.*`, Auto-Resolved)
+No `owift.toml` dependency entry is required; import directly in single files or projects:
+
+| Module | Key Exports | Foundation Backing |
+| :--- | :--- | :--- |
+| `std.path` | `join`, `base`, `dir`, `ext`, `stem`, `clean`, `isAbs` | `NSString` path APIs |
+| `std.fs` | `exists`, `isDir`, `isFile`, `readText`, `writeText`, `mkdir`, `remove`, `move`, `copy`, `listDir`, `cwd`, `env` | `NSFileManager`, `NSProcessInfo` |
+| `std.json` | `JsonValue`, `parse`, `stringify`, `parseDict`, `stringifyDict`, `fromString`/`fromInt`/`fromFloat`/`fromBool`, `emptyObject`/`emptyArray`, `set`, `push` | `NSJSONSerialization` |
+| `std.regex` | `Regex`, `RegexMatch`, `compile`, `isMatch`, `find`, `findAll`, `replaceAll` | `NSRegularExpression` |
+| `std.process` | `ProcessResult`, `run`, `runShell`, `pid`, `processArgs` | `NSTask`, `NSProcessInfo` |
+| `std.http` | `HttpResponse`, `request`, `get`, `post` | `NSURLSession` (macOS 10.9+) |
+
 ---
 
-## 11. Cocoa Bridge, Static Type Checker & Diagnostics
+## 11. Cocoa Bridge, Tooling (`owift lsp`, `owift fmt`) & Diagnostics
+
+- **Language Server (`owift lsp`):** Standard LSP 3.17 JSON-RPC 2.0 server over stdio supporting real-time diagnostics on unsaved buffers, Quick Fixes (trailing `;`, C bitwise ops, missing `override`, `[:]`), Hover, Go to Definition, context-aware Completion (modules, generics, `std.*`, Cocoa bridge), and Document Formatting. Integrated into `editors/vscode-owift/` (`owift.enableLSP`).
+- **Code Formatter (`owift fmt`):** Idempotent 4-space canonical formatter (`owift fmt [--check | --stdout] [paths...]`) preserving comments and `@objc { ... }` blocks, and wired to LSP `textDocument/formatting`.
 
 - **Frontend Static Type Checker (`owift check`):**
-  - Enforces `let`/`var` initialization & assignment types, `return` type matching (and missing `return` paths on non-`Void` functions/closures), `bool` conditions on `if`/`while`, call arity & argument types, non-optional `nil` / un-unwrapped `T?` rejection, unary/binary operator operand types, undefined identifier/function checks, and `enum` `switch` exhaustiveness.
+  - Enforces `let`/`var` initialization & assignment types, `return` type matching (and missing `return` paths on non-`void` functions/closures), `bool` conditions on `if`/`while`, call arity & argument types, non-optional `nil` / un-unwrapped `T?` rejection, unary/binary operator operand types, undefined identifier/function checks, and `enum` `switch` exhaustiveness.
   - Preserves contextual literal inference (`let f: f32 = 4 / 3;`, `let m: Mode = .idle;`) and gradual typing for unbridged Cocoa APIs.
 - **Cocoa Bridge:** Classes/methods registered in `.bridgesupport` / `internal/bridge/builtins.go` (e.g. `NSApplication.sharedApplication()`, `NSWindow(...)`, `NSButton(...)`, `NSTextField(...)`, `win.setTitle(...)`, `@sel(onClick:)`) can be called directly in pure Owift syntax. Unbridged APIs can be wrapped in `@objc { ... }`.
 - **Diagnostic Origin Tags:** Clang errors are mapped back to `.ow` positions via in-memory Source Map (no `#line` directives) and tagged as:

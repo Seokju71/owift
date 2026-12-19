@@ -15,7 +15,7 @@ func TestCodegenManglingTupleInterpDeferBitwiseAndSourceMap(t *testing.T) {
 import audio.dsp as dsp
 
 protocol Renderable* {
-    func render*(frames: i32) -> Void;
+    func render*(frames: i32) -> void;
 }
 
 func load_pair*(a: i64, b: ui64) -> (String?, NSError?) {
@@ -119,11 +119,11 @@ func apply*(fn: (i64) -> i64, x: i64) -> i64 {
     return fn(x);
 }
 
-func sort_mut*(var arr: [i64]) -> Void {
+func sort_mut*(var arr: [i64]) -> void {
     arr[0] = 99;
 }
 
-func demo*() -> Void {
+func demo*() -> void {
     var nums: [i64] = [3, 1, 2];
     nums.append(4);
     nums[0] = nums[1] + 5;
@@ -197,7 +197,7 @@ func pair() -> (f32, f64) {
     return (0.25, 0.25);
 }
 
-func main() -> Void {
+func main() -> void {
     let b1: f32 = calc(0.1);
     let a0: f32 = 1.0 - b1;
     var z: f32 = -0.5;
@@ -250,12 +250,12 @@ func TestCodegenInoutPointerAndForwarding(t *testing.T) {
 object FilterState {
     var a0: f32;
     var z1: f32;
-    mutating func reset() -> Void {
+    mutating func reset() -> void {
         self.z1 = 0.0;
     }
 }
 
-@noarc func bump(acc: inout f32, delta: f32) -> Void {
+@noarc func bump(acc: inout f32, delta: f32) -> void {
     acc += delta;
 }
 
@@ -269,7 +269,7 @@ object FilterState {
     return step(&state, x);
 }
 
-func main() -> Void {
+func main() -> void {
     var st = FilterState(a0: 0.5, z1: 0.0);
     var acc: f32 = 1.0;
     bump(&acc, 0.25);
@@ -314,7 +314,7 @@ object FilterState* {
     var z1: f32;
 }
 
-@noarc func process_block*(state: inout FilterState, var buf: @cSlice<f32>) -> Void {
+@noarc func process_block*(state: inout FilterState, var buf: @cSlice<f32>) -> void {
     for i in 0..<buf.count {
         let x: f32 = buf[i];
         buf[i] = x * state.a0 + 0.25;
@@ -359,7 +359,7 @@ object FilterState* {
 
 func TestCodegenTypedCPtrExternAndIndexing(t *testing.T) {
 	src := `
-extern "C" func vdsp_scale(buf: @cPtr<f32>, n: i64, gain: f32) -> Void;
+extern "C" func vdsp_scale(buf: @cPtr<f32>, n: i64, gain: f32) -> void;
 
 @noarc func scale_raw*(var p: @cPtr<f32>, n: i64) -> @cSlice<f32> {
     vdsp_scale(p, n, 0.5);
@@ -404,7 +404,7 @@ func half(x: f64) -> f64 {
     return x / 2;
 }
 
-func main() -> Void {
+func main() -> void {
     let b: f64 = 4 / 3;
     let c: f32 = 4 / 3;
     let i = 4 / 3;

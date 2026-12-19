@@ -38,18 +38,18 @@ func greet*(name: String) -> String {
 }
 `
 	mainOw := `import math
-func main() -> Void {
+func main() -> void {
     print(math.greet("World"));
 }
 `
 	mathTestOw := `import math
 
-func test_add() -> Void {
+func test_add() -> void {
     assert(math.add(2, 3) == 5);
     assertEq(math.add(-1, 1), 0, "sum should be zero");
 }
 
-func test_greet() -> Void {
+func test_greet() -> void {
     assertEq(math.greet("Owift"), "Hello, Owift");
 }
 `
@@ -91,11 +91,11 @@ func test_greet() -> Void {
 	// 2. Single-file failing test must report failure location and exit non-zero
 	failFile := filepath.Join(t.TempDir(), "fail_test.ow")
 	failSrc := `
-func test_ok() -> Void {
+func test_ok() -> void {
     assert(true);
 }
 
-func test_broken() -> Void {
+func test_broken() -> void {
     assertEq(1 + 1, 3, "math broke");
 }
 `

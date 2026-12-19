@@ -1,0 +1,9 @@
+# Owift Standard Library Package (macOS 10.9+ Baseline)
+[package]
+name = "std"
+entry = "src/path.ow"
+
+[build]
+macos_min = "10.9"
+arch = "x86_64"
+frameworks = ["Foundation"]
