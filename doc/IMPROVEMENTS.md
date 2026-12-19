@@ -153,6 +153,19 @@
 - 도그푸딩 중 컴파일러 수정: `ThrowsNSError` 자동 튜플 래핑(`emit_bridge.go`), `bridgeReturnType` `[T]`/`T?` 파싱, `String`→`NSString` 메서드 체인, 클래스 `var` 컬렉션 프로퍼티 가변 타입(`NSMutable*`), `String` 순서 비교(`<`, `<=`, `>`, `>=`)
 - [owift-SPEC.md](owift-SPEC.md) 및 [LanguageCompletenessPlan.md](../LanguageCompletenessPlan.md) 동기화 완료
 
+### 17. `@cArray<T, N>`, `std.cf` 및 `libs/core/` 래퍼 리팩터링 — ✅ 완료
+- **`@cArray<T, N>` (고정 크기 C 스택 버퍼):** `token.go`, `ast.go`, `parser.go`, `analyzer/`, `codegen/`에 추가 (`typedef struct { T data[N]; }`, 기본 `{ 0 }` 초기화, `.count`/`.ptr`/`.asCStr()`, `buf[i]`, ARC 요소 금지)
+- **`std.cf` (CoreFoundation 안전 브릿지 & RAII):** [cf.ow](../libs/core/std/src/cf.ow) 신규 추가 (`CFHandle` `deinit`/`dispose()`/`take()`, `wrapOwned`, `release`, `borrowString`, `takeString`, `takeDict`, `readI32`/`readI64`/`readF64`/`readBool`) 및 LSP 자동완성(`import std.cf`) 추가
+- **브릿지/코드젠 보강:** `NSString.stringWithUTF8String:`, `NSOpenPanel`/`NSSavePanel.setTitle:`, `NSURL.path`, nullable 브릿지 반환 타입(`OptionalType` 변환), 비제네릭 `@cPtr`/`@cStr` nullable 처리, 클래스 `@cPtr?` `assign` 속성 수정
+- **`libs/core/` 래퍼 현대화 (단일 shim + `@cArray` + `std.cf` + 브릿지 직접 호출):**
+  - `cocoa_ui/src/dialog.ow` (`5→1`, `cocoa_ui` 전체 `37→17`)
+  - `owift_io/src/iokit.ow` (`4→1`)
+  - `owift_sec/src/keychain.ow` (`5→2`)
+  - `owift_gfx/src/canvas.ow` (`7→2`, `std.cf.CFHandle` 적용) & `image.ow` (단일 shim 격리)
+  - `owift_metal/src/compute.ow` (단일 shim 격리)
+  - `owift_net/src/posix_tcp.ow` (`8→2`, `@cArray<i8, 4096>` 적용)
+  - `owift_audio/src/midi.ow` (`4→2`, `std.cf.takeString` 적용)
+
 ---
 
 ## P5 — v1.0 마감 로드맵 (📋 예정)

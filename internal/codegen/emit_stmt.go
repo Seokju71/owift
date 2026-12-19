@@ -132,6 +132,8 @@ func (g *Generator) emitStmt(w *lineWriter, mod *analyzer.ModuleInfo, stmt ast.S
 				}
 			}
 			w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s%s%s = %s;", indent, qual, declStr, initCode))
+		} else if _, isCArray := inferredType.(*ast.CArrayType); isCArray {
+			w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s%s%s = { 0 };", indent, qual, declStr))
 		} else {
 			w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s%s%s;", indent, qual, declStr))
 		}
@@ -160,6 +162,11 @@ func (g *Generator) emitStmt(w *lineWriter, mod *analyzer.ModuleInfo, stmt ast.S
 			if csT, isCSlice := objT.(*ast.CSliceType); isCSlice {
 				valCode := g.emitExprExpected(mod, s.Value, csT.Elem, localTypes)
 				w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s(%s).ptr[(%s)] %s %s;", indent, objCode, idxCode, s.Op.String(), valCode))
+				return
+			}
+			if caT, isCArray := objT.(*ast.CArrayType); isCArray {
+				valCode := g.emitExprExpected(mod, s.Value, caT.Elem, localTypes)
+				w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s(%s).data[(%s)] %s %s;", indent, objCode, idxCode, s.Op.String(), valCode))
 				return
 			}
 			if cpT, isCPtr := objT.(*ast.CPtrType); isCPtr {

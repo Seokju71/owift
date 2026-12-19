@@ -407,10 +407,17 @@ func (g *Generator) emitExprExpected(mod *analyzer.ModuleInfo, expr ast.Expr, ex
 			if _, isCSlice := objT.(*ast.CSliceType); isCSlice {
 				return fmt.Sprintf("((%s).len)", g.emitExpr(mod, e.Object, localTypes))
 			}
+			if ca, isCArray := objT.(*ast.CArrayType); isCArray {
+				return fmt.Sprintf("((int64_t)%d)", ca.Len)
+			}
 		}
 		if e.Member == "ptr" {
-			if _, isCSlice := g.inferExprType(mod, e.Object, localTypes).(*ast.CSliceType); isCSlice {
+			objT := g.inferExprType(mod, e.Object, localTypes)
+			if _, isCSlice := objT.(*ast.CSliceType); isCSlice {
 				return fmt.Sprintf("((%s).ptr)", g.emitExpr(mod, e.Object, localTypes))
+			}
+			if _, isCArray := objT.(*ast.CArrayType); isCArray {
+				return fmt.Sprintf("((%s).data)", g.emitExpr(mod, e.Object, localTypes))
 			}
 		}
 		if se, ok := e.Object.(*ast.SelfExpr); ok && !se.IsSuper && g.inMutatingObj {
@@ -621,6 +628,9 @@ func (g *Generator) emitExprExpected(mod *analyzer.ModuleInfo, expr ast.Expr, ex
 		objT := g.inferExprType(mod, e.Object, localTypes)
 		if _, isCSlice := objT.(*ast.CSliceType); isCSlice {
 			return fmt.Sprintf("((%s).ptr[(%s)])", g.emitExpr(mod, e.Object, localTypes), g.emitExpr(mod, e.Index, localTypes))
+		}
+		if _, isCArray := objT.(*ast.CArrayType); isCArray {
+			return fmt.Sprintf("((%s).data[(%s)])", g.emitExpr(mod, e.Object, localTypes), g.emitExpr(mod, e.Index, localTypes))
 		}
 		if _, isCPtr := objT.(*ast.CPtrType); isCPtr {
 			return fmt.Sprintf("((%s)[(%s)])", g.emitExpr(mod, e.Object, localTypes), g.emitExpr(mod, e.Index, localTypes))

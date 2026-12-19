@@ -247,6 +247,10 @@ func (g *Generator) emitClassInterface(w *lineWriter, mod *analyzer.ModuleInfo, 
 				attr = "copy"
 			} else if g.isValueType(mod, mm.Type) {
 				attr = "assign"
+			} else if opt, isOpt := mm.Type.(*ast.OptionalType); isOpt {
+				if g.isValueType(mod, opt.Inner) {
+					attr = "assign"
+				}
 			}
 			propDecl := g.cDecl(mod, mm.Type, SafeLocalIdent(mm.Name))
 			if !mm.IsLet {

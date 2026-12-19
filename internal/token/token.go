@@ -65,6 +65,7 @@ const (
 	AT_NOARC // @noarc
 	AT_CPTR   // @cPtr
 	AT_CSLICE // @cSlice
+	AT_CARRAY // @cArray
 	AT_CSTR   // @cStr
 	AT_CFN   // @cFn
 	AT_SEL       // @sel
@@ -271,6 +272,7 @@ var atKeywords = map[string]Kind{
 	"noarc": AT_NOARC,
 	"cPtr":   AT_CPTR,
 	"cSlice": AT_CSLICE,
+	"cArray": AT_CARRAY,
 	"cStr":   AT_CSTR,
 	"cFn":   AT_CFN,
 	"sel":       AT_SEL,

@@ -31,6 +31,7 @@ type Generator struct {
 	tupleDefs    *util.OrderedMap[string, *ast.TupleType]
 	optDefs      *util.OrderedMap[string, ast.TypeExpr]
 	csliceDefs   *util.OrderedMap[string, ast.TypeExpr]
+	carrayDefs   *util.OrderedMap[string, *ast.CArrayType]
 	deferCounter int
 	curRetCType   string
 	curRetType    ast.TypeExpr
@@ -131,6 +132,7 @@ func NewGenerator(sm *diagnostic.SourceMap, analysis *analyzer.Result) *Generato
 		tupleDefs:  util.NewOrderedMap[string, *ast.TupleType](),
 		optDefs:    util.NewOrderedMap[string, ast.TypeExpr](),
 		csliceDefs: util.NewOrderedMap[string, ast.TypeExpr](),
+		carrayDefs: util.NewOrderedMap[string, *ast.CArrayType](),
 	}
 }
 
@@ -177,6 +179,7 @@ func (g *Generator) GenerateModule(mod *analyzer.ModuleInfo, isEntry bool) *Gene
 	g.tupleDefs = util.NewOrderedMap[string, *ast.TupleType]()
 	g.optDefs = util.NewOrderedMap[string, ast.TypeExpr]()
 	g.csliceDefs = util.NewOrderedMap[string, ast.TypeExpr]()
+	g.carrayDefs = util.NewOrderedMap[string, *ast.CArrayType]()
 	g.deferCounter = 0
 
 	// Pre-scan module for tuple and value-optional types so typedefs are emitted in .h
@@ -264,6 +267,16 @@ func (g *Generator) GenerateModule(mod *analyzer.ModuleInfo, isEntry bool) *Gene
 		return true
 	})
 
+	// Emit fixed-size C stack array structs (guarded against multi-header redefinition)
+	g.carrayDefs.Range(func(name string, ca *ast.CArrayType) bool {
+		guard := "_OW_TYPE_" + name
+		h.writeln(fmt.Sprintf("#ifndef %s", guard))
+		h.writeln(fmt.Sprintf("#define %s", guard))
+		h.writeln(fmt.Sprintf("typedef struct { %s data[%d]; } %s;", g.cType(mod, ca.Elem), ca.Len, name))
+		h.writeln("#endif")
+		return true
+	})
+
 	// Emit tuple C structs (_0, _1, ... with __strong for ARC fields)
 	g.tupleDefs.Range(func(name string, tt *ast.TupleType) bool {
 		guard := "_OW_TYPE_" + name
@@ -277,7 +290,7 @@ func (g *Generator) GenerateModule(mod *analyzer.ModuleInfo, isEntry bool) *Gene
 		h.writeln("#endif")
 		return true
 	})
-	if g.optDefs.Len() > 0 || g.csliceDefs.Len() > 0 || g.tupleDefs.Len() > 0 {
+	if g.optDefs.Len() > 0 || g.csliceDefs.Len() > 0 || g.carrayDefs.Len() > 0 || g.tupleDefs.Len() > 0 {
 		h.writeln("")
 	}
 
@@ -396,6 +409,9 @@ func (g *Generator) collectSyntheticTypes(mod *analyzer.ModuleInfo) {
 		case *ast.CSliceType:
 			visitType(n.Elem)
 			g.csliceDefs.Set(analyzer.CSliceStructName(n.Elem, mod.Name), n.Elem)
+		case *ast.CArrayType:
+			visitType(n.Elem)
+			g.carrayDefs.Set(analyzer.CArrayStructName(n.Elem, n.Len, mod.Name), n)
 		case *ast.CPtrType:
 			visitType(n.Elem)
 		case *ast.DictType:
@@ -745,6 +761,9 @@ func (g *Generator) cType(mod *analyzer.ModuleInfo, t ast.TypeExpr) string {
 	case *ast.CSliceType:
 		return analyzer.CSliceStructName(n.Elem, mod.Name)
 
+	case *ast.CArrayType:
+		return analyzer.CArrayStructName(n.Elem, n.Len, mod.Name)
+
 	case *ast.CPtrType:
 		return g.cType(mod, n.Elem) + " *"
 
@@ -786,11 +805,17 @@ func (g *Generator) isTaggedOptional(mod *analyzer.ModuleInfo, inner ast.TypeExp
 	if _, isCPtr := inner.(*ast.CPtrType); isCPtr {
 		return false
 	}
+	if nt, isNamed := inner.(*ast.NamedType); isNamed && (nt.Name == "@cPtr" || nt.Name == "@cStr") {
+		return false
+	}
 	return g.isValueType(mod, inner)
 }
 
 func (g *Generator) isValueType(mod *analyzer.ModuleInfo, t ast.TypeExpr) bool {
 	if _, isCSlice := t.(*ast.CSliceType); isCSlice {
+		return true
+	}
+	if _, isCArray := t.(*ast.CArrayType); isCArray {
 		return true
 	}
 	if _, isCPtr := t.(*ast.CPtrType); isCPtr {
@@ -1236,10 +1261,16 @@ func (g *Generator) inferExprType(mod *analyzer.ModuleInfo, expr ast.Expr, local
 			if _, isCSlice := objT.(*ast.CSliceType); isCSlice {
 				return &ast.NamedType{Name: "i64"}
 			}
+			if _, isCArray := objT.(*ast.CArrayType); isCArray {
+				return &ast.NamedType{Name: "i64"}
+			}
 		}
 		if e.Member == "ptr" {
 			if cs, isCSlice := g.inferExprType(mod, e.Object, localTypes).(*ast.CSliceType); isCSlice {
 				return &ast.CPtrType{Pos: e.Pos, Elem: cs.Elem}
+			}
+			if ca, isCArray := g.inferExprType(mod, e.Object, localTypes).(*ast.CArrayType); isCArray {
+				return &ast.CPtrType{Pos: e.Pos, Elem: ca.Elem}
 			}
 		}
 		objT := g.inferExprType(mod, e.Object, localTypes)
@@ -1428,6 +1459,10 @@ func (g *Generator) inferExprType(mod *analyzer.ModuleInfo, expr ast.Expr, local
 						return &ast.NamedType{Name: "void"}
 					}
 				}
+			case *ast.CArrayType:
+				if cal.Member == "asCStr" {
+					return &ast.NamedType{Name: "@cStr"}
+				}
 			}
 			if objID, ok := cal.Object.(*ast.IdentExpr); ok && g.analysis != nil {
 				targetModName := objID.Name
@@ -1506,7 +1541,11 @@ func (g *Generator) inferExprType(mod *analyzer.ModuleInfo, expr ast.Expr, local
 						bridgeClass = "NSString"
 					}
 					if rc, err := g.Bridge.ResolveMethod(bridgeClass, cal.Member, argLabelsOf(e.Args), false); err == nil {
-						return &ast.NamedType{Name: rc.Method.ReturnType}
+						rt := rc.Method.ReturnType
+						if strings.HasSuffix(rt, "?") {
+							return &ast.OptionalType{Inner: &ast.NamedType{Name: strings.TrimSuffix(rt, "?")}}
+						}
+						return &ast.NamedType{Name: rt}
 					}
 				}
 			}

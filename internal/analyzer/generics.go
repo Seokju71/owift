@@ -401,6 +401,14 @@ func (c *Checker) checkTypeUse(mod *ModuleInfo, t ast.TypeExpr) {
 		c.checkTypeUse(mod, n.Elem)
 	case *ast.CSliceType:
 		c.checkTypeUse(mod, n.Elem)
+	case *ast.CArrayType:
+		if n.Len <= 0 {
+			c.diags.Errorf(n.Pos, "@cArray length must be a positive integer, got %d", n.Len)
+		}
+		if c.typeContainsARC(mod, n.Elem) {
+			c.diags.Errorf(n.Pos, "@cArray element type cannot contain ARC objects")
+		}
+		c.checkTypeUse(mod, n.Elem)
 	case *ast.CPtrType:
 		c.checkTypeUse(mod, n.Elem)
 	case *ast.DictType:

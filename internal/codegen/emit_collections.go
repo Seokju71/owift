@@ -167,6 +167,8 @@ func (g *Generator) indexedElemType(mod *analyzer.ModuleInfo, idx *ast.IndexExpr
 		return ct.Elem
 	case *ast.CSliceType:
 		return ct.Elem
+	case *ast.CArrayType:
+		return ct.Elem
 	case *ast.CPtrType:
 		return ct.Elem
 	case *ast.DictType:
@@ -376,6 +378,10 @@ func (g *Generator) emitCollectionMethodCall(mod *analyzer.ModuleInfo, obj ast.E
 					return fmt.Sprintf("[%s removeAllObjects]", recv), true
 				}
 			}
+		}
+	case *ast.CArrayType:
+		if method == "asCStr" && len(args) == 0 {
+			return fmt.Sprintf("((const char *)(%s).data)", recv), true
 		}
 	}
 	return "", false

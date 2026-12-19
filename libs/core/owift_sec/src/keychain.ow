@@ -1,126 +1,126 @@
 // owift_sec.keychain — Security.framework Keychain & CSPRNG wrapper
-// Hides CFDictionary key constants and __bridge casts behind simple String / (T?, NSError?) APIs.
+// Low-level CFDictionary / SecItem* C APIs are isolated in a single internal shim;
+// all public APIs are pure Owift returning `(T?, NSError?)`.
 
-func set*(service: String, account: String, value: String) -> (bool, NSError?) {
-    var ok: bool = false;
-    var outErr: NSError? = nil;
-    @objc {
-        NSData *data = [value dataUsingEncoding:NSUTF8StringEncoding];
+@objc {
+    int32_t _ow_sec_set_c(const char *service, const char *account, const char *value) {
+        if (!service || !account || !value) return -1;
+        NSString *nsSvc = [NSString stringWithUTF8String:service];
+        NSString *nsAcc = [NSString stringWithUTF8String:account];
+        NSData *data = [[NSString stringWithUTF8String:value] dataUsingEncoding:NSUTF8StringEncoding];
         NSDictionary *query = @{
             (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
-            (__bridge id)kSecAttrService: service,
-            (__bridge id)kSecAttrAccount: account
+            (__bridge id)kSecAttrService: nsSvc,
+            (__bridge id)kSecAttrAccount: nsAcc
         };
-        NSDictionary *attrs = @{
-            (__bridge id)kSecValueData: data
-        };
+        NSDictionary *attrs = @{ (__bridge id)kSecValueData: data };
         OSStatus st = SecItemUpdate((__bridge CFDictionaryRef)query, (__bridge CFDictionaryRef)attrs);
         if (st == errSecItemNotFound) {
             NSMutableDictionary *addQuery = [query mutableCopy];
             [addQuery setObject:data forKey:(__bridge id)kSecValueData];
             st = SecItemAdd((__bridge CFDictionaryRef)addQuery, NULL);
         }
-        if (st == errSecSuccess) {
-            ok = YES;
-        } else {
-            outErr = [NSError errorWithDomain:NSOSStatusErrorDomain
-                                         code:(NSInteger)st
-                                     userInfo:@{NSLocalizedDescriptionKey: @"Keychain set failed"}];
-        }
+        return (int32_t)st;
     }
-    return (ok, outErr);
-}
 
-func get*(service: String, account: String) -> (String?, NSError?) {
-    var ok: bool = false;
-    var outVal: String = "";
-    var outErr: NSError? = nil;
-    @objc {
+    int32_t _ow_sec_get_c(const char *service, const char *account, void *buf, int32_t cap) {
+        if (!service || !account || !buf || cap <= 0) return -1;
         NSDictionary *query = @{
             (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
-            (__bridge id)kSecAttrService: service,
-            (__bridge id)kSecAttrAccount: account,
+            (__bridge id)kSecAttrService: [NSString stringWithUTF8String:service],
+            (__bridge id)kSecAttrAccount: [NSString stringWithUTF8String:account],
             (__bridge id)kSecReturnData: @YES,
             (__bridge id)kSecMatchLimit: (__bridge id)kSecMatchLimitOne
         };
         CFTypeRef result = NULL;
         OSStatus st = SecItemCopyMatching((__bridge CFDictionaryRef)query, &result);
-        if (st == errSecSuccess && result != NULL) {
-            NSData *data = (__bridge_transfer NSData *)result;
-            NSString *s = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-            if (s != nil) {
-                outVal = s;
-                ok = YES;
-            } else {
-                outErr = [NSError errorWithDomain:@"owift.sec"
-                                             code:-1
-                                         userInfo:@{NSLocalizedDescriptionKey: @"Keychain item is not valid UTF-8"}];
-            }
-        } else {
-            outErr = [NSError errorWithDomain:NSOSStatusErrorDomain
-                                         code:(NSInteger)st
-                                     userInfo:@{NSLocalizedDescriptionKey: @"Keychain get failed"}];
+        if (st != errSecSuccess || result == NULL) return (int32_t)st;
+        NSData *data = (__bridge_transfer NSData *)result;
+        NSString *s = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+        if (s == nil) return -1;
+        const char *cs = [s UTF8String];
+        if (!cs) return -1;
+        strlcpy((char *)buf, cs, (size_t)cap);
+        return (int32_t)errSecSuccess;
+    }
+
+    int32_t _ow_sec_delete_c(const char *service, const char *account) {
+        if (!service || !account) return -1;
+        NSDictionary *query = @{
+            (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+            (__bridge id)kSecAttrService: [NSString stringWithUTF8String:service],
+            (__bridge id)kSecAttrAccount: [NSString stringWithUTF8String:account]
+        };
+        OSStatus st = SecItemDelete((__bridge CFDictionaryRef)query);
+        if (st == errSecSuccess || st == errSecItemNotFound) return 0;
+        return (int32_t)st;
+    }
+
+    int32_t _ow_sec_random_hex_c(int32_t numBytes, void *buf, int32_t cap) {
+        if (numBytes <= 0 || !buf || cap <= numBytes * 2) return -2;
+        NSMutableData *data = [NSMutableData dataWithLength:(NSUInteger)numBytes];
+        int rc = SecRandomCopyBytes(kSecRandomDefault, (size_t)numBytes, data.mutableBytes);
+        if (rc != errSecSuccess) return (int32_t)rc;
+        const uint8_t *bytes = (const uint8_t *)data.bytes;
+        char *out = (char *)buf;
+        static const char hex[] = "0123456789abcdef";
+        for (int32_t i = 0; i < numBytes; i++) {
+            out[i * 2] = hex[(bytes[i] >> 4) & 0xf];
+            out[i * 2 + 1] = hex[bytes[i] & 0xf];
         }
+        out[numBytes * 2] = '\0';
+        return 0;
     }
-    if ok {
-        return (outVal, nil);
+
+    static NSError *_ow_sec_err(NSString *domain, int32_t code, NSString *msg) {
+        return [NSError errorWithDomain:domain code:(NSInteger)code userInfo:@{NSLocalizedDescriptionKey: msg}];
     }
-    return (nil, outErr);
+}
+
+extern "C" func _ow_sec_set_c(service: @cStr, account: @cStr, value: @cStr) -> i32;
+extern "C" func _ow_sec_get_c(service: @cStr, account: @cStr, buf: @cPtr, cap: i32) -> i32;
+extern "C" func _ow_sec_delete_c(service: @cStr, account: @cStr) -> i32;
+extern "C" func _ow_sec_random_hex_c(numBytes: i32, buf: @cPtr, cap: i32) -> i32;
+
+func _make_err(code: i32, msg: String) -> NSError {
+    var outErr: NSError? = nil;
+    @objc { outErr = _ow_sec_err(@"owift.sec", code, msg); }
+    return outErr!;
+}
+
+func set*(service: String, account: String, value: String) -> (bool, NSError?) {
+    let st = _ow_sec_set_c(service.UTF8String(), account.UTF8String(), value.UTF8String());
+    if st == 0 {
+        return (true, nil);
+    }
+    return (false, _make_err(st, "Keychain set failed"));
+}
+
+func get*(service: String, account: String) -> (String?, NSError?) {
+    var buf: @cArray<i8, 4096>;
+    let st = _ow_sec_get_c(service.UTF8String(), account.UTF8String(), buf.ptr, buf.count as i32);
+    if st == 0 {
+        return (NSString.stringWithUTF8String(buf.asCStr()), nil);
+    }
+    return (nil, _make_err(st, "Keychain get failed"));
 }
 
 func remove*(service: String, account: String) -> (bool, NSError?) {
-    var ok: bool = false;
-    var outErr: NSError? = nil;
-    @objc {
-        NSDictionary *query = @{
-            (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
-            (__bridge id)kSecAttrService: service,
-            (__bridge id)kSecAttrAccount: account
-        };
-        OSStatus st = SecItemDelete((__bridge CFDictionaryRef)query);
-        if (st == errSecSuccess || st == errSecItemNotFound) {
-            ok = YES;
-        } else {
-            outErr = [NSError errorWithDomain:NSOSStatusErrorDomain
-                                         code:(NSInteger)st
-                                     userInfo:@{NSLocalizedDescriptionKey: @"Keychain delete failed"}];
-        }
+    let st = _ow_sec_delete_c(service.UTF8String(), account.UTF8String());
+    if st == 0 {
+        return (true, nil);
     }
-    return (ok, outErr);
+    return (false, _make_err(st, "Keychain delete failed"));
 }
 
 func random_hex*(numBytes: i32) -> (String?, NSError?) {
     if numBytes <= 0 {
-        var badErr: NSError? = nil;
-        @objc {
-            badErr = [NSError errorWithDomain:@"owift.sec"
-                                         code:-2
-                                     userInfo:@{NSLocalizedDescriptionKey: @"numBytes must be positive"}];
-        }
-        return (nil, badErr);
+        return (nil, _make_err(-2, "numBytes must be positive"));
     }
-    var ok: bool = false;
-    var outHex: String = "";
-    var outErr: NSError? = nil;
-    @objc {
-        NSMutableData *buf = [NSMutableData dataWithLength:(NSUInteger)numBytes];
-        int rc = SecRandomCopyBytes(kSecRandomDefault, (size_t)numBytes, buf.mutableBytes);
-        if (rc == errSecSuccess) {
-            const uint8_t *bytes = (const uint8_t *)buf.bytes;
-            NSMutableString *hex = [NSMutableString stringWithCapacity:(NSUInteger)(numBytes * 2)];
-            for (int32_t i = 0; i < numBytes; i++) {
-                [hex appendFormat:@"%02x", bytes[i]];
-            }
-            outHex = hex;
-            ok = YES;
-        } else {
-            outErr = [NSError errorWithDomain:NSOSStatusErrorDomain
-                                         code:(NSInteger)rc
-                                     userInfo:@{NSLocalizedDescriptionKey: @"SecRandomCopyBytes failed"}];
-        }
+    var buf: @cArray<i8, 1024>;
+    let st = _ow_sec_random_hex_c(numBytes, buf.ptr, buf.count as i32);
+    if st == 0 {
+        return (NSString.stringWithUTF8String(buf.asCStr()), nil);
     }
-    if ok {
-        return (outHex, nil);
-    }
-    return (nil, outErr);
+    return (nil, _make_err(st, "SecRandomCopyBytes failed"));
 }

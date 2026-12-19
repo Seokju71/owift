@@ -1307,6 +1307,8 @@ func (c *Checker) typeContainsARC(mod *ModuleInfo, t ast.TypeExpr) bool {
 		return true
 	case *ast.CSliceType:
 		return c.typeContainsARC(mod, n.Elem)
+	case *ast.CArrayType:
+		return c.typeContainsARC(mod, n.Elem)
 	case *ast.CPtrType:
 		return c.typeContainsARC(mod, n.Elem)
 	case *ast.OptionalType:
@@ -1541,6 +1543,8 @@ func SanitizeTypeName(t ast.TypeExpr, curMod string) string {
 		return "arr_" + SanitizeTypeName(n.Elem, curMod)
 	case *ast.CSliceType:
 		return "cslice_" + SanitizeTypeName(n.Elem, curMod)
+	case *ast.CArrayType:
+		return fmt.Sprintf("carray_%s_%d", SanitizeTypeName(n.Elem, curMod), n.Len)
 	case *ast.CPtrType:
 		return "cptr_" + SanitizeTypeName(n.Elem, curMod)
 	case *ast.DictType:
@@ -1578,4 +1582,9 @@ func OptStructName(inner ast.TypeExpr, curMod string) string {
 // CSliceStructName returns `_ow_cslice_<SanitizedType>` for non-owning C buffer views.
 func CSliceStructName(elem ast.TypeExpr, curMod string) string {
 	return "_ow_cslice_" + SanitizeTypeName(elem, curMod)
+}
+
+// CArrayStructName returns `_ow_carray_<SanitizedType>_<Len>` for fixed-size C stack buffers.
+func CArrayStructName(elem ast.TypeExpr, length int64, curMod string) string {
+	return fmt.Sprintf("_ow_carray_%s_%d", SanitizeTypeName(elem, curMod), length)
 }

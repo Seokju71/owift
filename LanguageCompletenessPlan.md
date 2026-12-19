@@ -33,13 +33,13 @@
 | 패키지 | 기준선 | 현재 | 주요 원인 / 비고 |
 | :--- | :---: | :---: | :--- |
 | `std` | **55개** (`json.ow` 27, `fs.ow` 12) | **9개** (`json` 0, `path` 0, `fs` 2, `process` 1, `http` 1, `regex` 5) | **84% 감소** — `json.ow` 순수 Owift 재귀 파서/직렬화기 전환, `path.ow`·`process.ow` 브릿지 직접 호출 완료 |
-| `cocoa_ui` | **37개** (`controls.ow` 20) | **21개** (`controls.ow` 4) | `controls.ow` `@available` 및 브릿지 직접 호출 전환 완료 (`app` 8, `compat` 4, `controls` 4, `dialog` 5, `layout` 0) |
-| `owift_net` | **19개** (`tcp.ow` 11, `posix_tcp.ow` 8) | **19개** | GCD / `Network.framework` / POSIX 소켓 C API |
-| `owift_gfx` | **13개** | **13개** | CoreGraphics / CoreImage CF 타입 및 수명 관리 |
-| `owift_audio` | **12개** | **12개** | AudioToolbox / CoreAudio / CoreMIDI C 콜백 |
-| `owift_metal` | **8개** | **8개** | Metal 디바이스/파이프라인/버퍼 API |
-| `owift_sec` | **5개** | **5개** | Security.framework `CFDictionary` 키/캐스팅 |
-| `owift_io` | **4개** | **4개** | IOKit 서비스/반복자 CF API |
+| `cocoa_ui` | **37개** (`controls.ow` 20) | **17개** (`controls` 4, `dialog` 1) | `controls.ow` `@available` 전환 + `dialog.ow` `NSOpenPanel`/`NSSavePanel`/`NSAlert` 순수 Owift화 완료 (`app` 8, `compat` 4, `controls` 4, `dialog` 1, `layout` 0) |
+| `owift_net` | **19개** (`tcp.ow` 11, `posix_tcp.ow` 8) | **13개** (`tcp` 11, `posix_tcp` 2) | `posix_tcp.ow` 단일 shim + `@cArray<i8, 4096>` 적용 (공개 API 순수 Owift화); `tcp.ow`는 GCD/`Network.framework` 유지 |
+| `owift_gfx` | **13개** | **8개 (`canvas` 2, `image` 6)** | `canvas.ow` `std.cf.CFHandle` + 단일 shim 적용(`7→2`, 공개 API 0개); `image.ow` CoreImage/ImageIO 로직 단일 shim으로 격리 |
+| `owift_audio` | **12개** | **10개** (`out` 7, `midi` 2, `devices` 1) | `midi.ow` `std.cf.takeString` + 단일 shim 적용(`4→2`, 공개 API 순수 Owift화); `out.ow` 실시간 트램폴린 유지 |
+| `owift_metal` | **8개** | **8개 (로직 단일 shim 격리)** | Metal 프로토콜/커맨드 파이프라인 로직을 상단 단일 shim으로 격리 (각 메서드는 1줄 호출) |
+| `owift_sec` | **5개** | **2개 (공개 API 0개)** | `SecItem*`/CSPRNG를 단일 shim으로 격리; 공개 API 4개 순수 Owift + `@cArray` 전환 완료 |
+| `owift_io` | **4개** | **1개 (단일 shim)** | `@cArray<T, N>` 스택 버퍼 도입으로 `_entry_name`/`_entry_str_prop` 포함 공개 API 4개 전부 순수 Owift + `defer` 전환 완료 |
 
 ---
 

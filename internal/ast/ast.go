@@ -273,6 +273,16 @@ type CSliceType struct {
 func (t *CSliceType) Span() token.Pos { return t.Pos }
 func (t *CSliceType) typeNode()       {}
 
+// CArrayType represents `@cArray<T, N>`, a fixed-size zero-initialized C stack buffer.
+type CArrayType struct {
+	Pos  token.Pos
+	Elem TypeExpr
+	Len  int64
+}
+
+func (t *CArrayType) Span() token.Pos { return t.Pos }
+func (t *CArrayType) typeNode()       {}
+
 type CPtrType struct {
 	Pos  token.Pos
 	Elem TypeExpr

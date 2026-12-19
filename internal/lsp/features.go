@@ -277,7 +277,8 @@ func (s *Server) handleCompletion(params TextDocumentPositionParams) CompletionL
 		for _, m := range []struct{ name, doc string }{
 			{"path", "Cross-module path manipulation (join, base, dir, ext, stem, clean, isAbs)"},
 			{"fs", "File system & environment helpers (exists, readText, writeText, mkdir, remove, listDir, env)"},
-			{"json", "NSJSONSerialization JSON parser & serializer (parse, stringify, JsonValue)"},
+			{"json", "Pure Owift JSON parser & serializer (JsonKind, JsonValue, parse, stringify)"},
+			{"cf", "Safe CoreFoundation bridge helpers & RAII handle (CFHandle, takeString, readI32, release)"},
 			{"regex", "NSRegularExpression wrapper (compile, isMatch, find, findAll, replaceAll)"},
 			{"process", "External process execution & stdout/stderr capture (run, runShell, pid)"},
 			{"http", "NSURLSession synchronous HTTP client (request, get, post, HttpResponse)"},

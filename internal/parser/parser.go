@@ -963,6 +963,23 @@ func (p *Parser) parsePrimaryType() ast.TypeExpr {
 		p.expect(token.GT)
 		return &ast.CSliceType{Pos: start.Pos, Elem: elem}
 
+	case token.AT_CARRAY:
+		start := p.advance()
+		p.expect(token.LT)
+		elem := p.parseType()
+		p.expect(token.COMMA)
+		lenTok, ok := p.expect(token.INT)
+		var arrLen int64
+		if ok {
+			for _, ch := range lenTok.Literal {
+				if ch >= '0' && ch <= '9' {
+					arrLen = arrLen*10 + int64(ch-'0')
+				}
+			}
+		}
+		p.expect(token.GT)
+		return &ast.CArrayType{Pos: start.Pos, Elem: elem, Len: arrLen}
+
 	case token.AT_CFN:
 		start := p.advance()
 		p.expect(token.LPAREN)

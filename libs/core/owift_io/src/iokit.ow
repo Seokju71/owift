@@ -1,71 +1,6 @@
 // owift_io.iokit — IOKit device/service enumeration wrapper (macOS 10.9+)
-// Encapsulates IOServiceGetMatchingServices, io_iterator_t, and IOObjectRelease.
-
-func list_serial_ports*() -> [String] {
-    var out: [String] = [];
-    @objc {
-        NSMutableArray<NSString *> *ports = [NSMutableArray array];
-        CFMutableDictionaryRef matching = IOServiceMatching("IOSerialBSDClient");
-        if (matching != NULL) {
-            io_iterator_t iter = 0;
-            kern_return_t kr = IOServiceGetMatchingServices(0, matching, &iter);
-            if (kr == KERN_SUCCESS) {
-                io_object_t svc;
-                while ((svc = IOIteratorNext(iter)) != 0) {
-                    CFTypeRef pathRef = IORegistryEntryCreateCFProperty(
-                        svc,
-                        CFSTR("IOCalloutDevice"),
-                        kCFAllocatorDefault,
-                        0
-                    );
-                    if (pathRef != NULL) {
-                        if (CFGetTypeID(pathRef) == CFStringGetTypeID()) {
-                            NSString *pathStr = (__bridge NSString *)pathRef;
-                            [ports addObject:pathStr];
-                        }
-                        CFRelease(pathRef);
-                    }
-                    IOObjectRelease(svc);
-                }
-                IOObjectRelease(iter);
-            }
-        }
-        out = ports;
-    }
-    return out;
-}
-
-func list_services*(className: String) -> [String] {
-    var out: [String] = [];
-    @objc {
-        NSMutableArray<NSString *> *names = [NSMutableArray array];
-        const char *cls = [className UTF8String];
-        if (cls != NULL) {
-            CFMutableDictionaryRef matching = IOServiceMatching(cls);
-            if (matching != NULL) {
-                io_iterator_t iter = 0;
-                kern_return_t kr = IOServiceGetMatchingServices(0, matching, &iter);
-                if (kr == KERN_SUCCESS) {
-                    io_object_t svc;
-                    while ((svc = IOIteratorNext(iter)) != 0) {
-                        io_name_t nameBuf;
-                        memset(nameBuf, 0, sizeof(nameBuf));
-                        if (IORegistryEntryGetName(svc, nameBuf) == KERN_SUCCESS) {
-                            NSString *s = [NSString stringWithUTF8String:nameBuf];
-                            if (s != nil) {
-                                [names addObject:s];
-                            }
-                        }
-                        IOObjectRelease(svc);
-                    }
-                    IOObjectRelease(iter);
-                }
-            }
-        }
-        out = names;
-    }
-    return out;
-}
+// Low-level CF/IOKit C APIs are isolated in a single internal shim block;
+// all public APIs are pure Owift with `defer` resource cleanup.
 
 class UsbDeviceInfo* : NSObject {
     var name: String;
@@ -82,89 +17,198 @@ class BatteryInfo* : NSObject {
     var cycleCount: i32;
 }
 
+// Single thin low-level boundary for IOKit / CoreFoundation C APIs.
+@objc {
+    io_iterator_t _ow_io_open_matching(const char *cls) {
+        if (cls == NULL) return 0;
+        CFMutableDictionaryRef matching = IOServiceMatching(cls);
+        if (matching == NULL) return 0;
+        io_iterator_t iter = 0;
+        if (IOServiceGetMatchingServices(0, matching, &iter) != KERN_SUCCESS) return 0;
+        return iter;
+    }
+
+    io_service_t _ow_io_first_service(const char *cls) {
+        if (cls == NULL) return 0;
+        CFMutableDictionaryRef matching = IOServiceMatching(cls);
+        if (matching == NULL) return 0;
+        return IOServiceGetMatchingService(0, matching);
+    }
+
+    io_object_t _ow_io_next(io_iterator_t iter) {
+        return iter != 0 ? IOIteratorNext(iter) : 0;
+    }
+
+    void _ow_io_release(io_object_t obj) {
+        if (obj != 0) IOObjectRelease(obj);
+    }
+
+    BOOL _ow_io_entry_name(io_object_t svc, void *buf, int32_t cap) {
+        if (svc == 0 || buf == NULL || cap <= 0) return NO;
+        io_name_t nameBuf;
+        memset(nameBuf, 0, sizeof(nameBuf));
+        if (IORegistryEntryGetName(svc, nameBuf) != KERN_SUCCESS) return NO;
+        strlcpy((char *)buf, nameBuf, (size_t)cap);
+        return YES;
+    }
+
+    BOOL _ow_io_entry_str_prop(io_object_t svc, const char *key, void *buf, int32_t cap) {
+        if (svc == 0 || key == NULL || buf == NULL || cap <= 0) return NO;
+        CFStringRef cfKey = CFStringCreateWithCString(kCFAllocatorDefault, key, kCFStringEncodingUTF8);
+        if (cfKey == NULL) return NO;
+        CFTypeRef valRef = IORegistryEntryCreateCFProperty(svc, cfKey, kCFAllocatorDefault, 0);
+        CFRelease(cfKey);
+        if (valRef == NULL) return NO;
+        BOOL ok = NO;
+        if (CFGetTypeID(valRef) == CFStringGetTypeID()) {
+            ok = CFStringGetCString((CFStringRef)valRef, (char *)buf, (CFIndex)cap, kCFStringEncodingUTF8);
+        }
+        CFRelease(valRef);
+        return ok;
+    }
+
+    int32_t _ow_io_entry_i32_prop(io_object_t svc, const char *key) {
+        if (svc == 0 || key == NULL) return 0;
+        CFStringRef cfKey = CFStringCreateWithCString(kCFAllocatorDefault, key, kCFStringEncodingUTF8);
+        if (cfKey == NULL) return 0;
+        CFTypeRef valRef = IORegistryEntryCreateCFProperty(svc, cfKey, kCFAllocatorDefault, 0);
+        CFRelease(cfKey);
+        if (valRef == NULL) return 0;
+        int32_t out = 0;
+        if (CFGetTypeID(valRef) == CFNumberGetTypeID()) {
+            CFNumberGetValue((CFNumberRef)valRef, kCFNumberSInt32Type, &out);
+        }
+        CFRelease(valRef);
+        return out;
+    }
+
+    BOOL _ow_io_entry_bool_prop(io_object_t svc, const char *key) {
+        if (svc == 0 || key == NULL) return NO;
+        CFStringRef cfKey = CFStringCreateWithCString(kCFAllocatorDefault, key, kCFStringEncodingUTF8);
+        if (cfKey == NULL) return NO;
+        CFTypeRef valRef = IORegistryEntryCreateCFProperty(svc, cfKey, kCFAllocatorDefault, 0);
+        CFRelease(cfKey);
+        if (valRef == NULL) return NO;
+        BOOL out = NO;
+        if (CFGetTypeID(valRef) == CFBooleanGetTypeID()) {
+            out = CFBooleanGetValue((CFBooleanRef)valRef);
+        } else if (CFGetTypeID(valRef) == CFNumberGetTypeID()) {
+            int32_t n = 0;
+            CFNumberGetValue((CFNumberRef)valRef, kCFNumberSInt32Type, &n);
+            out = (n != 0);
+        }
+        CFRelease(valRef);
+        return out;
+    }
+}
+
+extern "C" func _ow_io_open_matching(cls: @cStr) -> ui32;
+extern "C" func _ow_io_first_service(cls: @cStr) -> ui32;
+extern "C" func _ow_io_next(iter: ui32) -> ui32;
+extern "C" func _ow_io_release(obj: ui32) -> void;
+extern "C" func _ow_io_entry_name(svc: ui32, buf: @cPtr, cap: i32) -> bool;
+extern "C" func _ow_io_entry_str_prop(svc: ui32, key: @cStr, buf: @cPtr, cap: i32) -> bool;
+extern "C" func _ow_io_entry_i32_prop(svc: ui32, key: @cStr) -> i32;
+extern "C" func _ow_io_entry_bool_prop(svc: ui32, key: @cStr) -> bool;
+
+func _entry_name(svc: ui32) -> String {
+    var buf: @cArray<i8, 256>;
+    if _ow_io_entry_name(svc, buf.ptr, buf.count as i32) {
+        return NSString.stringWithUTF8String(buf.asCStr()) ?? "";
+    }
+    return "";
+}
+
+func _entry_str_prop(svc: ui32, key: String) -> String? {
+    var buf: @cArray<i8, 1024>;
+    if _ow_io_entry_str_prop(svc, key.UTF8String(), buf.ptr, buf.count as i32) {
+        return NSString.stringWithUTF8String(buf.asCStr());
+    }
+    return nil;
+}
+
+func _entry_i32_prop(svc: ui32, key: String) -> i32 {
+    return _ow_io_entry_i32_prop(svc, key.UTF8String());
+}
+
+func _entry_bool_prop(svc: ui32, key: String) -> bool {
+    return _ow_io_entry_bool_prop(svc, key.UTF8String());
+}
+
+func list_serial_ports*() -> [String] {
+    var out: [String] = [];
+    let iter = _ow_io_open_matching("IOSerialBSDClient".UTF8String());
+    if iter == 0 {
+        return out;
+    }
+    defer { _ow_io_release(iter); }
+    var svc = _ow_io_next(iter);
+    while svc != 0 {
+        if let port = _entry_str_prop(svc, "IOCalloutDevice") {
+            out.append(port);
+        }
+        _ow_io_release(svc);
+        svc = _ow_io_next(iter);
+    }
+    return out;
+}
+
+func list_services*(className: String) -> [String] {
+    var out: [String] = [];
+    let iter = _ow_io_open_matching(className.UTF8String());
+    if iter == 0 {
+        return out;
+    }
+    defer { _ow_io_release(iter); }
+    var svc = _ow_io_next(iter);
+    while svc != 0 {
+        let name = _entry_name(svc);
+        if !name.isEmpty() {
+            out.append(name);
+        }
+        _ow_io_release(svc);
+        svc = _ow_io_next(iter);
+    }
+    return out;
+}
+
 func list_usb_devices*() -> [UsbDeviceInfo] {
-    let proto = UsbDeviceInfo();
     var out: [UsbDeviceInfo] = [];
-    @objc {
-        Class infoCls = [proto class];
-        NSMutableArray *list = [NSMutableArray array];
-        CFMutableDictionaryRef matching = IOServiceMatching("IOUSBHostDevice");
-        if (matching == NULL) {
-            matching = IOServiceMatching("IOUSBDevice");
-        }
-        if (matching != NULL) {
-            io_iterator_t iter = 0;
-            if (IOServiceGetMatchingServices(0, matching, &iter) == KERN_SUCCESS) {
-                io_object_t svc;
-                while ((svc = IOIteratorNext(iter)) != 0) {
-                    NSString *name = @"";
-                    io_name_t nameBuf;
-                    memset(nameBuf, 0, sizeof(nameBuf));
-                    if (IORegistryEntryGetName(svc, nameBuf) == KERN_SUCCESS) {
-                        NSString *s = [NSString stringWithUTF8String:nameBuf];
-                        if (s != nil) {
-                            name = s;
-                        }
-                    }
-
-                    int32_t vid = 0;
-                    int32_t pid = 0;
-                    CFTypeRef vidRef = IORegistryEntryCreateCFProperty(svc, CFSTR("idVendor"), kCFAllocatorDefault, 0);
-                    if (vidRef != NULL) {
-                        if (CFGetTypeID(vidRef) == CFNumberGetTypeID()) {
-                            CFNumberGetValue((CFNumberRef)vidRef, kCFNumberSInt32Type, &vid);
-                        }
-                        CFRelease(vidRef);
-                    }
-                    CFTypeRef pidRef = IORegistryEntryCreateCFProperty(svc, CFSTR("idProduct"), kCFAllocatorDefault, 0);
-                    if (pidRef != NULL) {
-                        if (CFGetTypeID(pidRef) == CFNumberGetTypeID()) {
-                            CFNumberGetValue((CFNumberRef)pidRef, kCFNumberSInt32Type, &pid);
-                        }
-                        CFRelease(pidRef);
-                    }
-
-                    id item = [[infoCls alloc] init];
-                    [item setValue:name forKey:@"name"];
-                    [item setValue:@(vid) forKey:@"vendorId"];
-                    [item setValue:@(pid) forKey:@"productId"];
-                    [list addObject:item];
-                    IOObjectRelease(svc);
-                }
-                IOObjectRelease(iter);
-            }
-        }
-        out = list;
+    var iter = _ow_io_open_matching("IOUSBHostDevice".UTF8String());
+    if iter == 0 {
+        iter = _ow_io_open_matching("IOUSBDevice".UTF8String());
+    }
+    if iter == 0 {
+        return out;
+    }
+    defer { _ow_io_release(iter); }
+    var svc = _ow_io_next(iter);
+    while svc != 0 {
+        let item = UsbDeviceInfo();
+        item.name = _entry_name(svc);
+        item.vendorId = _entry_i32_prop(svc, "idVendor");
+        item.productId = _entry_i32_prop(svc, "idProduct");
+        out.append(item);
+        _ow_io_release(svc);
+        svc = _ow_io_next(iter);
     }
     return out;
 }
 
 func battery_info*() -> BatteryInfo {
     let info = BatteryInfo();
-    @objc {
-        CFMutableDictionaryRef matching = IOServiceMatching("AppleSmartBattery");
-        if (matching != NULL) {
-            io_service_t svc = IOServiceGetMatchingService(0, matching);
-            if (svc != 0) {
-                CFMutableDictionaryRef props = NULL;
-                if (IORegistryEntryCreateCFProperties(svc, &props, kCFAllocatorDefault, 0) == KERN_SUCCESS && props != NULL) {
-                    NSDictionary *dict = (__bridge_transfer NSDictionary *)props;
-                    info.present = YES;
-                    NSNumber *chg = dict[@"IsCharging"];
-                    NSNumber *cur = dict[@"CurrentCapacity"];
-                    NSNumber *max = dict[@"MaxCapacity"];
-                    NSNumber *cyc = dict[@"CycleCount"];
-                    info.charging = chg != nil ? [chg boolValue] : NO;
-                    info.currentCapacity = cur != nil ? [cur intValue] : 0;
-                    info.maxCapacity = max != nil ? [max intValue] : 0;
-                    info.cycleCount = cyc != nil ? [cyc intValue] : 0;
-                    if (info.maxCapacity > 0) {
-                        info.percent = (int32_t)((info.currentCapacity * 100) / info.maxCapacity);
-                    }
-                }
-                IOObjectRelease(svc);
-            }
-        }
+    let svc = _ow_io_first_service("AppleSmartBattery".UTF8String());
+    if svc == 0 {
+        return info;
+    }
+    defer { _ow_io_release(svc); }
+    info.present = true;
+    info.charging = _entry_bool_prop(svc, "IsCharging");
+    info.currentCapacity = _entry_i32_prop(svc, "CurrentCapacity");
+    info.maxCapacity = _entry_i32_prop(svc, "MaxCapacity");
+    info.cycleCount = _entry_i32_prop(svc, "CycleCount");
+    if info.maxCapacity > 0 {
+        info.percent = (info.currentCapacity * 100) / info.maxCapacity;
     }
     return info;
 }

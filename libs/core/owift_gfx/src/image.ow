@@ -1,33 +1,70 @@
 // owift_gfx.image — CoreImage filter chain wrapper (macOS 10.9+)
-// Encapsulates CIFilter, CIContext, CGImageRef, and ImageIO PNG export safely.
+// Encapsulates CIFilter, CIContext, CGImageRef, and ImageIO PNG export in one internal shim.
+
+@objc {
+    static NSObject *_ow_ci_apply(NSObject *rawImg, NSString *name, NSString *key, double val) {
+        if (rawImg == nil) return nil;
+        CIImage *input = (CIImage *)rawImg;
+        CIFilter *filter = [CIFilter filterWithName:name];
+        if (filter == nil) return rawImg;
+        [filter setValue:input forKey:kCIInputImageKey];
+        if ([key length] > 0) {
+            [filter setValue:@(val) forKey:key];
+        }
+        CIImage *result = filter.outputImage;
+        if (result == nil) return rawImg;
+        if ([name isEqualToString:@"CIGaussianBlur"]) {
+            result = [result imageByCroppingToRect:input.extent];
+        }
+        return (NSObject *)result;
+    }
+
+    static double _ow_ci_width(NSObject *rawImg) {
+        return rawImg != nil ? ((CIImage *)rawImg).extent.size.width : 0.0;
+    }
+
+    static double _ow_ci_height(NSObject *rawImg) {
+        return rawImg != nil ? ((CIImage *)rawImg).extent.size.height : 0.0;
+    }
+
+    static NSError *_ow_ci_save_png(NSObject *rawImg, NSString *path) {
+        if (rawImg == nil) {
+            return [NSError errorWithDomain:@"owift.gfx.image" code:-1 userInfo:@{NSLocalizedDescriptionKey: @"FilterImage is empty"}];
+        }
+        CIImage *ci = (CIImage *)rawImg;
+        CIContext *ctx = [CIContext contextWithOptions:nil];
+        CGImageRef cg = [ctx createCGImage:ci fromRect:ci.extent];
+        if (cg == NULL) {
+            return [NSError errorWithDomain:@"owift.gfx.image" code:-2 userInfo:@{NSLocalizedDescriptionKey: @"createCGImage failed"}];
+        }
+        NSURL *url = [NSURL fileURLWithPath:path];
+        CGImageDestinationRef dest = CGImageDestinationCreateWithURL((__bridge CFURLRef)url, CFSTR("public.png"), 1, NULL);
+        if (dest == NULL) {
+            CGImageRelease(cg);
+            return [NSError errorWithDomain:@"owift.gfx.image" code:-3 userInfo:@{NSLocalizedDescriptionKey: @"CGImageDestinationCreateWithURL failed"}];
+        }
+        CGImageDestinationAddImage(dest, cg, NULL);
+        BOOL ok = CGImageDestinationFinalize(dest);
+        CFRelease(dest);
+        CGImageRelease(cg);
+        if (!ok) {
+            return [NSError errorWithDomain:@"owift.gfx.image" code:-4 userInfo:@{NSLocalizedDescriptionKey: @"CGImageDestinationFinalize failed"}];
+        }
+        return nil;
+    }
+
+    static NSObject *_ow_ci_load(NSString *path) {
+        NSURL *url = [NSURL fileURLWithPath:path];
+        return (NSObject *)[CIImage imageWithContentsOfURL:url];
+    }
+}
 
 class FilterImage* : NSObject {
     var _img: NSObject?;
 
     func _apply_filter(name: String, key: String, val: f64) -> FilterImage {
         let out = FilterImage();
-        out._img = self._img;
-        if self._img == nil {
-            return out;
-        }
-        @objc {
-            CIImage *input = (CIImage *)self._img;
-            CIFilter *filter = [CIFilter filterWithName:name];
-            if (filter != nil) {
-                [filter setValue:input forKey:kCIInputImageKey];
-                if (key.length > 0) {
-                    [filter setValue:@(val) forKey:key];
-                }
-                CIImage *result = filter.outputImage;
-                if (result != nil) {
-                    // Preserve finite extent when blur/filter expands bounds.
-                    if ([name isEqualToString:@"CIGaussianBlur"]) {
-                        result = [result imageByCroppingToRect:input.extent];
-                    }
-                    out._img = (NSObject *)result;
-                }
-            }
-        }
+        @objc { out._img = _ow_ci_apply(self._img, name, key, val); }
         return out;
     }
 
@@ -45,84 +82,33 @@ class FilterImage* : NSObject {
 
     func width*() -> f64 {
         var w: f64 = 0.0;
-        @objc {
-            CIImage *img = (CIImage *)self._img;
-            if (img != nil) {
-                w = img.extent.size.width;
-            }
-        }
+        @objc { w = _ow_ci_width(self._img); }
         return w;
     }
 
     func height*() -> f64 {
         var h: f64 = 0.0;
-        @objc {
-            CIImage *img = (CIImage *)self._img;
-            if (img != nil) {
-                h = img.extent.size.height;
-            }
-        }
+        @objc { h = _ow_ci_height(self._img); }
         return h;
     }
 
     func save_png*(path: String) -> (bool, NSError?) {
-        var ok: bool = false;
-        var outErr: NSError? = nil;
-        if self._img == nil {
-            @objc {
-                outErr = [NSError errorWithDomain:@"owift.gfx.image"
-                                             code:-1
-                                         userInfo:@{NSLocalizedDescriptionKey: @"FilterImage is empty"}];
-            }
-            return (false, outErr);
+        var err: NSError? = nil;
+        @objc { err = _ow_ci_save_png(self._img, path); }
+        if err != nil {
+            return (false, err);
         }
-        @objc {
-            CIImage *ci = (CIImage *)self._img;
-            CIContext *ctx = [CIContext contextWithOptions:nil];
-            CGImageRef cg = [ctx createCGImage:ci fromRect:ci.extent];
-            if (cg == NULL) {
-                outErr = [NSError errorWithDomain:@"owift.gfx.image"
-                                             code:-2
-                                         userInfo:@{NSLocalizedDescriptionKey: @"createCGImage failed"}];
-            } else {
-                NSURL *url = [NSURL fileURLWithPath:path];
-                CGImageDestinationRef dest = CGImageDestinationCreateWithURL((__bridge CFURLRef)url, CFSTR("public.png"), 1, NULL);
-                if (dest == NULL) {
-                    CGImageRelease(cg);
-                    outErr = [NSError errorWithDomain:@"owift.gfx.image"
-                                                 code:-3
-                                             userInfo:@{NSLocalizedDescriptionKey: @"CGImageDestinationCreateWithURL failed"}];
-                } else {
-                    CGImageDestinationAddImage(dest, cg, NULL);
-                    if (CGImageDestinationFinalize(dest)) {
-                        ok = YES;
-                    } else {
-                        outErr = [NSError errorWithDomain:@"owift.gfx.image"
-                                                     code:-4
-                                                 userInfo:@{NSLocalizedDescriptionKey: @"CGImageDestinationFinalize failed"}];
-                    }
-                    CFRelease(dest);
-                    CGImageRelease(cg);
-                }
-            }
-        }
-        return (ok, outErr);
+        return (true, nil);
     }
 }
 
 func load_image*(path: String) -> FilterImage? {
-    let fi = FilterImage();
-    var ok: bool = false;
-    @objc {
-        NSURL *url = [NSURL fileURLWithPath:path];
-        CIImage *img = [CIImage imageWithContentsOfURL:url];
-        if (img != nil) {
-            fi._img = (NSObject *)img;
-            ok = YES;
-        }
-    }
-    if !ok {
+    var raw: NSObject? = nil;
+    @objc { raw = _ow_ci_load(path); }
+    if raw == nil {
         return nil;
     }
+    let fi = FilterImage();
+    fi._img = raw;
     return fi;
 }

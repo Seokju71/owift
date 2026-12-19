@@ -1,4 +1,64 @@
 // owift_audio.midi — CoreMIDI endpoint enumeration & client wrapper (macOS 10.9+)
+// Uses std.cf for CFString ownership transfer and a single thin shim for CoreMIDI C APIs.
+
+import std.cf as cf
+
+@objc {
+    void _ow_midi_dispose(uint32_t ref) {
+        if (ref != 0) MIDIClientDispose((MIDIClientRef)ref);
+    }
+
+    uint32_t _ow_midi_create_client_c(const char *cname, int32_t *outStatus) {
+        MIDIClientRef ref = 0;
+        NSString *name = cname ? [NSString stringWithUTF8String:cname] : @"owift";
+        OSStatus st = MIDIClientCreate((__bridge CFStringRef)name, NULL, NULL, &ref);
+        if (outStatus) *outStatus = (int32_t)st;
+        return st == noErr ? (uint32_t)ref : 0;
+    }
+
+    int32_t _ow_midi_source_count(void) {
+        return (int32_t)MIDIGetNumberOfSources();
+    }
+
+    int32_t _ow_midi_dest_count(void) {
+        return (int32_t)MIDIGetNumberOfDestinations();
+    }
+
+    void *_ow_midi_source_name_cf(int32_t idx) {
+        CFStringRef nameRef = NULL;
+        MIDIEndpointRef ep = MIDIGetSource((ItemCount)idx);
+        if (MIDIObjectGetStringProperty(ep, kMIDIPropertyDisplayName, &nameRef) == noErr) {
+            return (void *)nameRef;
+        }
+        return NULL;
+    }
+
+    void *_ow_midi_dest_name_cf(int32_t idx) {
+        CFStringRef nameRef = NULL;
+        MIDIEndpointRef ep = MIDIGetDestination((ItemCount)idx);
+        if (MIDIObjectGetStringProperty(ep, kMIDIPropertyDisplayName, &nameRef) == noErr) {
+            return (void *)nameRef;
+        }
+        return NULL;
+    }
+
+    static NSError *_ow_midi_err(int32_t code, NSString *msg) {
+        return [NSError errorWithDomain:NSOSStatusErrorDomain code:(NSInteger)code userInfo:@{NSLocalizedDescriptionKey: msg}];
+    }
+}
+
+extern "C" func _ow_midi_dispose(ref: ui32) -> void;
+extern "C" func _ow_midi_create_client_c(cname: @cStr, outStatus: @cPtr<i32>) -> ui32;
+extern "C" func _ow_midi_source_count() -> i32;
+extern "C" func _ow_midi_dest_count() -> i32;
+extern "C" func _ow_midi_source_name_cf(idx: i32) -> @cPtr;
+extern "C" func _ow_midi_dest_name_cf(idx: i32) -> @cPtr;
+
+func _midi_err(code: i32, msg: String) -> NSError {
+    var outErr: NSError? = nil;
+    @objc { outErr = _ow_midi_err(code, msg); }
+    return outErr!;
+}
 
 class MidiClient* : NSObject {
     var _client: ui32;
@@ -12,71 +72,48 @@ class MidiClient* : NSObject {
         if self._closed {
             return;
         }
-        @objc {
-            if (self._client != 0) {
-                MIDIClientDispose((MIDIClientRef)self._client);
-                self._client = 0;
-            }
-            self._closed = YES;
+        if self._client != 0 {
+            _ow_midi_dispose(self._client);
+            self._client = 0;
         }
+        self._closed = true;
     }
 }
 
 func create_client*(name: String) -> (MidiClient?, NSError?) {
+    var status: i32 = 0;
+    let ref = _ow_midi_create_client_c(name.UTF8String(), &status);
+    if ref == 0 || status != 0 {
+        return (nil, _midi_err(status, "MIDIClientCreate failed"));
+    }
     let mc = MidiClient();
-    var ok: bool = false;
-    var outErr: NSError? = nil;
-    @objc {
-        MIDIClientRef ref = 0;
-        OSStatus st = MIDIClientCreate((__bridge CFStringRef)name, NULL, NULL, &ref);
-        if (st == noErr && ref != 0) {
-            mc._client = (uint32_t)ref;
-            mc._closed = NO;
-            ok = YES;
-        } else {
-            outErr = [NSError errorWithDomain:NSOSStatusErrorDomain
-                                         code:(NSInteger)st
-                                     userInfo:@{NSLocalizedDescriptionKey: @"MIDIClientCreate failed"}];
-        }
-    }
-    if !ok {
-        return (nil, outErr);
-    }
+    mc._client = ref;
+    mc._closed = false;
     return (mc, nil);
 }
 
 func list_sources*() -> [String] {
     var out: [String] = [];
-    @objc {
-        NSMutableArray<NSString *> *names = [NSMutableArray array];
-        ItemCount n = MIDIGetNumberOfSources();
-        for (ItemCount i = 0; i < n; i++) {
-            MIDIEndpointRef ep = MIDIGetSource(i);
-            CFStringRef nameRef = NULL;
-            if (MIDIObjectGetStringProperty(ep, kMIDIPropertyDisplayName, &nameRef) == noErr && nameRef != NULL) {
-                [names addObject:(__bridge NSString *)nameRef];
-                CFRelease(nameRef);
-            }
+    let n = _ow_midi_source_count();
+    var i: i32 = 0;
+    while i < n {
+        if let name = cf.takeString(_ow_midi_source_name_cf(i)) {
+            out.append(name);
         }
-        out = names;
+        i = i + 1;
     }
     return out;
 }
 
 func list_destinations*() -> [String] {
     var out: [String] = [];
-    @objc {
-        NSMutableArray<NSString *> *names = [NSMutableArray array];
-        ItemCount n = MIDIGetNumberOfDestinations();
-        for (ItemCount i = 0; i < n; i++) {
-            MIDIEndpointRef ep = MIDIGetDestination(i);
-            CFStringRef nameRef = NULL;
-            if (MIDIObjectGetStringProperty(ep, kMIDIPropertyDisplayName, &nameRef) == noErr && nameRef != NULL) {
-                [names addObject:(__bridge NSString *)nameRef];
-                CFRelease(nameRef);
-            }
+    let n = _ow_midi_dest_count();
+    var i: i32 = 0;
+    while i < n {
+        if let name = cf.takeString(_ow_midi_dest_name_cf(i)) {
+            out.append(name);
         }
-        out = names;
+        i = i + 1;
     }
     return out;
 }

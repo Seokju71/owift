@@ -463,6 +463,7 @@ func dispatch_audio(raw: @cPtr, n: i64) -> void {
 - **Error propagation (`try expr`):** Inside a function returning a 2-tuple `(_, NSError?)`, `let v = try expr;`, `let _ = try expr;`, `try expr;`, and `return try expr;` evaluate an expression returning `(T?, NSError?)` or `(T, NSError?)`, return `(zero, err)` early if `err != nil`, and otherwise bind (or return as `(val, nil)`) the unwrapped value `T`.
 - **Flow-sensitive optional narrowing:** After `if x != nil { ... }` or `guard x != nil else { return; }`, reference/pointer optionals (`String?`, classes, `[T]?`, `Dict<K, V>?`, `Set<T>?`, `NSError?`, `@cPtr<T>?`) are automatically narrowed to their non-optional type `T` within the guarded scope. Tagged value optionals (`i64?`, `bool?`, POD `object?`) continue to use `if let` / `guard let`.
 - **Optional C pointers (`@cPtr<T>?`):** Lowered directly to nullable C pointers (`T *`, never wrapped in tagged optional structs or marked `__strong`). Dereferencing (`*p`) requires unwrapping via `if let p = optPtr` or `guard let p = optPtr`.
+- **Fixed-size C stack buffers (`@cArray<T, N>`):** Lowered to guarded value-type structs `typedef struct { T data[N]; } _ow_carray_<T>_<N>;`, always zero-initialized (`{ 0 }`), and restricted to non-ARC POD element types with positive compile-time length `N`. Supports `.count`, `.ptr` (`@cPtr<T>`), `.asCStr()` (`@cStr`), and `buf[i]` read/write.
 
 ### 10.4 Standard Library (`std.*`, Auto-Resolved)
 No `owift.toml` dependency entry is required; import directly in single files or projects:
@@ -475,6 +476,7 @@ No `owift.toml` dependency entry is required; import directly in single files or
 | `std.regex` | `Regex`, `RegexMatch`, `compile`, `isMatch`, `find`, `findAll`, `replaceAll` | `NSRegularExpression` |
 | `std.process` | `ProcessResult`, `run`, `runShell`, `pid`, `processArgs` | `NSTask`, `NSProcessInfo` |
 | `std.http` | `HttpResponse`, `request`, `get`, `post` | `NSURLSession` (macOS 10.9+) |
+| `std.cf` | `CFHandle`, `wrapOwned`, `release`, `borrowString`, `takeString`, `takeDict`, `readI32`/`readI64`/`readF64`/`readBool` | CoreFoundation safe bridge |
 
 ---
 

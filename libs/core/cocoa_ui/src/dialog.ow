@@ -1,109 +1,87 @@
 // cocoa_ui.dialog — macOS 10.9+ compatible file panels and alerts
 
-func open_file*(title: String) -> (String?, NSError?) {
-    var outPath: String? = nil;
+func _dialog_err(code: i64, msg: String) -> NSError {
     var outErr: NSError? = nil;
     @objc {
-        NSOpenPanel *panel = [NSOpenPanel openPanel];
-        [panel setTitle:title];
-        [panel setCanChooseFiles:YES];
-        [panel setCanChooseDirectories:NO];
-        [panel setAllowsMultipleSelection:NO];
-        NSInteger res = [panel runModal];
-        if (res == NSFileHandlingPanelOKButton) {
-            NSURL *url = [panel URL];
-            if (url != nil && [url path] != nil) {
-                outPath = [url path];
-            } else {
-                outErr = [NSError errorWithDomain:@"owift.cocoa_ui.dialog"
-                                             code:-1
-                                         userInfo:@{NSLocalizedDescriptionKey: @"No file path returned"}];
-            }
-        } else {
-            outErr = [NSError errorWithDomain:@"owift.cocoa_ui.dialog"
-                                         code:1
-                                     userInfo:@{NSLocalizedDescriptionKey: @"User cancelled open panel"}];
-        }
+        outErr = [NSError errorWithDomain:@"owift.cocoa_ui.dialog"
+                                     code:(NSInteger)code
+                                 userInfo:@{NSLocalizedDescriptionKey: msg}];
     }
-    return (outPath, outErr);
+    return outErr!;
+}
+
+func open_file*(title: String) -> (String?, NSError?) {
+    let panel = NSOpenPanel.openPanel();
+    panel.setTitle(title);
+    panel.setCanChooseFiles(true);
+    panel.setCanChooseDirectories(false);
+    panel.setAllowsMultipleSelection(false);
+    if panel.runModal() == NSFileHandlingPanelOKButton {
+        if let url = panel.URL() {
+            if let path = url.path() {
+                return (path, nil);
+            }
+        }
+        return (nil, _dialog_err(-1, "No file path returned"));
+    }
+    return (nil, _dialog_err(1, "User cancelled open panel"));
 }
 
 func open_directory*(title: String) -> (String?, NSError?) {
-    var outPath: String? = nil;
-    var outErr: NSError? = nil;
-    @objc {
-        NSOpenPanel *panel = [NSOpenPanel openPanel];
-        [panel setTitle:title];
-        [panel setCanChooseFiles:NO];
-        [panel setCanChooseDirectories:YES];
-        [panel setAllowsMultipleSelection:NO];
-        NSInteger res = [panel runModal];
-        if (res == NSFileHandlingPanelOKButton) {
-            NSURL *url = [panel URL];
-            if (url != nil && [url path] != nil) {
-                outPath = [url path];
-            } else {
-                outErr = [NSError errorWithDomain:@"owift.cocoa_ui.dialog"
-                                             code:-1
-                                         userInfo:@{NSLocalizedDescriptionKey: @"No directory path returned"}];
+    let panel = NSOpenPanel.openPanel();
+    panel.setTitle(title);
+    panel.setCanChooseFiles(false);
+    panel.setCanChooseDirectories(true);
+    panel.setAllowsMultipleSelection(false);
+    if panel.runModal() == NSFileHandlingPanelOKButton {
+        if let url = panel.URL() {
+            if let path = url.path() {
+                return (path, nil);
             }
-        } else {
-            outErr = [NSError errorWithDomain:@"owift.cocoa_ui.dialog"
-                                         code:1
-                                     userInfo:@{NSLocalizedDescriptionKey: @"User cancelled directory panel"}];
         }
+        return (nil, _dialog_err(-1, "No directory path returned"));
     }
-    return (outPath, outErr);
+    return (nil, _dialog_err(1, "User cancelled directory panel"));
 }
 
 func save_file*(title: String, defaultName: String) -> (String?, NSError?) {
-    var outPath: String? = nil;
-    var outErr: NSError? = nil;
-    @objc {
-        NSSavePanel *panel = [NSSavePanel savePanel];
-        [panel setTitle:title];
-        if (defaultName != nil && [defaultName length] > 0) {
-            [panel setNameFieldStringValue:defaultName];
-        }
-        NSInteger res = [panel runModal];
-        if (res == NSFileHandlingPanelOKButton) {
-            NSURL *url = [panel URL];
-            if (url != nil && [url path] != nil) {
-                outPath = [url path];
-            } else {
-                outErr = [NSError errorWithDomain:@"owift.cocoa_ui.dialog"
-                                             code:-1
-                                         userInfo:@{NSLocalizedDescriptionKey: @"No save path returned"}];
-            }
-        } else {
-            outErr = [NSError errorWithDomain:@"owift.cocoa_ui.dialog"
-                                         code:1
-                                     userInfo:@{NSLocalizedDescriptionKey: @"User cancelled save panel"}];
-        }
+    let panel = NSSavePanel.savePanel();
+    panel.setTitle(title);
+    if !defaultName.isEmpty() {
+        panel.setNameFieldStringValue(defaultName);
     }
-    return (outPath, outErr);
+    if panel.runModal() == NSFileHandlingPanelOKButton {
+        if let url = panel.URL() {
+            if let path = url.path() {
+                return (path, nil);
+            }
+        }
+        return (nil, _dialog_err(-1, "No save path returned"));
+    }
+    return (nil, _dialog_err(1, "User cancelled save panel"));
 }
 
 func alert*(title: String, message: String) -> void {
-    @objc {
-        NSAlert *a = [[NSAlert alloc] init];
-        [a setMessageText:title];
-        [a setInformativeText:message];
-        [a addButtonWithTitle:@"OK"];
-        [a runModal];
-    }
+    let a = NSAlert();
+    a.setMessageText(title);
+    a.setInformativeText(message);
+    a.addButtonWithTitle("OK");
+    a.runModal();
 }
 
 func confirm*(title: String, message: String, okLabel: String, cancelLabel: String) -> bool {
-    var accepted: bool = false;
-    @objc {
-        NSAlert *a = [[NSAlert alloc] init];
-        [a setMessageText:title];
-        [a setInformativeText:message];
-        [a addButtonWithTitle:(okLabel != nil && [okLabel length] > 0) ? okLabel : @"OK"];
-        [a addButtonWithTitle:(cancelLabel != nil && [cancelLabel length] > 0) ? cancelLabel : @"Cancel"];
-        NSModalResponse res = [a runModal];
-        accepted = (res == NSAlertFirstButtonReturn) ? YES : NO;
+    let a = NSAlert();
+    a.setMessageText(title);
+    a.setInformativeText(message);
+    if !okLabel.isEmpty() {
+        a.addButtonWithTitle(okLabel);
+    } else {
+        a.addButtonWithTitle("OK");
     }
-    return accepted;
+    if !cancelLabel.isEmpty() {
+        a.addButtonWithTitle(cancelLabel);
+    } else {
+        a.addButtonWithTitle("Cancel");
+    }
+    return a.runModal() == NSAlertFirstButtonReturn;
 }

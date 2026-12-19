@@ -66,6 +66,12 @@ func ApplyBuiltins(r *Registry) {
 		&MethodInfo{Selector: "length", ReturnType: "usize"},
 		&MethodInfo{Selector: "UTF8String", ReturnType: "@cStr"},
 		&MethodInfo{
+			Selector:      "stringWithUTF8String:",
+			IsClassMethod: true,
+			Params:        []ParamInfo{{Label: "stringWithUTF8String", Type: "@cStr"}},
+			ReturnType:    "String?",
+		},
+		&MethodInfo{
 			Selector:   "dataUsingEncoding:",
 			Params:     []ParamInfo{{Label: "dataUsingEncoding", Type: "usize"}},
 			ReturnType: "NSData?",
@@ -398,6 +404,11 @@ func ApplyBuiltins(r *Registry) {
 	ensureClass("NSOpenPanel", "NSObject",
 		&MethodInfo{Selector: "openPanel", IsClassMethod: true, ReturnType: "NSOpenPanel"},
 		&MethodInfo{
+			Selector:   "setTitle:",
+			Params:     []ParamInfo{{Label: "setTitle", Type: "String"}},
+			ReturnType: "void",
+		},
+		&MethodInfo{
 			Selector:   "setCanChooseFiles:",
 			Params:     []ParamInfo{{Label: "setCanChooseFiles", Type: "bool"}},
 			ReturnType: "void",
@@ -413,18 +424,27 @@ func ApplyBuiltins(r *Registry) {
 			ReturnType: "void",
 		},
 		&MethodInfo{Selector: "runModal", ReturnType: "isize"},
-		&MethodInfo{Selector: "URL", ReturnType: "NSObject?"},
+		&MethodInfo{Selector: "URL", ReturnType: "NSURL?"},
 	)
 
 	ensureClass("NSSavePanel", "NSObject",
 		&MethodInfo{Selector: "savePanel", IsClassMethod: true, ReturnType: "NSSavePanel"},
+		&MethodInfo{
+			Selector:   "setTitle:",
+			Params:     []ParamInfo{{Label: "setTitle", Type: "String"}},
+			ReturnType: "void",
+		},
 		&MethodInfo{
 			Selector:   "setNameFieldStringValue:",
 			Params:     []ParamInfo{{Label: "setNameFieldStringValue", Type: "String"}},
 			ReturnType: "void",
 		},
 		&MethodInfo{Selector: "runModal", ReturnType: "isize"},
-		&MethodInfo{Selector: "URL", ReturnType: "NSObject?"},
+		&MethodInfo{Selector: "URL", ReturnType: "NSURL?"},
+	)
+
+	ensureClass("NSURL", "NSObject",
+		&MethodInfo{Selector: "path", ReturnType: "String?"},
 	)
 
 	ensureClass("NSFileManager", "NSObject",
@@ -582,6 +602,8 @@ func ApplyBuiltins(r *Registry) {
 		"NSJSONReadingMutableContainers":     "usize",
 		"NSJSONReadingAllowFragments":        "usize",
 		"NSJSONWritingPrettyPrinted":         "usize",
+		"NSFileHandlingPanelOKButton":        "isize",
+		"NSAlertFirstButtonReturn":           "isize",
 	}
 	for k, v := range defaultConstants {
 		if _, ok := r.Constants[k]; !ok {

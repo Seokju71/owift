@@ -143,6 +143,8 @@ func FormatType(t ast.TypeExpr) string {
 		return "[" + FormatType(n.Elem) + "]"
 	case *ast.CSliceType:
 		return "@cSlice<" + FormatType(n.Elem) + ">"
+	case *ast.CArrayType:
+		return fmt.Sprintf("@cArray<%s, %d>", FormatType(n.Elem), n.Len)
 	case *ast.CPtrType:
 		return "@cPtr<" + FormatType(n.Elem) + ">"
 	case *ast.DictType:
@@ -418,6 +420,13 @@ func (c *Checker) typesMatch(mod *ModuleInfo, expected, actual ast.TypeExpr) boo
 			return false
 		}
 		return c.typesMatch(mod, exp.Elem, act.Elem)
+
+	case *ast.CArrayType:
+		act, ok := actual.(*ast.CArrayType)
+		if !ok {
+			return false
+		}
+		return exp.Len == act.Len && c.typesMatch(mod, exp.Elem, act.Elem)
 
 	case *ast.CPtrType:
 		act, ok := actual.(*ast.CPtrType)
@@ -938,6 +947,8 @@ func (c *Checker) inferIndexType(mod *ModuleInfo, e *ast.IndexExpr, ss *ScopeSta
 		return t.Elem
 	case *ast.CSliceType:
 		return t.Elem
+	case *ast.CArrayType:
+		return t.Elem
 	case *ast.CPtrType:
 		return t.Elem
 	case *ast.DictType:
@@ -1074,6 +1085,8 @@ func (c *Checker) inferMemberType(mod *ModuleInfo, e *ast.MemberExpr, ss *ScopeS
 			return wrapOpt(&ast.NamedType{Name: "usize"})
 		case *ast.CSliceType:
 			return wrapOpt(&ast.NamedType{Name: "i64"})
+		case *ast.CArrayType:
+			return wrapOpt(&ast.NamedType{Name: "i64"})
 		case *ast.NamedType:
 			if objT.(*ast.NamedType).Name == "Set" {
 				return wrapOpt(&ast.NamedType{Name: "usize"})
@@ -1083,6 +1096,9 @@ func (c *Checker) inferMemberType(mod *ModuleInfo, e *ast.MemberExpr, ss *ScopeS
 	if e.Member == "ptr" {
 		if cs, ok := objT.(*ast.CSliceType); ok {
 			return wrapOpt(&ast.CPtrType{Pos: e.Pos, Elem: cs.Elem})
+		}
+		if ca, ok := objT.(*ast.CArrayType); ok {
+			return wrapOpt(&ast.CPtrType{Pos: e.Pos, Elem: ca.Elem})
 		}
 	}
 	if tt, ok := objT.(*ast.TupleType); ok && strings.HasPrefix(e.Member, "_") {
@@ -1398,6 +1414,10 @@ func (c *Checker) inferCallType(mod *ModuleInfo, e *ast.CallExpr, ss *ScopeStack
 			case "remove", "clear":
 				return &ast.NamedType{Name: "void"}
 			}
+		case *ast.CArrayType:
+			if cal.Member == "asCStr" {
+				return wrapOpt(&ast.NamedType{Name: "@cStr"})
+			}
 		case *ast.NamedType:
 			if ct.Name == "Set" {
 				switch cal.Member {
@@ -1557,6 +1577,8 @@ func qualifyType(targetMod *ModuleInfo, t ast.TypeExpr) ast.TypeExpr {
 		return &ast.ArrayType{Pos: n.Pos, Elem: qualifyType(targetMod, n.Elem)}
 	case *ast.CSliceType:
 		return &ast.CSliceType{Pos: n.Pos, Elem: qualifyType(targetMod, n.Elem)}
+	case *ast.CArrayType:
+		return &ast.CArrayType{Pos: n.Pos, Elem: qualifyType(targetMod, n.Elem), Len: n.Len}
 	case *ast.CPtrType:
 		return &ast.CPtrType{Pos: n.Pos, Elem: qualifyType(targetMod, n.Elem)}
 	case *ast.DictType:
