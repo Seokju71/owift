@@ -111,6 +111,7 @@ const (
 	BITNOT
 	SHL
 	SHR
+	TRY
 )
 
 var kindNames = map[Kind]string{
@@ -211,6 +212,7 @@ var kindNames = map[Kind]string{
 	BITNOT:       "bitnot",
 	SHL:          "shl",
 	SHR:          "shr",
+	TRY:          "try",
 }
 
 func (k Kind) String() string {
@@ -261,6 +263,7 @@ var keywords = map[string]Kind{
 	"bitnot":   BITNOT,
 	"shl":      SHL,
 	"shr":      SHR,
+	"try":      TRY,
 }
 
 var atKeywords = map[string]Kind{
@@ -291,6 +294,7 @@ var softTypeNames = map[string]string{
 	"String": "String",
 	"void":   "void",
 	"Dict":   "Dict",
+	"Set":    "Set",
 	// Soft aliases
 	"Void":   "void",
 	"int":    "isize",

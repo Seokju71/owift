@@ -1,6 +1,6 @@
 # Owift 향후 개선 로드맵 (`doc/IMPROVEMENTS.md`)
 
-> **기준 시점:** v0.2.5+ (`f32`/Swift식 리터럴 문맥 추론, `inout`/`&`, `@cSlice<T>`, `@cPtr<T>`, `owift install`, `libarclite` 자동 보정, `typedef` 가드, **P0-1/2/3 완료**: 정적 타입 체커, `switch`/`enum` 완전성 검사, `owift test`)  
+> **현재 버전 / 기준 시점:** **v0.3.0** (`v0.2.5` 대비 P0~P4 완료: `try`/`return try`, `@cPtr<T>?`, `Set<T>`, 고차 메서드, 흐름 기반 옵셔널 좁히기, `objc_gen.go` 분할, `std` 순수 Owift화 `@objc` 55→9, `cocoa_ui` `@objc` 37→21)  
 > **목적:** P0 핵심 언어 신뢰성 항목 완료 이후, 실용 베타/1.0 수준(85%+)으로 끌어올리기 위한 P1/P2 기술 백로그를 정리합니다.
 
 ---
@@ -57,7 +57,7 @@
   - `libs/core/std/` (`owift.toml` + `src/*.ow`) 6개 핵심 모듈 구현:
     - `std.path`: `join`, `base`, `dir`, `ext`, `stem`, `clean`, `isAbs`
     - `std.fs`: `exists`, `isDir`, `isFile`, `readText`, `writeText`, `mkdir`, `remove`, `move`, `copy`, `listDir`, `cwd`, `env`
-    - `std.json`: `NSJSONSerialization` 기반 `JsonValue` (`parse`, `stringify`, `parseDict`, `stringifyDict`, `fromString`/`fromInt`/`fromFloat`/`fromBool`, `emptyObject`/`emptyArray`, `set`, `push`, `get`, `at`, `keys`)
+    - `std.json`: 순수 Owift 재귀 하강 파서/직렬화기 (`0 @objc`), `enum JsonKind`, `JsonValue` (`parse`, `stringify`, `parseDict`, `stringifyDict`, `fromString`/`fromInt`/`fromFloat`/`fromBool`, `nullValue`, `emptyObject`/`emptyArray`, `set`, `push`, `get`, `at`, `keys`)
     - `std.regex`: `NSRegularExpression` 기반 `Regex` / `RegexMatch` (`compile`, `isMatch`, `find`, `findAll`, `replaceAll`)
     - `std.process`: `NSTask` 기반 `ProcessResult` (`run`, `runShell`, `pid`, `processArgs`)
     - `std.http`: `NSURLSession` 기반 동기 HTTP (`HttpResponse`, `request`, `get`, `post`)
@@ -126,3 +126,40 @@
 ### 13. `cocoa_ui` P0~P3 및 비-Cocoa 코어 프레임워크 래퍼 (`libs/core/`) — ✅ 완료
 - `cocoa_ui`: `app.on_main`, `AppWindow` 수명주기/리사이즈/다중 창 유지, `Label`/`Button` 커스터마이징, `TextField`/`Checkbox`/`Slider`/`ImageView`, `dialog.ow`, `layout.ow`(`VStack`/`HStack`), `compat.ow` 런타임 `@available` 헬퍼(`macos_at_least`, `is_dark_mode`, `apply_window_appearance`, `system_symbol_image`), `-Werror=unguarded-availability` (`10.9`) 경고·에러 0건
 - `owift_math`(`Accelerate`/`vDSP`), `owift_audio`(`AudioToolbox`/`CoreAudio`/`CoreMIDI`), `owift_net`(`Network` 10.14+ & POSIX 10.9+ 폴백), `owift_gfx`(`CoreGraphics`/`CoreImage`/`ImageIO`), `owift_sec`(`Security`), `owift_metal`(`Metal` 10.11+), `owift_io`(`IOKit`) 패키지 및 `examples/*_demo/` 6종 완성
+
+---
+
+## P4 — 언어 완성도 개선, `codegen` 분할 및 `std` 순수 Owift화 (✅ 완료)
+
+### 14. P0/P1 버그 수정 및 Cocoa 브릿지 확장 — ✅ 완료
+- `let _ = expr;` → `(void)(expr);` 다중 discard 허용 (`emit_stmt.go`)
+- 타입 기반 컬렉션 변경 메서드 검사 중앙화 (`internal/analyzer/builtins.go`)
+- `override`의 Cocoa 슈퍼클래스 및 상속 프로토콜 체인 재귀 탐색 (`checker.go`)
+- 단독 `owift check`/`build`/`test` 패키지 self-import(`SetSelfPackage`) 및 지역 변수 모듈명 섀도잉 수정 (`resolveModuleRef`)
+- `builtins.go` AppKit/Foundation 핵심 심볼 확장(`NSSlider`, `NSImageView`, `NSColor`, `NSAlert`, `NSOpenPanel`, `NSSavePanel`, `NSTextFieldCell`, `NSFileManager`, `NSJSONSerialization`, `NSData`, `NSString` 경로 메서드, `NSProcessInfo` 등) 및 `resolveBridgedMethod` 통합
+- `cocoa_ui/src/controls.ow` `if @available(macOS 10.10)` 도그푸딩 (`controls.ow` `@objc` 20→4, `cocoa_ui` 전체 37→21)
+
+### 15. 표현력·안전성 강화 및 `objc_gen.go` 모듈 분할 — ✅ 완료
+- `try expr` / `return try expr;` 조기 에러 전파 (`(T?, NSError?)` / `(T, NSError?)`, 값 옵셔널 `._0.value` 자동 추출)
+- `@cPtr<T>?` nullable C 포인터(`isTaggedOptional`), 흐름 기반 옵셔널 좁히기(`if x != nil`, `guard x != nil`)
+- `[T].map`/`filter`/`reduce`, `Dict.mapValues`/`filter`, `Set<T>`(`NSSet`/`NSMutableSet`) 지원
+- `internal/codegen/objc_gen.go`(~3,991줄) → 6개 파일 분할(`objc_gen.go`, `emit_decls.go`, `emit_stmt.go`, `emit_expr.go`, `emit_bridge.go`, `emit_collections.go`)
+
+### 16. `std` 순수 Owift화 (`@objc` 55개 → 9개, 84% 감소) — ✅ 완료
+- `std/src/json.ow` (**27→0**): 순수 Owift 재귀 하강 JSON 파서/직렬화기 (`enum JsonKind` 추가, 기존 API 호환 유지)
+- `std/src/path.ow` (**7→0**): `NSString` 경로 브릿지 직접 호출
+- `std/src/fs.ow` (**12→2**): `NSFileManager`/`readFile`/`writeFile`/`NSProcessInfo` 직접 호출 (`isDir`/`isFile`만 `&dirFlag` 유지)
+- `std/src/process.ow` (**3→1**): `pid()`, `processArgs()` 순수 Owift화 (`run()` `@try/@catch`만 유지)
+- 도그푸딩 중 컴파일러 수정: `ThrowsNSError` 자동 튜플 래핑(`emit_bridge.go`), `bridgeReturnType` `[T]`/`T?` 파싱, `String`→`NSString` 메서드 체인, 클래스 `var` 컬렉션 프로퍼티 가변 타입(`NSMutable*`), `String` 순서 비교(`<`, `<=`, `>`, `>=`)
+- [owift-SPEC.md](owift-SPEC.md) 및 [LanguageCompletenessPlan.md](../LanguageCompletenessPlan.md) 동기화 완료
+
+---
+
+## P5 — v1.0 마감 로드맵 (📋 예정)
+
+상세 체크리스트 및 완료 기준은 [LanguageCompletenessPlan.md](../LanguageCompletenessPlan.md)의 **Phase 6 (P5)**를 따릅니다.
+
+1. **문법·타입 정교화 (`P5-1`):** `try` 임의 하위 표현식(`foo(try bar())`), 값 옵셔널(`i64?` 등) 흐름 기반 좁히기, 제네릭 프로토콜 제약(`T: Proto`).
+2. **`std` 세부 마감 및 내장 테스트화 (`P5-2`):** `std.json` `\uXXXX` 유니코드 이스케이프 디코딩, `std.regex` `NSRange`/`NSRegularExpression` 브릿지 축소(5개 → 1~2개 이하), `owift test libs/core/std` 자체 회귀 테스트 추가.
+3. **비-Cocoa 코어 래퍼 경계 개선 (`P5-3`):** `owift_net`(19)·`owift_gfx`(13)·`owift_audio`(12)·`owift_metal`(8)·`owift_sec`(5)·`owift_io`(4) 반복 `@objc` 보일러플레이트 정리 및 테스트 보강.
+4. **동시성 모델 & 실전 앱 도그푸딩 (`P5-4`):** 콜백 캡처 안전성/`async`/`await` 설계안 수립 및 실전 규모 macOS 앱 검증 확대.

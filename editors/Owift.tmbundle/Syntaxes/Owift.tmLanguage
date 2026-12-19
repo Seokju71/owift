@@ -124,7 +124,7 @@
 			<array>
 				<dict>
 					<key>match</key>
-					<string>@(objc|noarc|cPtr|cSlice|cStr|cFn|sel)\b</string>
+					<string>@(objc|noarc|cPtr|cSlice|cStr|cFn|sel|available)\b</string>
 					<key>name</key>
 					<string>storage.modifier.attribute.owift</string>
 				</dict>
@@ -186,7 +186,7 @@
 			<array>
 				<dict>
 					<key>match</key>
-					<string>\b(if|else|switch|case|default|for|while|return|break|continue|defer|in)\b</string>
+					<string>\b(if|else|guard|switch|case|default|for|while|return|break|continue|defer|try|in)\b</string>
 					<key>name</key>
 					<string>keyword.control.owift</string>
 				</dict>
@@ -228,7 +228,7 @@
 			<array>
 				<dict>
 					<key>match</key>
-					<string>\b(i8|ui8|i16|ui16|i32|ui32|i64|ui64|isize|usize|f32|f64|bool|String|void|Void|Dict|int|uint|float|double)\b</string>
+					<string>\b(i8|ui8|i16|ui16|i32|ui32|i64|ui64|isize|usize|f32|f64|bool|String|void|Void|Dict|Set|int|uint|float|double)\b</string>
 					<key>name</key>
 					<string>support.type.primitive.owift</string>
 				</dict>

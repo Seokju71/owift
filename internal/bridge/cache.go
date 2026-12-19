@@ -9,7 +9,7 @@ import (
 )
 
 // CacheFilename returns the versioned gob cache filename (SPEC §2):
-// cocoa_sdk<ver>_min<ver>_v025.gob
+// cocoa_sdk<ver>_min<ver>_v030.gob
 func CacheFilename(sdkVer, macOSMin string) string {
 	clean := func(s string) string {
 		s = strings.TrimSpace(s)

@@ -298,7 +298,7 @@ func main() -> void {
 		"_ow_inout_dsp_FilterState_reset(state);",
 		"return _ow_inout_dsp_step(state, x);",
 		"_ow_inout_dsp_bump((&(acc)), 0.25f);",
-		"_ow_inout_dsp_process((&(st)), acc);",
+		"(void)(_ow_inout_dsp_process((&(st)), acc));",
 	}
 	for _, want := range checks {
 		if !strings.Contains(unit.Source, want) {
@@ -434,6 +434,158 @@ func main() -> void {
 		"double m = ((7 % 4) + 1.0);",
 	}
 	for _, want := range checks {
+		if !strings.Contains(unit.Source, want) {
+			t.Errorf("missing %q in generated source:\n%s", want, unit.Source)
+		}
+	}
+}
+
+func TestCodegenMultipleDiscardBindings(t *testing.T) {
+	src := `
+func sideEffect(x: i64) -> i64 {
+    return x + 1;
+}
+
+func main() -> void {
+    let _ = sideEffect(1);
+    let _ = sideEffect(2);
+    let _ = "ignored";
+}
+`
+	bag := diagnostic.NewBag()
+	f := parser.Parse("src/discard.ow", src, bag)
+	if bag.HasErrors() {
+		t.Fatalf("parse errors: %v", bag.Err())
+	}
+	res := analyzer.NewChecker(bag, nil).CheckFiles([]*ast.File{f})
+	if bag.HasErrors() {
+		t.Fatalf("analyzer errors: %v", bag.Err())
+	}
+	gen := NewGenerator(diagnostic.NewSourceMap(), res)
+	mod, _ := res.Modules.Get("discard")
+	unit := gen.GenerateModule(mod, false)
+
+	if strings.Contains(unit.Source, "__auto_type _ =") || strings.Contains(unit.Source, " _ = ") {
+		t.Errorf("should not emit a '_' variable binding:\n%s", unit.Source)
+	}
+	for _, want := range []string{
+		"(void)(_ow_discard_sideEffect(1));",
+		"(void)(_ow_discard_sideEffect(2));",
+		`(void)(@"ignored");`,
+	} {
+		if !strings.Contains(unit.Source, want) {
+			t.Errorf("missing %q in generated source:\n%s", want, unit.Source)
+		}
+	}
+}
+
+func TestCodegenTryErrorPropagation(t *testing.T) {
+	src := `
+func loadText(path: String) -> (String?, NSError?) {
+    return readFile(path);
+}
+
+func loadDouble(path: String) -> (String?, NSError?) {
+    let a = try loadText(path);
+    let b = try readFile(path);
+    let _ = try writeFile(path, a);
+    return (a + b, nil);
+}
+`
+	bag := diagnostic.NewBag()
+	f := parser.Parse("src/try_demo.ow", src, bag)
+	if bag.HasErrors() {
+		t.Fatalf("parse errors: %v", bag.Err())
+	}
+	res := analyzer.NewChecker(bag, nil).CheckFiles([]*ast.File{f})
+	if bag.HasErrors() {
+		t.Fatalf("analyzer errors: %v", bag.Err())
+	}
+	gen := NewGenerator(diagnostic.NewSourceMap(), res)
+	mod, _ := res.Modules.Get("try_demo")
+	unit := gen.GenerateModule(mod, false)
+
+	for _, want := range []string{
+		"__auto_type _ow_try_0 = _ow_try_demo_loadText(path);",
+		"if (_ow_try_0._1 != nil) { return (_ow_tuple_opt_String_opt_NSError){ ._0 = nil, ._1 = _ow_try_0._1 }; }",
+		"NSString * a = _ow_try_0._0;",
+		"__auto_type _ow_try_1 = _ow_io_read_file(path);",
+		"__auto_type _ow_try_2 = _ow_io_write_file(path, a);",
+		"(void)(_ow_try_2._0);",
+	} {
+		if !strings.Contains(unit.Source, want) {
+			t.Errorf("missing %q in generated source:\n%s", want, unit.Source)
+		}
+	}
+}
+
+func TestCodegenOptionalCPtr(t *testing.T) {
+	src := `
+@noarc func readFirst(opt: @cPtr<f32>?) -> f32 {
+    if let p = opt {
+        let a = p[0];
+        let b = *p;
+        return a + b;
+    }
+    return 0.0;
+}
+`
+	bag := diagnostic.NewBag()
+	f := parser.Parse("src/opt_ptr.ow", src, bag)
+	if bag.HasErrors() {
+		t.Fatalf("parse errors: %v", bag.Err())
+	}
+	res := analyzer.NewChecker(bag, nil).CheckFiles([]*ast.File{f})
+	if bag.HasErrors() {
+		t.Fatalf("analyzer errors: %v", bag.Err())
+	}
+	gen := NewGenerator(diagnostic.NewSourceMap(), res)
+	mod, _ := res.Modules.Get("opt_ptr")
+	unit := gen.GenerateModule(mod, false)
+
+	if strings.Contains(unit.Source, "_ow_opt_cPtr") {
+		t.Errorf("optional @cPtr<T>? should lower to nullable pointer, not tagged struct:\n%s", unit.Source)
+	}
+	for _, want := range []string{
+		"static float _ow_opt_ptr_readFirst(float * opt)",
+		"if (p != nil)",
+		"float a = ((p)[(0)]);",
+		"float b = (*(p));",
+	} {
+		if !strings.Contains(unit.Source, want) {
+			t.Errorf("missing %q in generated source:\n%s", want, unit.Source)
+		}
+	}
+}
+
+func TestCodegenArrayHigherOrder(t *testing.T) {
+	src := `
+func main() -> i64 {
+    let nums = [1, 2, 3, 4];
+    let doubled = nums.map((x: i64) -> i64 { return x * 2; });
+    let evens = doubled.filter((x: i64) -> bool { return x > 4; });
+    let total = evens.reduce(0, (acc: i64, x: i64) -> i64 { return acc + x; });
+    return total;
+}
+`
+	bag := diagnostic.NewBag()
+	f := parser.Parse("src/hof.ow", src, bag)
+	if bag.HasErrors() {
+		t.Fatalf("parse errors: %v", bag.Err())
+	}
+	res := analyzer.NewChecker(bag, nil).CheckFiles([]*ast.File{f})
+	if bag.HasErrors() {
+		t.Fatalf("analyzer errors: %v", bag.Err())
+	}
+	gen := NewGenerator(diagnostic.NewSourceMap(), res)
+	mod, _ := res.Modules.Get("hof")
+	unit := gen.GenerateModule(mod, false)
+
+	for _, want := range []string{
+		"NSMutableArray *_ow_out_",
+		"[_ow_out_",
+		"int64_t _ow_acc_",
+	} {
 		if !strings.Contains(unit.Source, want) {
 			t.Errorf("missing %q in generated source:\n%s", want, unit.Source)
 		}

@@ -21,7 +21,7 @@ import (
 	"owift/internal/parser"
 )
 
-const owiftVersion = "v0.2.5"
+const owiftVersion = "v0.3.0"
 
 //go:embed templates/owift.toml
 var tmplOwiftToml string
@@ -756,7 +756,9 @@ func analyzeProject(root, singleFile string) (*analyzer.Result, *config.Config, 
 
 	reg := bridge.NewRegistry("12.0", cfg.Build.MacOSMin)
 	bridge.ApplyBuiltins(reg)
-	analysis := analyzer.NewChecker(bag, reg).CheckFiles(parsedFiles)
+	checker := analyzer.NewChecker(bag, reg)
+	checker.SetSelfPackage(cfg.Package.Name)
+	analysis := checker.CheckFiles(parsedFiles)
 	if bag.HasErrors() {
 		return nil, nil, "", nil, bag, sources, "", fmt.Errorf("%s", bag.Render(sources))
 	}

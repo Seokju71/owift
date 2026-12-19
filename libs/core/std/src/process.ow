@@ -50,20 +50,9 @@ func runShell*(command: String) -> ProcessResult? {
 }
 
 func pid*() -> i64 {
-    var out: i64 = 0;
-    @objc {
-        out = (int64_t)[[NSProcessInfo processInfo] processIdentifier];
-    }
-    return out;
+    return NSProcessInfo.processInfo().processIdentifier() as i64;
 }
 
 func processArgs*() -> [String] {
-    var out: [String] = [];
-    @objc {
-        NSArray<NSString *> *list = [[NSProcessInfo processInfo] arguments];
-        if (list != nil) {
-            out = [NSMutableArray arrayWithArray:list];
-        }
-    }
-    return out;
+    return NSProcessInfo.processInfo().arguments();
 }

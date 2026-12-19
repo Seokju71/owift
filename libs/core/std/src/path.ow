@@ -1,57 +1,29 @@
 // std.path — Cross-module path manipulation helpers backed by Foundation NSString
 
 func join*(a: String, b: String) -> String {
-    var out: String = "";
-    @objc {
-        out = [a stringByAppendingPathComponent:b];
-    }
-    return out;
+    return a.stringByAppendingPathComponent(b);
 }
 
 func base*(p: String) -> String {
-    var out: String = "";
-    @objc {
-        out = [p lastPathComponent];
-    }
-    return out;
+    return p.lastPathComponent();
 }
 
 func dir*(p: String) -> String {
-    var out: String = "";
-    @objc {
-        out = [p stringByDeletingLastPathComponent];
-    }
-    return out;
+    return p.stringByDeletingLastPathComponent();
 }
 
 func ext*(p: String) -> String {
-    var out: String = "";
-    @objc {
-        out = [p pathExtension];
-    }
-    return out;
+    return p.pathExtension();
 }
 
 func stem*(p: String) -> String {
-    var out: String = "";
-    @objc {
-        out = [[p lastPathComponent] stringByDeletingPathExtension];
-    }
-    return out;
+    return p.lastPathComponent().stringByDeletingPathExtension();
 }
 
 func clean*(p: String) -> String {
-    var out: String = "";
-    @objc {
-        out = [p stringByStandardizingPath];
-    }
-    return out;
+    return p.stringByStandardizingPath();
 }
 
 func isAbs*(p: String) -> bool {
-    var out: bool = false;
-    @objc {
-        out = [p isAbsolutePath];
-    }
-    return out;
+    return p.isAbsolutePath();
 }

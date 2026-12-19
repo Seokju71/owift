@@ -43,5 +43,41 @@
       "}"
     ],
     "description": "Raw Objective-C/C block"
+  },
+  "Guard Let": {
+    "prefix": "guardlet",
+    "body": [
+      "guard let ${1:val} = ${2:expr} else {",
+      "    ${3:return;}",
+      "}",
+      "$0"
+    ],
+    "description": "Optional binding with early exit"
+  },
+  "If @available": {
+    "prefix": "available",
+    "body": [
+      "if @available(macOS ${1:10.14}) {",
+      "    $0",
+      "}"
+    ],
+    "description": "macOS version availability guard"
+  },
+  "Try Error Propagation": {
+    "prefix": "try",
+    "body": [
+      "let ${1:val} = try ${2:call()};",
+      "$0"
+    ],
+    "description": "Unwrap (T?, NSError?) and propagate error early"
+  },
+  "Unit Test Function": {
+    "prefix": "test",
+    "body": [
+      "func test_${1:name}() -> void {",
+      "    $0",
+      "}"
+    ],
+    "description": "Owift test function for `owift test`"
   }
 }

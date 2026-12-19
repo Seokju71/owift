@@ -30,6 +30,14 @@ type Checker struct {
 	genericFuncs       []*GenericFuncInst
 	seenGenericFuncs   map[string]bool
 	inferredTypeArgs   map[*ast.CallExpr][]ast.TypeExpr
+	selfPkg            string
+}
+
+// SetSelfPackage sets the current package's name so self-imports of the form
+// `import <pkg>.<mod>` resolve to the local `<mod>` module during standalone
+// check/build/test runs.
+func (c *Checker) SetSelfPackage(pkg string) {
+	c.selfPkg = pkg
 }
 
 // NewChecker creates a semantic Checker.
@@ -54,7 +62,7 @@ func NewChecker(diags *diagnostic.Bag, reg *bridge.Registry) *Checker {
 
 // CheckFiles analyzes a list of parsed files (single or multi-module).
 func (c *Checker) CheckFiles(files []*ast.File) *Result {
-	// Pass 1: Register modules & detect normalized module name collisions
+	// Pass 1a: Register modules & detect normalized module name collisions
 	for _, f := range files {
 		modName := DeriveModuleName(f.Path)
 		if existing, exists := c.modules.Get(modName); exists {
@@ -69,8 +77,12 @@ func (c *Checker) CheckFiles(files []*ast.File) *Result {
 			Aliases: make(map[string]string),
 		}
 		c.modules.Set(modName, mod)
-		c.collectTopLevel(mod)
 	}
+	// Pass 1b: Collect top-level declarations (after all module names are known)
+	c.modules.Range(func(_ string, mod *ModuleInfo) bool {
+		c.collectTopLevel(mod)
+		return true
+	})
 
 	// Pass 2: Validate imports, module aliases, and import DAG
 	multiModule := c.modules.Len() > 1
@@ -109,7 +121,7 @@ func (c *Checker) collectTopLevel(mod *ModuleInfo) {
 	for _, d := range mod.File.Decls {
 		switch n := d.(type) {
 		case *ast.ImportDecl:
-			target := ImportPathToModule(n.Path)
+			target := c.resolveImportTarget(n.Path)
 			mod.Imports = append(mod.Imports, target)
 			if n.Alias != "" {
 				if _, dup := mod.Aliases[n.Alias]; dup {
@@ -136,6 +148,20 @@ func (c *Checker) collectTopLevel(mod *ModuleInfo) {
 	}
 }
 
+func (c *Checker) resolveImportTarget(parts []string) string {
+	target := ImportPathToModule(parts)
+	if c.modules.Has(target) {
+		return target
+	}
+	if c.selfPkg != "" && len(parts) >= 2 && parts[0] == c.selfPkg {
+		stripped := ImportPathToModule(parts[1:])
+		if c.modules.Has(stripped) {
+			return stripped
+		}
+	}
+	return target
+}
+
 func (c *Checker) checkImports(mod *ModuleInfo, verifyMissing bool) {
 	// Check alias vs top-level symbol collisions (Module Alias Spec §4.3)
 	mod.Scope.Symbols.Range(func(name string, sym *Symbol) bool {
@@ -151,7 +177,7 @@ func (c *Checker) checkImports(mod *ModuleInfo, verifyMissing bool) {
 			if !ok {
 				continue
 			}
-			target := ImportPathToModule(imp.Path)
+			target := c.resolveImportTarget(imp.Path)
 			if !c.modules.Has(target) {
 				c.diags.Errorf(imp.Pos, "module '%s' not found", strings.Join(imp.Path, "."))
 			}
@@ -583,7 +609,21 @@ func (c *Checker) checkStmt(mod *ModuleInfo, stmt ast.Stmt, ctx checkCtx, ss *Sc
 			if condT := c.inferExprType(mod, s.Cond, ss); condT != nil && !isBoolType(condT) {
 				c.diags.Errorf(s.Cond.Span(), "condition in 'if' statement must be 'bool', got '%s'", FormatType(condT))
 			}
-			c.checkBlock(mod, s.Then, ctx, ss)
+			narrowed := false
+			if name, ok := narrowedNilIdent(s.Cond); ok {
+				if sym, found := ss.Current().Lookup(name); found {
+					if opt, isOpt := sym.Type.(*ast.OptionalType); isOpt && !c.isTaggedValueOptional(mod, opt.Inner) {
+						ss.Push()
+						ss.Current().Define(&Symbol{Name: name, Kind: SymVar, IsLet: sym.IsLet, Type: opt.Inner, Pos: sym.Pos})
+						c.checkBlock(mod, s.Then, ctx, ss)
+						ss.Pop()
+						narrowed = true
+					}
+				}
+			}
+			if !narrowed {
+				c.checkBlock(mod, s.Then, ctx, ss)
+			}
 		}
 		if s.Else != nil {
 			c.checkStmt(mod, s.Else, ctx, ss)
@@ -609,6 +649,13 @@ func (c *Checker) checkStmt(mod *ModuleInfo, stmt ast.Stmt, ctx checkCtx, ss *Sc
 			if !blockAlwaysExits(s.Else) {
 				c.diags.Errorf(s.Pos, "'guard' body must not fall through, consider using 'return', 'break', or 'continue'")
 			}
+			if name, ok := narrowedNilIdent(s.Cond); ok {
+				if sym, found := ss.Current().Lookup(name); found {
+					if opt, isOpt := sym.Type.(*ast.OptionalType); isOpt && !c.isTaggedValueOptional(mod, opt.Inner) {
+						ss.Current().Symbols.Set(name, &Symbol{Name: name, Kind: SymVar, IsLet: sym.IsLet, Type: opt.Inner, Pos: sym.Pos})
+					}
+				}
+			}
 			ss.Current().Define(&Symbol{Name: s.GuardLetName, Kind: SymVar, IsLet: true, Type: unwrappedType, Pos: s.Pos})
 		} else {
 			c.checkExpr(mod, s.Cond, ctx, ss)
@@ -618,6 +665,13 @@ func (c *Checker) checkStmt(mod *ModuleInfo, stmt ast.Stmt, ctx checkCtx, ss *Sc
 			c.checkBlock(mod, s.Else, ctx, ss)
 			if !blockAlwaysExits(s.Else) {
 				c.diags.Errorf(s.Pos, "'guard' body must not fall through, consider using 'return', 'break', or 'continue'")
+			}
+			if name, ok := narrowedNilIdent(s.Cond); ok {
+				if sym, found := ss.Current().Lookup(name); found {
+					if opt, isOpt := sym.Type.(*ast.OptionalType); isOpt && !c.isTaggedValueOptional(mod, opt.Inner) {
+						ss.Current().Symbols.Set(name, &Symbol{Name: name, Kind: SymVar, IsLet: sym.IsLet, Type: opt.Inner, Pos: sym.Pos})
+					}
+				}
 			}
 		}
 
@@ -703,6 +757,12 @@ func (c *Checker) checkStmt(mod *ModuleInfo, stmt ast.Stmt, ctx checkCtx, ss *Sc
 		} else {
 			if s.Value == nil {
 				c.diags.Errorf(s.Pos, "non-void function must return a value of type '%s'", FormatType(ctx.expectedRet))
+			} else if tryExpr, isTry := s.Value.(*ast.TryExpr); isTry {
+				if retFirst, ok := isNSErrorTuple(ctx.expectedRet); ok {
+					c.checkExprAssignable(mod, retFirst, tryExpr, ss, s.Value.Span(), "return statement")
+				} else {
+					c.checkExprAssignable(mod, ctx.expectedRet, s.Value, ss, s.Value.Span(), "return statement")
+				}
 			} else {
 				c.checkExprAssignable(mod, ctx.expectedRet, s.Value, ss, s.Value.Span(), "return statement")
 			}
@@ -806,13 +866,37 @@ func (c *Checker) checkExpr(mod *ModuleInfo, expr ast.Expr, ctx checkCtx, ss *Sc
 		c.checkExpr(mod, e.Index, ctx, ss)
 	case *ast.ForceUnwrapExpr:
 		c.checkExpr(mod, e.Expr, ctx, ss)
+	case *ast.TryExpr:
+		c.checkExpr(mod, e.Expr, ctx, ss)
+		if _, ok := isNSErrorTuple(c.inferExprType(mod, e.Expr, ss)); !ok {
+			c.diags.ErrorWithHint(
+				e.Pos,
+				"'try' requires an expression returning a '(T?, NSError?)' or '(T, NSError?)' tuple",
+				"use 'try' only with calls that return an error tuple as their second element",
+			)
+		}
+		if _, ok := isNSErrorTuple(ctx.expectedRet); !ok {
+			c.diags.ErrorWithHint(
+				e.Pos,
+				"'try' can only be used inside a function returning a '(_, NSError?)' tuple",
+				"change the enclosing function's return type to '(T?, NSError?)' or handle the error with 'let (val, err) = ...'",
+			)
+		}
 	case *ast.MemberExpr:
 		// Check cross-module visibility: modOrAlias.symbol
 		if id, ok := e.Object.(*ast.IdentExpr); ok {
-			if targetModName, isAlias := mod.Aliases[id.Name]; isAlias {
-				c.checkImportedSymbolVisibility(targetModName, e.Member, e.Pos)
-			} else if c.modules.Has(id.Name) {
-				c.checkImportedSymbolVisibility(id.Name, e.Member, e.Pos)
+			isLocal := false
+			if ss != nil {
+				if _, found := ss.Current().Lookup(id.Name); found {
+					isLocal = true
+				}
+			}
+			if !isLocal {
+				if targetModName, isAlias := mod.Aliases[id.Name]; isAlias {
+					c.checkImportedSymbolVisibility(targetModName, e.Member, e.Pos)
+				} else if c.modules.Has(id.Name) {
+					c.checkImportedSymbolVisibility(id.Name, e.Member, e.Pos)
+				}
 			}
 		}
 		c.checkExpr(mod, e.Object, ctx, ss)
@@ -885,19 +969,11 @@ func (c *Checker) checkCallExpr(mod *ModuleInfo, call *ast.CallExpr, ctx checkCt
 		}
 	}
 
-	// Check mutating collection methods on immutable collection
+	// Check mutating collection methods on immutable collection (driven by builtins.go)
 	if mem, ok := call.Callee.(*ast.MemberExpr); ok && ss != nil {
-		switch mem.Member {
-		case "append", "pop", "removeAt", "insert", "remove", "clear":
-			if objID, ok := mem.Object.(*ast.IdentExpr); ok {
-				if sym, found := ss.Current().Lookup(objID.Name); found && sym.IsLet {
-					// `String.remove(target)` is non-mutating (returns a new String);
-					// only block `remove` on Dict collections.
-					if mem.Member == "remove" {
-						if _, isDict := sym.Type.(*ast.DictType); !isDict {
-							break
-						}
-					}
+		if objID, ok := mem.Object.(*ast.IdentExpr); ok {
+			if sym, found := ss.Current().Lookup(objID.Name); found && sym.IsLet {
+				if IsMutatingBuiltinMethod(sym.Type, mem.Member) {
 					c.diags.ErrorWithHint(
 						call.Pos,
 						fmt.Sprintf("cannot call '%s' on immutable collection '%s'", mem.Member, objID.Name),
@@ -909,43 +985,17 @@ func (c *Checker) checkCallExpr(mod *ModuleInfo, call *ast.CallExpr, ctx checkCt
 	}
 
 	// Check Cocoa bridge API availability guard (IntroducedIn vs macos_min / @available)
-	if c.bridge != nil {
-		if mem, ok := call.Callee.(*ast.MemberExpr); ok {
-			var clsName string
-			isClassMethod := false
-			if objID, ok := mem.Object.(*ast.IdentExpr); ok {
-				if _, isCocoa := c.bridge.Classes[objID.Name]; isCocoa {
-					clsName = objID.Name
-					isClassMethod = true
-				}
-			}
-			if clsName == "" {
-				if recvT := c.inferExprType(mod, mem.Object, ss); recvT != nil {
-					if opt, isOpt := recvT.(*ast.OptionalType); isOpt {
-						recvT = opt.Inner
-					}
-					if nt, ok := recvT.(*ast.NamedType); ok {
-						if _, isCocoa := c.bridge.Classes[nt.Name]; isCocoa {
-							clsName = nt.Name
-						}
-					}
-				}
-			}
-			if clsName != "" {
-				if rc, err := c.bridge.ResolveMethod(clsName, mem.Member, callArgLabels(call.Args), isClassMethod); err == nil && rc.VersionGuard != "" {
-					effectiveMin := c.bridge.MacOSMin
-					if ctx.availVersion != "" && bridge.CompareVersions(ctx.availVersion, effectiveMin) > 0 {
-						effectiveMin = ctx.availVersion
-					}
-					if bridge.CompareVersions(rc.VersionGuard, effectiveMin) > 0 {
-						c.diags.ErrorWithHint(
-							call.Pos,
-							fmt.Sprintf("'%s' requires macOS %s, but macos_min is %s", rc.Selector, rc.VersionGuard, c.bridge.MacOSMin),
-							fmt.Sprintf("guard with 'if @available(macOS %s) { ... }' or raise macos_min in owift.toml", rc.VersionGuard),
-						)
-					}
-				}
-			}
+	if rc := c.resolveBridgedMethod(mod, call, ss); rc != nil && rc.VersionGuard != "" {
+		effectiveMin := c.bridge.MacOSMin
+		if ctx.availVersion != "" && bridge.CompareVersions(ctx.availVersion, effectiveMin) > 0 {
+			effectiveMin = ctx.availVersion
+		}
+		if bridge.CompareVersions(rc.VersionGuard, effectiveMin) > 0 {
+			c.diags.ErrorWithHint(
+				call.Pos,
+				fmt.Sprintf("'%s' requires macOS %s, but macos_min is %s", rc.Selector, rc.VersionGuard, c.bridge.MacOSMin),
+				fmt.Sprintf("guard with 'if @available(macOS %s) { ... }' or raise macos_min in owift.toml", rc.VersionGuard),
+			)
 		}
 	}
 
@@ -966,7 +1016,7 @@ func (c *Checker) checkCallExpr(mod *ModuleInfo, call *ast.CallExpr, ctx checkCt
 		}
 	}
 
-	c.checkInoutCallArgs(mod, call)
+	c.checkInoutCallArgs(mod, call, ss)
 
 	if id, ok := call.Callee.(*ast.IdentExpr); ok {
 		c.checkIdentResolved(mod, id, ss, true)
@@ -1024,7 +1074,7 @@ func (c *Checker) checkInoutOperand(mod *ModuleInfo, pos token.Pos, operand ast.
 	}
 }
 
-func (c *Checker) checkInoutCallArgs(mod *ModuleInfo, call *ast.CallExpr) {
+func (c *Checker) checkInoutCallArgs(mod *ModuleInfo, call *ast.CallExpr, ss *ScopeStack) {
 	var targetFn *ast.FuncDecl
 	switch cal := call.Callee.(type) {
 	case *ast.IdentExpr:
@@ -1035,6 +1085,11 @@ func (c *Checker) checkInoutCallArgs(mod *ModuleInfo, call *ast.CallExpr) {
 		}
 	case *ast.MemberExpr:
 		if objID, ok := cal.Object.(*ast.IdentExpr); ok {
+			if ss != nil {
+				if _, isLocal := ss.Current().Lookup(objID.Name); isLocal {
+					break
+				}
+			}
 			tModName := objID.Name
 			if resolved, isAlias := mod.Aliases[objID.Name]; isAlias {
 				tModName = resolved
@@ -1328,6 +1383,62 @@ func (c *Checker) isProtocol(mod *ModuleInfo, name string) bool {
 	return false
 }
 
+func narrowedNilIdent(cond ast.Expr) (string, bool) {
+	bin, ok := cond.(*ast.BinaryExpr)
+	if !ok || bin.Op != token.NEQ {
+		return "", false
+	}
+	if id, ok := bin.Left.(*ast.IdentExpr); ok {
+		if _, isNil := bin.Right.(*ast.NilLit); isNil {
+			return id.Name, true
+		}
+	}
+	if id, ok := bin.Right.(*ast.IdentExpr); ok {
+		if _, isNil := bin.Left.(*ast.NilLit); isNil {
+			return id.Name, true
+		}
+	}
+	return "", false
+}
+
+func (c *Checker) isTaggedValueOptional(mod *ModuleInfo, inner ast.TypeExpr) bool {
+	if _, isCPtr := inner.(*ast.CPtrType); isCPtr {
+		return false
+	}
+	nt, ok := inner.(*ast.NamedType)
+	if !ok {
+		return false
+	}
+	switch nt.Name {
+	case "i8", "ui8", "i16", "ui16", "i32", "ui32", "i64", "ui64",
+		"isize", "usize", "int", "uint", "f32", "f64", "float", "double",
+		"bool", "NSRect", "NSPoint", "NSSize":
+		return true
+	}
+	if mod != nil {
+		if sym, ok := mod.Scope.Lookup(nt.Name); ok {
+			return sym.Kind == SymObject || sym.Kind == SymEnum
+		}
+	}
+	return false
+}
+
+func isNSErrorTuple(t ast.TypeExpr) (ast.TypeExpr, bool) {
+	tt, ok := t.(*ast.TupleType)
+	if !ok || len(tt.Elems) != 2 {
+		return nil, false
+	}
+	errT := tt.Elems[1]
+	if opt, isOpt := errT.(*ast.OptionalType); isOpt {
+		errT = opt.Inner
+	}
+	nt, ok := errT.(*ast.NamedType)
+	if !ok || nt.Name != "NSError" {
+		return nil, false
+	}
+	return tt.Elems[0], true
+}
+
 func (c *Checker) superHasMethod(mod *ModuleInfo, superName, methodName string) bool {
 	cur := superName
 	for cur != "" {
@@ -1357,20 +1468,48 @@ func (c *Checker) superHasMethod(mod *ModuleInfo, superName, methodName string) 
 }
 
 func (c *Checker) cocoaOrProtoHasMethod(superName string, protocols []string, methodName string) bool {
-	if cls, ok := c.bridge.Classes[superName]; ok {
+	if c.bridge == nil {
+		return false
+	}
+	cur := superName
+	for cur != "" {
+		cls, ok := c.bridge.Classes[cur]
+		if !ok {
+			break
+		}
 		for sel := range cls.Methods {
 			if sel == methodName || strings.HasPrefix(sel, methodName+":") {
 				return true
 			}
 		}
+		cur = cls.Superclass
+	}
+	visited := make(map[string]bool)
+	var checkProto func(name string) bool
+	checkProto = func(name string) bool {
+		if visited[name] {
+			return false
+		}
+		visited[name] = true
+		proto, ok := c.bridge.Protocols[name]
+		if !ok {
+			return false
+		}
+		for sel := range proto.Methods {
+			if sel == methodName || strings.HasPrefix(sel, methodName+":") {
+				return true
+			}
+		}
+		for _, parent := range proto.Inherits {
+			if checkProto(parent) {
+				return true
+			}
+		}
+		return false
 	}
 	for _, pName := range protocols {
-		if proto, ok := c.bridge.Protocols[pName]; ok {
-			for sel := range proto.Methods {
-				if sel == methodName || strings.HasPrefix(sel, methodName+":") {
-					return true
-				}
-			}
+		if checkProto(pName) {
+			return true
 		}
 	}
 	return false

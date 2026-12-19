@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"owift/internal/ast"
+	"owift/internal/bridge"
 	"owift/internal/diagnostic"
 	"owift/internal/parser"
 )
@@ -844,5 +845,208 @@ func testBad(m: Mode, n: i64) -> void {
 		if !strings.Contains(rendered, w) {
 			t.Errorf("missing expected diagnostic %q in:\n%s", w, rendered)
 		}
+	}
+}
+
+func TestAnalyzerCollectionMutationTypeCheck(t *testing.T) {
+	src := `
+class Canvas {
+    var dirty: bool = false;
+    func clear() -> void {
+        self.dirty = true;
+    }
+    func append(x: i64) -> void {
+        self.dirty = x > 0;
+    }
+}
+
+func main() -> void {
+    let c = Canvas();
+    c.clear();
+    c.append(1);
+}
+`
+	bag := diagnostic.NewBag()
+	f := parser.Parse("non_coll.ow", src, bag)
+	if bag.HasErrors() {
+		t.Fatalf("unexpected parse errors: %v", bag.Err())
+	}
+	NewChecker(bag, nil).CheckFiles([]*ast.File{f})
+	if bag.HasErrors() {
+		t.Fatalf("expected non-collection clear()/append() on let class to pass, got:\n%s", bag.Render(map[string]string{"non_coll.ow": src}))
+	}
+
+	badSrc := `
+func main() -> void {
+    let arr = [1, 2, 3];
+    arr.append(4);
+    let dict = Dict<String, i64>{"a": 1};
+    dict.remove("a");
+    dict.clear();
+}
+`
+	badBag := diagnostic.NewBag()
+	bf := parser.Parse("bad_coll.ow", badSrc, badBag)
+	if badBag.HasErrors() {
+		t.Fatalf("unexpected parse errors: %v", badBag.Err())
+	}
+	NewChecker(badBag, nil).CheckFiles([]*ast.File{bf})
+	rendered := badBag.Render(map[string]string{"bad_coll.ow": badSrc})
+	for _, want := range []string{
+		"cannot call 'append' on immutable collection 'arr'",
+		"cannot call 'remove' on immutable collection 'dict'",
+		"cannot call 'clear' on immutable collection 'dict'",
+	} {
+		if !strings.Contains(rendered, want) {
+			t.Errorf("missing expected diagnostic %q in:\n%s", want, rendered)
+		}
+	}
+}
+
+func TestAnalyzerOverrideInheritedProtocol(t *testing.T) {
+	reg := bridge.NewRegistry("12.0", "10.9")
+	bridge.ApplyBuiltins(reg)
+	reg.Protocols["BaseEditProto"] = &bridge.ProtocolInfo{
+		Name: "BaseEditProto",
+		Methods: map[string]*bridge.MethodInfo{
+			"controlTextDidChange:": {Selector: "controlTextDidChange:", Optional: true},
+		},
+	}
+	reg.Protocols["ChildFieldProto"] = &bridge.ProtocolInfo{
+		Name:     "ChildFieldProto",
+		Inherits: []string{"BaseEditProto"},
+		Methods:  map[string]*bridge.MethodInfo{},
+	}
+
+	src := `
+class MyDelegate: NSObject, ChildFieldProto {
+    override func controlTextDidChange(note: NSObject) -> void {
+        let _ = note;
+    }
+}
+`
+	bag := diagnostic.NewBag()
+	f := parser.Parse("proto_override.ow", src, bag)
+	if bag.HasErrors() {
+		t.Fatalf("unexpected parse errors: %v", bag.Err())
+	}
+	NewChecker(bag, reg).CheckFiles([]*ast.File{f})
+	if bag.HasErrors() {
+		t.Fatalf("expected override of inherited protocol method to pass, got:\n%s", bag.Render(map[string]string{"proto_override.ow": src}))
+	}
+}
+
+func TestAnalyzerSelfPackageImport(t *testing.T) {
+	compatSrc := `
+func helper*() -> i64 {
+    return 42;
+}
+`
+	appSrc := `
+import my_pkg.compat as compat
+
+func main() -> i64 {
+    return compat.helper();
+}
+`
+	bag := diagnostic.NewBag()
+	f1 := parser.Parse("src/compat.ow", compatSrc, bag)
+	f2 := parser.Parse("src/app.ow", appSrc, bag)
+	if bag.HasErrors() {
+		t.Fatalf("unexpected parse errors: %v", bag.Err())
+	}
+	checker := NewChecker(bag, nil)
+	checker.SetSelfPackage("my_pkg")
+	res := checker.CheckFiles([]*ast.File{f1, f2})
+	if bag.HasErrors() {
+		t.Fatalf("expected self-package import to resolve, got:\n%s", bag.Render(map[string]string{
+			"src/compat.ow": compatSrc,
+			"src/app.ow":    appSrc,
+		}))
+	}
+	appMod, ok := res.Modules.Get("app")
+	if !ok {
+		t.Fatalf("expected 'app' module in result")
+	}
+	if appMod.Aliases["compat"] != "compat" {
+		t.Errorf("expected alias 'compat' to resolve to 'compat', got %q", appMod.Aliases["compat"])
+	}
+}
+
+func TestAnalyzerTryAndOptionalCPtr(t *testing.T) {
+	badSrc := `
+func plain() -> i64 {
+    return 1;
+}
+
+func badTryContext(path: String) -> void {
+    let _ = try readFile(path);
+}
+
+func badTryOperand(path: String) -> (String?, NSError?) {
+    let _ = try plain();
+    return (nil, nil);
+}
+
+@noarc func badOptDeref(opt: @cPtr<f32>?) -> f32 {
+    return *opt;
+}
+`
+	bag := diagnostic.NewBag()
+	f := parser.Parse("p2_bad.ow", badSrc, bag)
+	if bag.HasErrors() {
+		t.Fatalf("unexpected parse errors: %v", bag.Err())
+	}
+	NewChecker(bag, nil).CheckFiles([]*ast.File{f})
+	rendered := bag.Render(map[string]string{"p2_bad.ow": badSrc})
+	for _, want := range []string{
+		"'try' can only be used inside a function returning a '(_, NSError?)' tuple",
+		"'try' requires an expression returning a '(T?, NSError?)' or '(T, NSError?)' tuple",
+		"cannot dereference non-typed-pointer type '@cPtr<f32>?'",
+	} {
+		if !strings.Contains(rendered, want) {
+			t.Errorf("missing expected diagnostic %q in:\n%s", want, rendered)
+		}
+	}
+}
+
+func TestAnalyzerSetReturnTryAndNarrowing(t *testing.T) {
+	src := `
+func inner(x: i64) -> (i64?, NSError?) {
+    return (x, nil);
+}
+
+func forward(x: i64) -> (i64?, NSError?) {
+    return try inner(x);
+}
+
+func main() -> void {
+    var s: Set<String> = Set<String>();
+    s.insert("a");
+    let _ = s.contains("a");
+    let _ = s.count;
+
+    let opt: String? = "hi";
+    if opt != nil {
+        let _ = opt.length();
+    }
+    guard opt != nil else {
+        return;
+    }
+    let _ = opt.length();
+
+    let d = Dict<String, i64>{"a": 1};
+    let _ = d.mapValues((v: i64) -> i64 { return v + 1; });
+    let _ = d.filter((k: String, v: i64) -> bool { return v > 0; });
+}
+`
+	bag := diagnostic.NewBag()
+	f := parser.Parse("p4_ok.ow", src, bag)
+	if bag.HasErrors() {
+		t.Fatalf("unexpected parse errors: %v", bag.Err())
+	}
+	NewChecker(bag, nil).CheckFiles([]*ast.File{f})
+	if bag.HasErrors() {
+		t.Fatalf("expected valid P4 code to pass, got:\n%s", bag.Render(map[string]string{"p4_ok.ow": src}))
 	}
 }

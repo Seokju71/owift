@@ -1,7 +1,7 @@
 # Owift Language Specification & AI Programming Reference (`owift-SPEC.md`)
 
 > **Target Audience:** AI coding agents and developers writing production Owift (`.ow`) programs.  
-> **Scope:** Complete, implementation-verified specification of Owift (v0.2.5+ with `f32` contextual literal inference, `inout`/`&`, `@cSlice<T>`, `switch`/`enum` exhaustiveness, associated-value `enum` tagged unions, `guard let`/`guard cond`, user-defined POD `object<T>` & `func<T>` monomorphization, auto-resolved `std.*` library, frontend static type checker, `owift test`, `owift fmt`, and `owift lsp`).  
+> **Scope:** Complete, implementation-verified specification of Owift (v0.3.0 with `try`/`return try` error propagation, flow-sensitive optional narrowing, `@cPtr<T>?`, `Set<T>`, collection higher-order methods, pure Owift `std.json`, `if @available(macOS X.Y)` version guards, `f32` contextual literal inference, `inout`/`&`, `@cSlice<T>`, `switch`/`enum` exhaustiveness, associated-value `enum` tagged unions, `guard let`/`guard cond`, user-defined POD `object<T>` & `func<T>` monomorphization, auto-resolved `std.*` library, frontend static type checker, `owift test`, `owift fmt`, and `owift lsp`).  
 > **Compilation Target:** Objective-C (`.h`/`.m`) + C hybrid compiled with Apple Clang (`/usr/bin/clang`, `-fobjc-arc`, `macos_min = "10.9"`+).
 
 ---
@@ -446,14 +446,23 @@ func dispatch_audio(raw: @cPtr, n: i64) -> void {
   - Under `owift test`, failed assertions record `FAIL <file>:<line>: <msg>` and mark the test failed while continuing subsequent tests; outside `owift test`, they print to `stderr` and `abort()`.
 
 ### 10.2 `String` Operators & Methods
-- Operators: `+` (nil-safe concat), `==`, `!=` (content equality).
+- Operators: `+` (nil-safe concat), `==`, `!=` (content equality), `<`, `<=`, `>`, `>=` (lexicographical ordering via `compare:`).
 - Interpolation format specifiers: `${x:.2f}`, `${n:04d}`, `${n:02X}`, `${x:e}`, `${x:g}`, `${s:10s}`, etc.
 - Methods: `length()`, `isEmpty()`, `contains(sub)`, `startsWith(p)`, `endsWith(s)`, `indexOf(sub)` (`-1` if not found), `slice(start, len)`, `substringFrom(i)`, `substringTo(i)`, `replace(old, new)`, `remove(target)`, `split(sep) -> [String]`, `trim()`, `upper()`, `lower()`, `toInt() -> i64?`, `toFloat() -> f64?`.
 
 ### 10.3 Collection Methods
-- **Array `[T]`:** `count`, `isEmpty()`, `contains(v)`, `first()`, `last()`, `join(sep)` (on `[String]`); mutating (requires `var`): `append(v)`, `pop()`, `removeAt(i)`, `insert(i, v)`, `clear()`, `arr[i] = v`.
-- **Dict `Dict<K, V>`:** `count`, `isEmpty()`, `has(k)`, `keys()`, `values()`; mutating (requires `var`): `remove(k)`, `clear()`, `dict[k] = v`.
+- **Array `[T]`:** `count`, `isEmpty()`, `contains(v)`, `first()`, `last()`, `join(sep)` (on `[String]`), `map(fn)`, `filter(pred)`, `reduce(init, fn)`; mutating (requires `var`): `append(v)`, `pop()`, `removeAt(i)`, `insert(i, v)`, `clear()`, `arr[i] = v`.
+- **Dict `Dict<K, V>`:** `count`, `isEmpty()`, `has(k)`, `keys()`, `values()`, `mapValues(fn)`, `filter(pred)`; mutating (requires `var`): `remove(k)`, `clear()`, `dict[k] = v`.
+- **Set `Set<T>`:** `Set<T>()`, `Set<T>(arr)` backed by `NSSet`/`NSMutableSet`; `count`, `isEmpty()`, `contains(v)`; mutating (requires `var`): `insert(v)`, `remove(v)`, `clear()`.
+- Mutable `var` class properties of type `[T]`, `Dict<K, V>`, or `Set<T>` are lowered to `NSMutableArray *`, `NSMutableDictionary *`, and `NSMutableSet *` respectively.
+- Mutating collection method restrictions apply only to `[T]` and `Dict<K, V>` receivers (centralized in `internal/analyzer/builtins.go`); user-defined `class`/`object` methods named `clear`, `append`, etc. are unaffected.
 - Out-of-bounds/nil accesses are bounds-checked and return safe defaults (`0`/`nil`) rather than crashing.
+
+### 10.4 Error Propagation (`try`), Discard (`_`), and Optional C Pointers (`@cPtr<T>?`)
+- **Discard binding (`let _ = expr;`):** Evaluates `expr` as `(void)(expr);` without introducing a `_` variable, allowing multiple discards in the same scope.
+- **Error propagation (`try expr`):** Inside a function returning a 2-tuple `(_, NSError?)`, `let v = try expr;`, `let _ = try expr;`, `try expr;`, and `return try expr;` evaluate an expression returning `(T?, NSError?)` or `(T, NSError?)`, return `(zero, err)` early if `err != nil`, and otherwise bind (or return as `(val, nil)`) the unwrapped value `T`.
+- **Flow-sensitive optional narrowing:** After `if x != nil { ... }` or `guard x != nil else { return; }`, reference/pointer optionals (`String?`, classes, `[T]?`, `Dict<K, V>?`, `Set<T>?`, `NSError?`, `@cPtr<T>?`) are automatically narrowed to their non-optional type `T` within the guarded scope. Tagged value optionals (`i64?`, `bool?`, POD `object?`) continue to use `if let` / `guard let`.
+- **Optional C pointers (`@cPtr<T>?`):** Lowered directly to nullable C pointers (`T *`, never wrapped in tagged optional structs or marked `__strong`). Dereferencing (`*p`) requires unwrapping via `if let p = optPtr` or `guard let p = optPtr`.
 
 ### 10.4 Standard Library (`std.*`, Auto-Resolved)
 No `owift.toml` dependency entry is required; import directly in single files or projects:
@@ -462,7 +471,7 @@ No `owift.toml` dependency entry is required; import directly in single files or
 | :--- | :--- | :--- |
 | `std.path` | `join`, `base`, `dir`, `ext`, `stem`, `clean`, `isAbs` | `NSString` path APIs |
 | `std.fs` | `exists`, `isDir`, `isFile`, `readText`, `writeText`, `mkdir`, `remove`, `move`, `copy`, `listDir`, `cwd`, `env` | `NSFileManager`, `NSProcessInfo` |
-| `std.json` | `JsonValue`, `parse`, `stringify`, `parseDict`, `stringifyDict`, `fromString`/`fromInt`/`fromFloat`/`fromBool`, `emptyObject`/`emptyArray`, `set`, `push` | `NSJSONSerialization` |
+| `std.json` | `JsonKind`, `JsonValue`, `parse`, `stringify`, `parseDict`, `stringifyDict`, `fromString`/`fromInt`/`fromFloat`/`fromBool`, `nullValue`, `emptyObject`/`emptyArray`, `set`, `push` | Pure Owift (0 `@objc`) |
 | `std.regex` | `Regex`, `RegexMatch`, `compile`, `isMatch`, `find`, `findAll`, `replaceAll` | `NSRegularExpression` |
 | `std.process` | `ProcessResult`, `run`, `runShell`, `pid`, `processArgs` | `NSTask`, `NSProcessInfo` |
 | `std.http` | `HttpResponse`, `request`, `get`, `post` | `NSURLSession` (macOS 10.9+) |
@@ -480,6 +489,8 @@ No `owift.toml` dependency entry is required; import directly in single files or
 - **Cocoa Bridge & Version Guards:**
   - Classes/methods registered in `.bridgesupport` / `internal/bridge/builtins.go` (e.g. `NSApplication.sharedApplication()`, `NSWindow(...)`, `NSButton(...)`, `NSTextField(...)`, `win.setTitle(...)`, `@sel(onClick:)`) can be called directly in pure Owift syntax. Unbridged APIs can be wrapped in `@objc { ... }`.
   - **Compile-time `IntroducedIn` guard:** Calling a bridged Cocoa class or instance method whose `IntroducedIn` version exceeds both `macos_min` and any enclosing `if @available(macOS X.Y)` guard emits a compile-time error with a hint to guard or raise `macos_min`.
+  - **`override` & protocol inheritance:** `override` checks walk both Cocoa superclass chains and inherited protocol chains (`ProtocolInfo.Inherits`).
+  - **Package self-import:** Standalone `owift check` / `owift build` / `owift test` runs resolve `import <pkg_name>.<mod>` against the current project's `src/` modules using `[package] name` from `owift.toml`. Local variables shadow module names when resolving member calls.
 - **Core Shared Framework Packages (`libs/core/`):**
   - `cocoa_ui` (AppKit 10.9+ baseline, `app.on_main`, `AppWindow` lifecycle, `Label`/`Button`/`TextField`/`Checkbox`/`Slider`/`ImageView`, `dialog.ow`, `layout.ow`, `compat.ow` `@available` helpers)
   - `owift_math` (`Accelerate` / `math.h` / `vDSP`), `owift_audio` (`AudioToolbox`, `CoreAudio`, `CoreMIDI`), `owift_net` (`Network.framework` 10.14+ & POSIX 10.9+ fallback), `owift_gfx` (`CoreGraphics`, `CoreImage`, `ImageIO`), `owift_sec` (`Security`), `owift_metal` (`Metal` 10.11+), `owift_io` (`IOKit`).

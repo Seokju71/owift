@@ -2,7 +2,7 @@
   "name": "owift",
   "displayName": "Owift Language",
   "description": "Syntax highlighting, snippets, language configuration, and build/run commands for Owift (.ow)",
-  "version": "0.2.5",
+  "version": "0.3.0",
   "publisher": "owift",
   "icon": "icon.png",
   "engines": {

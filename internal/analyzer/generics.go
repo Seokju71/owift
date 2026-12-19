@@ -366,7 +366,7 @@ func (c *Checker) checkTypeUse(mod *ModuleInfo, t ast.TypeExpr) {
 		}
 		canonMod, sym := c.resolveNamedType(mod, n)
 		if sym == nil {
-			if len(n.TypeArgs) > 0 && n.Name != "Dict" {
+			if len(n.TypeArgs) > 0 && n.Name != "Dict" && n.Name != "Set" {
 				c.diags.Errorf(n.Pos, "type '%s' is not generic", n.Name)
 			}
 			return

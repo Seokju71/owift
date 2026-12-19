@@ -565,6 +565,16 @@ type ForceUnwrapExpr struct {
 func (e *ForceUnwrapExpr) Span() token.Pos { return e.Pos }
 func (e *ForceUnwrapExpr) exprNode()       {}
 
+// TryExpr represents `try expr`, unwrapping a `(T?, NSError?)` or `(T, NSError?)`
+// result and early-returning `(zero, err)` from the enclosing function on error.
+type TryExpr struct {
+	Pos  token.Pos
+	Expr Expr
+}
+
+func (e *TryExpr) Span() token.Pos { return e.Pos }
+func (e *TryExpr) exprNode()       {}
+
 type TupleExpr struct {
 	Pos   token.Pos
 	Elems []Expr

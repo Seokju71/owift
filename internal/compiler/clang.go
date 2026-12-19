@@ -19,7 +19,7 @@ import (
 	"owift/internal/token"
 )
 
-const CodegenVersion = "0.2.5"
+const CodegenVersion = "0.3.0"
 
 // Options controls a Clang build invocation.
 type Options struct {

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"owift/internal/ast"
+	"owift/internal/bridge"
 	"owift/internal/token"
 )
 
@@ -885,6 +886,13 @@ func (c *Checker) inferExprType(mod *ModuleInfo, expr ast.Expr, ss *ScopeStack) 
 			}
 			return innerT
 		}
+	case *ast.TryExpr:
+		if firstT, ok := isNSErrorTuple(c.inferExprType(mod, e.Expr, ss)); ok {
+			if opt, isOpt := firstT.(*ast.OptionalType); isOpt {
+				return opt.Inner
+			}
+			return firstT
+		}
 	case *ast.MemberExpr:
 		return c.inferMemberType(mod, e, ss)
 	case *ast.CallExpr:
@@ -940,20 +948,89 @@ func (c *Checker) inferIndexType(mod *ModuleInfo, e *ast.IndexExpr, ss *ScopeSta
 	return nil
 }
 
+func bridgeReturnType(raw string) ast.TypeExpr {
+	isOpt := false
+	if strings.HasSuffix(raw, "?") {
+		isOpt = true
+		raw = strings.TrimSuffix(raw, "?")
+	}
+	var base ast.TypeExpr
+	if strings.HasPrefix(raw, "[") && strings.HasSuffix(raw, "]") {
+		elem := strings.TrimSpace(raw[1 : len(raw)-1])
+		base = &ast.ArrayType{Elem: bridgeReturnType(elem)}
+	} else {
+		base = &ast.NamedType{Name: raw}
+	}
+	if isOpt {
+		return &ast.OptionalType{Inner: base}
+	}
+	return base
+}
+
+func (c *Checker) resolveBridgedMethod(mod *ModuleInfo, call *ast.CallExpr, ss *ScopeStack) *bridge.ResolvedCall {
+	if c.bridge == nil {
+		return nil
+	}
+	mem, ok := call.Callee.(*ast.MemberExpr)
+	if !ok {
+		return nil
+	}
+	var clsName string
+	isClassMethod := false
+	if objID, ok := mem.Object.(*ast.IdentExpr); ok {
+		if _, isCocoa := c.bridge.Classes[objID.Name]; isCocoa {
+			clsName = objID.Name
+			isClassMethod = true
+		}
+	}
+	if clsName == "" {
+		if recvT := c.inferExprType(mod, mem.Object, ss); recvT != nil {
+			if opt, isOpt := recvT.(*ast.OptionalType); isOpt {
+				recvT = opt.Inner
+			}
+			if nt, ok := recvT.(*ast.NamedType); ok {
+				lookupName := nt.Name
+				if lookupName == "String" {
+					lookupName = "NSString"
+				}
+				if _, isCocoa := c.bridge.Classes[lookupName]; isCocoa {
+					clsName = lookupName
+				}
+			}
+		}
+	}
+	if clsName == "" {
+		return nil
+	}
+	rc, err := c.bridge.ResolveMethod(clsName, mem.Member, callArgLabels(call.Args), isClassMethod)
+	if err != nil {
+		return nil
+	}
+	return rc
+}
+
+func (c *Checker) resolveModuleRef(mod *ModuleInfo, name string, ss *ScopeStack) (string, bool) {
+	if ss != nil {
+		if _, isLocal := ss.Current().Lookup(name); isLocal {
+			return "", false
+		}
+	}
+	if mod != nil {
+		if resolved, isAlias := mod.Aliases[name]; isAlias {
+			return resolved, true
+		}
+	}
+	if c.modules.Has(name) {
+		return name, true
+	}
+	return "", false
+}
+
 func (c *Checker) inferMemberType(mod *ModuleInfo, e *ast.MemberExpr, ss *ScopeStack) ast.TypeExpr {
 	// Check module-qualified variable or enum case: `mod.varName` or `EnumName.caseName`
 	if id, ok := e.Object.(*ast.IdentExpr); ok {
 		// Module / alias lookup
-		tModName := id.Name
-		isModRef := false
-		if mod != nil {
-			if resolved, isAlias := mod.Aliases[id.Name]; isAlias {
-				tModName = resolved
-				isModRef = true
-			} else if c.modules.Has(id.Name) {
-				isModRef = true
-			}
-		}
+		tModName, isModRef := c.resolveModuleRef(mod, id.Name, ss)
 		if isModRef {
 			if targetMod, ok := c.modules.Get(tModName); ok {
 				if sym, found := targetMod.Scope.Lookup(e.Member); found {
@@ -997,6 +1074,10 @@ func (c *Checker) inferMemberType(mod *ModuleInfo, e *ast.MemberExpr, ss *ScopeS
 			return wrapOpt(&ast.NamedType{Name: "usize"})
 		case *ast.CSliceType:
 			return wrapOpt(&ast.NamedType{Name: "i64"})
+		case *ast.NamedType:
+			if objT.(*ast.NamedType).Name == "Set" {
+				return wrapOpt(&ast.NamedType{Name: "usize"})
+			}
 		}
 	}
 	if e.Member == "ptr" {
@@ -1125,6 +1206,11 @@ func (c *Checker) inferCallType(mod *ModuleInfo, e *ast.CallExpr, ss *ScopeStack
 			}
 		}
 
+		// Built-in Set<T>() / Set<T>(arr) constructor
+		if cal.Name == "Set" {
+			return &ast.NamedType{Name: "Set", TypeArgs: e.TypeArgs}
+		}
+
 		// Local variable of FuncType (closure/function pointer)
 		if ss != nil {
 			if sym, ok := ss.Current().Lookup(cal.Name); ok {
@@ -1182,16 +1268,7 @@ func (c *Checker) inferCallType(mod *ModuleInfo, e *ast.CallExpr, ss *ScopeStack
 	case *ast.MemberExpr:
 		// Module-qualified function or constructor: `mod.fn(...)` / `mod.MyObj(...)`
 		if objID, ok := cal.Object.(*ast.IdentExpr); ok {
-			tModName := objID.Name
-			isModRef := false
-			if mod != nil {
-				if resolved, isAlias := mod.Aliases[objID.Name]; isAlias {
-					tModName = resolved
-					isModRef = true
-				} else if c.modules.Has(objID.Name) {
-					isModRef = true
-				}
-			}
+			tModName, isModRef := c.resolveModuleRef(mod, objID.Name, ss)
 			if isModRef {
 				if targetMod, ok := c.modules.Get(tModName); ok {
 					if sym, ok := targetMod.Scope.Lookup(cal.Member); ok {
@@ -1231,12 +1308,8 @@ func (c *Checker) inferCallType(mod *ModuleInfo, e *ast.CallExpr, ss *ScopeStack
 			}
 
 			// Cocoa class static/factory method: `NSString.stringWithFormat(...)`
-			if c.bridge != nil {
-				if _, isCocoa := c.bridge.Classes[objID.Name]; isCocoa {
-					if rc, err := c.bridge.ResolveMethod(objID.Name, cal.Member, callArgLabels(e.Args), true); err == nil && rc.Method.ReturnType != "" {
-						return &ast.NamedType{Name: rc.Method.ReturnType}
-					}
-				}
+			if rc := c.resolveBridgedMethod(mod, e, ss); rc != nil && rc.Method.ReturnType != "" {
+				return bridgeReturnType(rc.Method.ReturnType)
 			}
 		}
 
@@ -1282,6 +1355,23 @@ func (c *Checker) inferCallType(mod *ModuleInfo, e *ast.CallExpr, ss *ScopeStack
 				return wrapOpt(ct.Elem)
 			case "join":
 				return wrapOpt(&ast.NamedType{Name: "String"})
+			case "map":
+				if len(e.Args) == 1 {
+					if fnT, ok := c.inferExprType(mod, e.Args[0].Value, ss).(*ast.FuncType); ok && fnT.Return != nil {
+						return wrapOpt(&ast.ArrayType{Elem: fnT.Return})
+					}
+					if cl, ok := e.Args[0].Value.(*ast.ClosureExpr); ok && cl.ReturnType != nil {
+						return wrapOpt(&ast.ArrayType{Elem: cl.ReturnType})
+					}
+				}
+				return wrapOpt(&ast.ArrayType{Elem: ct.Elem})
+			case "filter":
+				return wrapOpt(ct)
+			case "reduce":
+				if len(e.Args) == 2 {
+					return wrapOpt(c.inferExprType(mod, e.Args[0].Value, ss))
+				}
+				return nil
 			case "append", "removeAt", "insert", "clear":
 				return &ast.NamedType{Name: "void"}
 			}
@@ -1293,10 +1383,30 @@ func (c *Checker) inferCallType(mod *ModuleInfo, e *ast.CallExpr, ss *ScopeStack
 				return wrapOpt(&ast.ArrayType{Elem: ct.Key})
 			case "values":
 				return wrapOpt(&ast.ArrayType{Elem: ct.Value})
+			case "mapValues":
+				if len(e.Args) == 1 {
+					if fnT, ok := c.inferExprType(mod, e.Args[0].Value, ss).(*ast.FuncType); ok && fnT.Return != nil {
+						return wrapOpt(&ast.DictType{Key: ct.Key, Value: fnT.Return})
+					}
+					if cl, ok := e.Args[0].Value.(*ast.ClosureExpr); ok && cl.ReturnType != nil {
+						return wrapOpt(&ast.DictType{Key: ct.Key, Value: cl.ReturnType})
+					}
+				}
+				return wrapOpt(ct)
+			case "filter":
+				return wrapOpt(ct)
 			case "remove", "clear":
 				return &ast.NamedType{Name: "void"}
 			}
 		case *ast.NamedType:
+			if ct.Name == "Set" {
+				switch cal.Member {
+				case "isEmpty", "contains":
+					return wrapOpt(&ast.NamedType{Name: "bool"})
+				case "insert", "remove", "clear":
+					return &ast.NamedType{Name: "void"}
+				}
+			}
 			if ct.Name == "String" {
 				if rt := stringMethodReturnType(cal.Member); rt != nil {
 					return wrapOpt(rt)
@@ -1321,12 +1431,8 @@ func (c *Checker) inferCallType(mod *ModuleInfo, e *ast.CallExpr, ss *ScopeStack
 				return wrapOpt(retT)
 			}
 			// Cocoa bridge instance method
-			if c.bridge != nil {
-				if _, isCocoa := c.bridge.Classes[ct.Name]; isCocoa {
-					if rc, err := c.bridge.ResolveMethod(ct.Name, cal.Member, callArgLabels(e.Args), false); err == nil && rc.Method.ReturnType != "" {
-						return wrapOpt(&ast.NamedType{Name: rc.Method.ReturnType})
-					}
-				}
+			if rc := c.resolveBridgedMethod(mod, e, ss); rc != nil && rc.Method.ReturnType != "" {
+				return wrapOpt(bridgeReturnType(rc.Method.ReturnType))
 			}
 		}
 	}
@@ -1506,16 +1612,7 @@ func (c *Checker) checkCallArityAndTypes(mod *ModuleInfo, call *ast.CallExpr, ss
 	case *ast.MemberExpr:
 		// 1. Module-qualified call: `mod.fn(...)`, `alias.MyObj(...)`
 		if objID, ok := cal.Object.(*ast.IdentExpr); ok {
-			tModName := objID.Name
-			isModRef := false
-			if mod != nil {
-				if resolved, isAlias := mod.Aliases[objID.Name]; isAlias {
-					tModName = resolved
-					isModRef = true
-				} else if c.modules.Has(objID.Name) {
-					isModRef = true
-				}
-			}
+			tModName, isModRef := c.resolveModuleRef(mod, objID.Name, ss)
 			if isModRef {
 				if targetMod, ok := c.modules.Get(tModName); ok {
 					if sym, ok := targetMod.Scope.Lookup(cal.Member); ok {
@@ -1759,40 +1856,36 @@ func (c *Checker) checkClassInitArgs(mod, declMod *ModuleInfo, cls *ast.ClassDec
 }
 
 func (c *Checker) checkArrayMethodArgs(mod *ModuleInfo, arr *ast.ArrayType, method string, call *ast.CallExpr, ss *ScopeStack) {
+	spec, ok := LookupBuiltinMethod(BuiltinArray, method)
+	if !ok {
+		return
+	}
+	if len(call.Args) != spec.Arity {
+		c.diags.Errorf(call.Pos, "wrong number of arguments in call to 'Array.%s': expected %d, got %d", method, spec.Arity, len(call.Args))
+		return
+	}
 	switch method {
-	case "isEmpty", "first", "last", "pop", "clear":
-		if len(call.Args) != 0 {
-			c.diags.Errorf(call.Pos, "wrong number of arguments in call to 'Array.%s': expected 0, got %d", method, len(call.Args))
-		}
 	case "append", "contains":
-		if len(call.Args) != 1 {
-			c.diags.Errorf(call.Pos, "wrong number of arguments in call to 'Array.%s': expected 1, got %d", method, len(call.Args))
-		} else if arr.Elem != nil {
+		if arr.Elem != nil {
 			c.checkExprAssignable(mod, arr.Elem, call.Args[0].Value, ss, call.Args[0].Pos, fmt.Sprintf("argument of 'Array.%s'", method))
 		}
-	case "removeAt":
-		if len(call.Args) != 1 {
-			c.diags.Errorf(call.Pos, "wrong number of arguments in call to 'Array.removeAt': expected 1, got %d", len(call.Args))
-		}
 	case "join":
-		if len(call.Args) != 1 {
-			c.diags.Errorf(call.Pos, "wrong number of arguments in call to 'Array.join': expected 1, got %d", len(call.Args))
-		} else {
-			c.checkExprAssignable(mod, &ast.NamedType{Name: "String"}, call.Args[0].Value, ss, call.Args[0].Pos, "argument of 'Array.join'")
-		}
+		c.checkExprAssignable(mod, &ast.NamedType{Name: "String"}, call.Args[0].Value, ss, call.Args[0].Pos, "argument of 'Array.join'")
 	}
 }
 
 func (c *Checker) checkDictMethodArgs(mod *ModuleInfo, dict *ast.DictType, method string, call *ast.CallExpr, ss *ScopeStack) {
+	spec, ok := LookupBuiltinMethod(BuiltinDict, method)
+	if !ok {
+		return
+	}
+	if len(call.Args) != spec.Arity {
+		c.diags.Errorf(call.Pos, "wrong number of arguments in call to 'Dict.%s': expected %d, got %d", method, spec.Arity, len(call.Args))
+		return
+	}
 	switch method {
-	case "isEmpty", "keys", "values", "clear":
-		if len(call.Args) != 0 {
-			c.diags.Errorf(call.Pos, "wrong number of arguments in call to 'Dict.%s': expected 0, got %d", method, len(call.Args))
-		}
 	case "has", "remove":
-		if len(call.Args) != 1 {
-			c.diags.Errorf(call.Pos, "wrong number of arguments in call to 'Dict.%s': expected 1, got %d", method, len(call.Args))
-		} else if dict.Key != nil {
+		if dict.Key != nil {
 			keyOpt := dict.Key
 			if _, isOpt := keyOpt.(*ast.OptionalType); !isOpt {
 				keyOpt = &ast.OptionalType{Inner: keyOpt}
@@ -2154,7 +2247,7 @@ func (c *Checker) checkIdentResolved(mod *ModuleInfo, id *ast.IdentExpr, ss *Sco
 			return
 		}
 	}
-	if isAppleSDKPrefix(name) {
+	if isAppleSDKPrefix(name) || (isCallee && name == "Set") {
 		return
 	}
 	if isCallee {

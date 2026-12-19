@@ -65,6 +65,34 @@ func ApplyBuiltins(r *Registry) {
 		},
 		&MethodInfo{Selector: "length", ReturnType: "usize"},
 		&MethodInfo{Selector: "UTF8String", ReturnType: "@cStr"},
+		&MethodInfo{
+			Selector:   "dataUsingEncoding:",
+			Params:     []ParamInfo{{Label: "dataUsingEncoding", Type: "usize"}},
+			ReturnType: "NSData?",
+		},
+		&MethodInfo{
+			Selector: "initWithData:encoding:",
+			Params: []ParamInfo{
+				{Label: "data", Type: "NSData"},
+				{Label: "encoding", Type: "usize"},
+			},
+			ReturnType: "String?",
+		},
+		&MethodInfo{
+			Selector:   "stringByAppendingPathComponent:",
+			Params:     []ParamInfo{{Label: "stringByAppendingPathComponent", Type: "String"}},
+			ReturnType: "String",
+		},
+		&MethodInfo{Selector: "lastPathComponent", ReturnType: "String"},
+		&MethodInfo{Selector: "stringByDeletingLastPathComponent", ReturnType: "String"},
+		&MethodInfo{Selector: "pathExtension", ReturnType: "String"},
+		&MethodInfo{Selector: "stringByDeletingPathExtension", ReturnType: "String"},
+		&MethodInfo{Selector: "stringByStandardizingPath", ReturnType: "String"},
+		&MethodInfo{Selector: "isAbsolutePath", ReturnType: "bool"},
+	)
+
+	ensureClass("NSData", "NSObject",
+		&MethodInfo{Selector: "length", ReturnType: "usize"},
 	)
 
 	ensureClass("NSError", "NSObject",
@@ -169,6 +197,27 @@ func ApplyBuiltins(r *Registry) {
 			Params:     []ParamInfo{{Label: "setAction", Type: "@cPtr"}},
 			ReturnType: "void",
 		},
+		&MethodInfo{
+			Selector:   "setEnabled:",
+			Params:     []ParamInfo{{Label: "setEnabled", Type: "bool"}},
+			ReturnType: "void",
+		},
+		&MethodInfo{Selector: "isEnabled", ReturnType: "bool"},
+		&MethodInfo{Selector: "cell", ReturnType: "NSObject"},
+		&MethodInfo{
+			Selector:   "setDoubleValue:",
+			Params:     []ParamInfo{{Label: "setDoubleValue", Type: "f64"}},
+			ReturnType: "void",
+		},
+		&MethodInfo{Selector: "doubleValue", ReturnType: "f64"},
+	)
+
+	ensureClass("NSTextFieldCell", "NSObject",
+		&MethodInfo{
+			Selector:   "setPlaceholderString:",
+			Params:     []ParamInfo{{Label: "setPlaceholderString", Type: "String"}},
+			ReturnType: "void",
+		},
 	)
 
 	ensureClass("NSTextField", "NSControl",
@@ -197,6 +246,22 @@ func ApplyBuiltins(r *Registry) {
 			Params:     []ParamInfo{{Label: "setSelectable", Type: "bool"}},
 			ReturnType: "void",
 		},
+		&MethodInfo{
+			Selector:   "setTextColor:",
+			Params:     []ParamInfo{{Label: "setTextColor", Type: "NSColor"}},
+			ReturnType: "void",
+		},
+		&MethodInfo{
+			Selector:     "setPlaceholderString:",
+			Params:       []ParamInfo{{Label: "setPlaceholderString", Type: "String"}},
+			ReturnType:   "void",
+			IntroducedIn: "10.10",
+		},
+		&MethodInfo{
+			Selector:   "setDelegate:",
+			Params:     []ParamInfo{{Label: "setDelegate", Type: "NSObject?"}},
+			ReturnType: "void",
+		},
 	)
 
 	ensureClass("NSButton", "NSControl",
@@ -210,9 +275,16 @@ func ApplyBuiltins(r *Registry) {
 			Params:     []ParamInfo{{Label: "setTitle", Type: "String"}},
 			ReturnType: "void",
 		},
+		&MethodInfo{Selector: "title", ReturnType: "String"},
 		&MethodInfo{
 			Selector:   "setBezelStyle:",
 			Params:     []ParamInfo{{Label: "setBezelStyle", Type: "usize"}},
+			ReturnType: "void",
+		},
+		&MethodInfo{Selector: "state", ReturnType: "isize"},
+		&MethodInfo{
+			Selector:   "setState:",
+			Params:     []ParamInfo{{Label: "setState", Type: "isize"}},
 			ReturnType: "void",
 		},
 		&MethodInfo{
@@ -228,6 +300,215 @@ func ApplyBuiltins(r *Registry) {
 		},
 	)
 
+	ensureClass("NSSlider", "NSControl",
+		&MethodInfo{
+			Selector:   "initWithFrame:",
+			Params:     []ParamInfo{{Label: "frame", Type: "NSRect"}},
+			ReturnType: "NSSlider",
+		},
+		&MethodInfo{
+			Selector:   "setMinValue:",
+			Params:     []ParamInfo{{Label: "setMinValue", Type: "f64"}},
+			ReturnType: "void",
+		},
+		&MethodInfo{Selector: "minValue", ReturnType: "f64"},
+		&MethodInfo{
+			Selector:   "setMaxValue:",
+			Params:     []ParamInfo{{Label: "setMaxValue", Type: "f64"}},
+			ReturnType: "void",
+		},
+		&MethodInfo{Selector: "maxValue", ReturnType: "f64"},
+		&MethodInfo{
+			Selector:   "setContinuous:",
+			Params:     []ParamInfo{{Label: "setContinuous", Type: "bool"}},
+			ReturnType: "void",
+		},
+	)
+
+	ensureClass("NSImage", "NSObject",
+		&MethodInfo{
+			Selector:   "initWithContentsOfFile:",
+			Params:     []ParamInfo{{Label: "contentsOfFile", Type: "String"}},
+			ReturnType: "NSImage?",
+		},
+		&MethodInfo{
+			Selector:      "imageWithSystemSymbolName:accessibilityDescription:",
+			IsClassMethod: true,
+			Params: []ParamInfo{
+				{Label: "imageWithSystemSymbolName", Type: "String"},
+				{Label: "accessibilityDescription", Type: "String?"},
+			},
+			ReturnType:   "NSImage?",
+			IntroducedIn: "11.0",
+		},
+	)
+
+	ensureClass("NSImageView", "NSControl",
+		&MethodInfo{
+			Selector:   "initWithFrame:",
+			Params:     []ParamInfo{{Label: "frame", Type: "NSRect"}},
+			ReturnType: "NSImageView",
+		},
+		&MethodInfo{
+			Selector:   "setImage:",
+			Params:     []ParamInfo{{Label: "setImage", Type: "NSImage?"}},
+			ReturnType: "void",
+		},
+		&MethodInfo{Selector: "image", ReturnType: "NSImage?"},
+		&MethodInfo{
+			Selector:   "setImageScaling:",
+			Params:     []ParamInfo{{Label: "setImageScaling", Type: "usize"}},
+			ReturnType: "void",
+		},
+	)
+
+	ensureClass("NSColor", "NSObject",
+		&MethodInfo{
+			Selector:      "colorWithCalibratedRed:green:blue:alpha:",
+			IsClassMethod: true,
+			Params: []ParamInfo{
+				{Label: "colorWithCalibratedRed", Type: "f64"},
+				{Label: "green", Type: "f64"},
+				{Label: "blue", Type: "f64"},
+				{Label: "alpha", Type: "f64"},
+			},
+			ReturnType: "NSColor",
+		},
+	)
+
+	ensureClass("NSAlert", "NSObject",
+		&MethodInfo{
+			Selector:   "setMessageText:",
+			Params:     []ParamInfo{{Label: "setMessageText", Type: "String"}},
+			ReturnType: "void",
+		},
+		&MethodInfo{
+			Selector:   "setInformativeText:",
+			Params:     []ParamInfo{{Label: "setInformativeText", Type: "String"}},
+			ReturnType: "void",
+		},
+		&MethodInfo{
+			Selector:   "addButtonWithTitle:",
+			Params:     []ParamInfo{{Label: "addButtonWithTitle", Type: "String"}},
+			ReturnType: "NSObject",
+		},
+		&MethodInfo{Selector: "runModal", ReturnType: "isize"},
+	)
+
+	ensureClass("NSOpenPanel", "NSObject",
+		&MethodInfo{Selector: "openPanel", IsClassMethod: true, ReturnType: "NSOpenPanel"},
+		&MethodInfo{
+			Selector:   "setCanChooseFiles:",
+			Params:     []ParamInfo{{Label: "setCanChooseFiles", Type: "bool"}},
+			ReturnType: "void",
+		},
+		&MethodInfo{
+			Selector:   "setCanChooseDirectories:",
+			Params:     []ParamInfo{{Label: "setCanChooseDirectories", Type: "bool"}},
+			ReturnType: "void",
+		},
+		&MethodInfo{
+			Selector:   "setAllowsMultipleSelection:",
+			Params:     []ParamInfo{{Label: "setAllowsMultipleSelection", Type: "bool"}},
+			ReturnType: "void",
+		},
+		&MethodInfo{Selector: "runModal", ReturnType: "isize"},
+		&MethodInfo{Selector: "URL", ReturnType: "NSObject?"},
+	)
+
+	ensureClass("NSSavePanel", "NSObject",
+		&MethodInfo{Selector: "savePanel", IsClassMethod: true, ReturnType: "NSSavePanel"},
+		&MethodInfo{
+			Selector:   "setNameFieldStringValue:",
+			Params:     []ParamInfo{{Label: "setNameFieldStringValue", Type: "String"}},
+			ReturnType: "void",
+		},
+		&MethodInfo{Selector: "runModal", ReturnType: "isize"},
+		&MethodInfo{Selector: "URL", ReturnType: "NSObject?"},
+	)
+
+	ensureClass("NSFileManager", "NSObject",
+		&MethodInfo{Selector: "defaultManager", IsClassMethod: true, ReturnType: "NSFileManager"},
+		&MethodInfo{
+			Selector:   "fileExistsAtPath:",
+			Params:     []ParamInfo{{Label: "fileExistsAtPath", Type: "String"}},
+			ReturnType: "bool",
+		},
+		&MethodInfo{
+			Selector:      "removeItemAtPath:error:",
+			Params:        []ParamInfo{{Label: "removeItemAtPath", Type: "String"}},
+			ReturnType:    "bool",
+			ThrowsNSError: true,
+		},
+		&MethodInfo{
+			Selector: "createDirectoryAtPath:withIntermediateDirectories:attributes:error:",
+			Params: []ParamInfo{
+				{Label: "createDirectoryAtPath", Type: "String"},
+				{Label: "withIntermediateDirectories", Type: "bool"},
+				{Label: "attributes", Type: "NSObject?"},
+			},
+			ReturnType:    "bool",
+			ThrowsNSError: true,
+		},
+		&MethodInfo{
+			Selector:      "contentsOfDirectoryAtPath:error:",
+			Params:        []ParamInfo{{Label: "contentsOfDirectoryAtPath", Type: "String"}},
+			ReturnType:    "[String]?",
+			ThrowsNSError: true,
+		},
+		&MethodInfo{
+			Selector: "moveItemAtPath:toPath:error:",
+			Params: []ParamInfo{
+				{Label: "moveItemAtPath", Type: "String"},
+				{Label: "toPath", Type: "String"},
+			},
+			ReturnType:    "bool",
+			ThrowsNSError: true,
+		},
+		&MethodInfo{
+			Selector: "copyItemAtPath:toPath:error:",
+			Params: []ParamInfo{
+				{Label: "copyItemAtPath", Type: "String"},
+				{Label: "toPath", Type: "String"},
+			},
+			ReturnType:    "bool",
+			ThrowsNSError: true,
+		},
+		&MethodInfo{Selector: "currentDirectoryPath", ReturnType: "String"},
+	)
+
+	ensureClass("NSJSONSerialization", "NSObject",
+		&MethodInfo{
+			Selector:      "isValidJSONObject:",
+			IsClassMethod: true,
+			Params:        []ParamInfo{{Label: "isValidJSONObject", Type: "NSObject"}},
+			ReturnType:    "bool",
+			IntroducedIn:  "10.7",
+		},
+		&MethodInfo{
+			Selector:      "JSONObjectWithData:options:error:",
+			IsClassMethod: true,
+			Params: []ParamInfo{
+				{Label: "JSONObjectWithData", Type: "NSObject"},
+				{Label: "options", Type: "usize"},
+			},
+			ReturnType:    "NSObject?",
+			ThrowsNSError: true,
+			IntroducedIn:  "10.7",
+		},
+		&MethodInfo{
+			Selector:      "dataWithJSONObject:options:error:",
+			IsClassMethod: true,
+			Params: []ParamInfo{
+				{Label: "dataWithJSONObject", Type: "NSObject"},
+				{Label: "options", Type: "usize"},
+			},
+			ReturnType:    "NSObject?",
+			ThrowsNSError: true,
+			IntroducedIn:  "10.7",
+		},
+	)
+
 	ensureClass("NSFont", "NSObject",
 		&MethodInfo{
 			Selector:      "systemFontOfSize:",
@@ -240,6 +521,8 @@ func ApplyBuiltins(r *Registry) {
 	ensureClass("NSProcessInfo", "NSObject",
 		&MethodInfo{Selector: "processInfo", IsClassMethod: true, ReturnType: "NSProcessInfo"},
 		&MethodInfo{Selector: "environment", ReturnType: "Dict<String, String>"},
+		&MethodInfo{Selector: "processIdentifier", ReturnType: "i32"},
+		&MethodInfo{Selector: "arguments", ReturnType: "[String]"},
 	)
 
 	ensureProto("NSObject", nil)
@@ -295,6 +578,10 @@ func ApplyBuiltins(r *Registry) {
 		"NSTextAlignmentRight":               "isize",
 		"NSBezelStyleRounded":                "usize",
 		"NSApplicationActivationPolicyRegular": "isize",
+		"NSImageScaleProportionallyUpOrDown": "usize",
+		"NSJSONReadingMutableContainers":     "usize",
+		"NSJSONReadingAllowFragments":        "usize",
+		"NSJSONWritingPrettyPrinted":         "usize",
 	}
 	for k, v := range defaultConstants {
 		if _, ok := r.Constants[k]; !ok {

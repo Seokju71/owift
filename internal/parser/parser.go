@@ -1591,6 +1591,11 @@ func (p *Parser) parsePrefixExpr() ast.Expr {
 		operand := p.parseExpr(precUnary - 1) // right-associative unary
 		return &ast.UnaryExpr{Pos: op.Pos, Op: op.Kind, Operand: operand}
 
+	case token.TRY:
+		tok := p.advance()
+		operand := p.parseExpr(precUnary - 1)
+		return &ast.TryExpr{Pos: tok.Pos, Expr: operand}
+
 	case token.INT:
 		p.advance()
 		return &ast.IntLit{Pos: tok.Pos, Raw: tok.Literal}

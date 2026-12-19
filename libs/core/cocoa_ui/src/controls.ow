@@ -12,40 +12,28 @@ class Label* : NSObject {
     }
 
     func setFontSize*(size: f64) -> void {
-        @objc {
-            [self.raw setFont:[NSFont systemFontOfSize:(CGFloat)size]];
-        }
+        self.raw.setFont(NSFont.systemFontOfSize(size));
     }
 
     func setAlignment*(align: i64) -> void {
-        @objc {
-            [self.raw setAlignment:(NSTextAlignment)align];
-        }
+        self.raw.setAlignment(align);
     }
 
     func alignLeft*() -> void {
-        @objc {
-            [self.raw setAlignment:NSTextAlignmentLeft];
-        }
+        self.raw.setAlignment(NSTextAlignmentLeft);
     }
 
     func alignCenter*() -> void {
-        @objc {
-            [self.raw setAlignment:NSTextAlignmentCenter];
-        }
+        self.raw.setAlignment(NSTextAlignmentCenter);
     }
 
     func alignRight*() -> void {
-        @objc {
-            [self.raw setAlignment:NSTextAlignmentRight];
-        }
+        self.raw.setAlignment(NSTextAlignmentRight);
     }
 
     func setColor*(r: f64, g: f64, b: f64, a: f64) -> void {
-        @objc {
-            NSColor *c = [NSColor colorWithCalibratedRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a];
-            [self.raw setTextColor:c];
-        }
+        let c = NSColor.colorWithCalibratedRed(r, green: g, blue: b, alpha: a);
+        self.raw.setTextColor(c);
     }
 }
 
@@ -62,9 +50,7 @@ class Button* : NSObject {
     }
 
     func setEnabled*(enabled: bool) -> void {
-        @objc {
-            [self.raw setEnabled:enabled ? YES : NO];
-        }
+        self.raw.setEnabled(enabled);
     }
 
     func _handleTap*(sender: NSObject?) -> void {
@@ -88,19 +74,17 @@ class TextField* : NSObject, NSTextFieldDelegate {
     }
 
     func setPlaceholder*(placeholder: String) -> void {
-        @objc {
-            if (@available(macOS 10.10, *)) {
-                [self.raw setPlaceholderString:placeholder];
-            } else {
+        if @available(macOS 10.10) {
+            self.raw.setPlaceholderString(placeholder);
+        } else {
+            @objc {
                 [(NSTextFieldCell *)[self.raw cell] setPlaceholderString:placeholder];
             }
         }
     }
 
     func setEnabled*(enabled: bool) -> void {
-        @objc {
-            [self.raw setEnabled:enabled ? YES : NO];
-        }
+        self.raw.setEnabled(enabled);
     }
 
     func onChange*(cb: (String) -> void) -> void {
@@ -137,16 +121,14 @@ class Checkbox* : NSObject {
     }
 
     func isChecked*() -> bool {
-        var res: bool = false;
-        @objc {
-            res = ([self.raw state] == 1) ? YES : NO;
-        }
-        return res;
+        return self.raw.state() == 1;
     }
 
     func setChecked*(checked: bool) -> void {
-        @objc {
-            [self.raw setState:checked ? 1 : 0];
+        if checked {
+            self.raw.setState(1);
+        } else {
+            self.raw.setState(0);
         }
     }
 
@@ -166,24 +148,16 @@ class Slider* : NSObject {
     var onChangeCb: ((f64) -> void)?;
 
     func value*() -> f64 {
-        var v: f64 = 0.0;
-        @objc {
-            v = [self.raw doubleValue];
-        }
-        return v;
+        return self.raw.doubleValue();
     }
 
     func setValue*(v: f64) -> void {
-        @objc {
-            [self.raw setDoubleValue:v];
-        }
+        self.raw.setDoubleValue(v);
     }
 
     func setRange*(minVal: f64, maxVal: f64) -> void {
-        @objc {
-            [self.raw setMinValue:minVal];
-            [self.raw setMaxValue:maxVal];
-        }
+        self.raw.setMinValue(minVal);
+        self.raw.setMaxValue(maxVal);
     }
 
     func onChange*(cb: (f64) -> void) -> void {
@@ -215,9 +189,7 @@ class ImageView* : NSObject {
     }
 
     func clearImage*() -> void {
-        @objc {
-            [self.raw setImage:nil];
-        }
+        self.raw.setImage(nil);
     }
 }
 
@@ -256,20 +228,20 @@ func button*(win: app.AppWindow, title: String, x: f64, y: f64, w: f64, h: f64, 
 func text_field*(win: app.AppWindow, placeholder: String, x: f64, y: f64, w: f64, h: f64) -> TextField {
     let field = TextField();
     let tf = NSTextField(frame: NSMakeRect(x, y, w, h));
-    @objc {
-        if (@available(macOS 10.10, *)) {
-            [tf setPlaceholderString:placeholder];
-        } else {
+    if @available(macOS 10.10) {
+        tf.setPlaceholderString(placeholder);
+    } else {
+        @objc {
             [(NSTextFieldCell *)[tf cell] setPlaceholderString:placeholder];
         }
-        [tf setBezeled:YES];
-        [tf setDrawsBackground:YES];
-        [tf setEditable:YES];
-        [tf setSelectable:YES];
-        [tf setDelegate:field];
-        [tf setTarget:field];
-        [tf setAction:@selector(_handleSubmit:)];
     }
+    tf.setBezeled(true);
+    tf.setDrawsBackground(true);
+    tf.setEditable(true);
+    tf.setSelectable(true);
+    tf.setDelegate(field);
+    tf.setTarget(field);
+    tf.setAction(@sel(_handleSubmit:));
     win.raw.contentView().addSubview(tf);
 
     field.raw = tf;
@@ -296,29 +268,25 @@ func checkbox*(win: app.AppWindow, title: String, checked: bool, x: f64, y: f64,
 
 func slider*(win: app.AppWindow, minVal: f64, maxVal: f64, value: f64, x: f64, y: f64, w: f64, h: f64) -> Slider {
     let sl = Slider();
-    @objc {
-        NSSlider *rawSl = [[NSSlider alloc] initWithFrame:NSMakeRect(x, y, w, h)];
-        [rawSl setMinValue:minVal];
-        [rawSl setMaxValue:maxVal];
-        [rawSl setDoubleValue:value];
-        [rawSl setContinuous:YES];
-        [rawSl setTarget:sl];
-        [rawSl setAction:@selector(_handleChange:)];
-        [win.raw.contentView addSubview:rawSl];
-        sl.raw = rawSl;
-    }
+    let rawSl = NSSlider(frame: NSMakeRect(x, y, w, h));
+    rawSl.setMinValue(minVal);
+    rawSl.setMaxValue(maxVal);
+    rawSl.setDoubleValue(value);
+    rawSl.setContinuous(true);
+    rawSl.setTarget(sl);
+    rawSl.setAction(@sel(_handleChange:));
+    win.raw.contentView().addSubview(rawSl);
+    sl.raw = rawSl;
     win.keep(sl);
     return sl;
 }
 
 func image_view*(win: app.AppWindow, x: f64, y: f64, w: f64, h: f64) -> ImageView {
     let iv = ImageView();
-    @objc {
-        NSImageView *rawIv = [[NSImageView alloc] initWithFrame:NSMakeRect(x, y, w, h)];
-        [rawIv setImageScaling:NSImageScaleProportionallyUpOrDown];
-        [win.raw.contentView addSubview:rawIv];
-        iv.raw = rawIv;
-    }
+    let rawIv = NSImageView(frame: NSMakeRect(x, y, w, h));
+    rawIv.setImageScaling(NSImageScaleProportionallyUpOrDown);
+    win.raw.contentView().addSubview(rawIv);
+    iv.raw = rawIv;
     win.keep(iv);
     return iv;
 }

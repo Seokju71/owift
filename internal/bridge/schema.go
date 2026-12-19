@@ -2,7 +2,7 @@ package bridge
 
 import "strings"
 
-const CacheFormatVersion = "v025"
+const CacheFormatVersion = "v030"
 
 // Registry stores Cocoa API metadata loaded from .bridgesupport XML + builtins fallback.
 type Registry struct {

@@ -2,7 +2,7 @@
   <img src="assets/owl_icon.png" alt="Owift Owl Icon" width="120" />
 </p>
 
-<h1 align="center">Owift (v0.2.5)</h1>
+<h1 align="center">Owift (v0.3.0)</h1>
 
 <p align="center">
   <strong>Swift-style syntax transpiled to pure Objective-C (<code>.h</code>/<code>.m</code>) and C</strong><br />
