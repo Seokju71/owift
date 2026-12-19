@@ -25,10 +25,17 @@ It is designed for writing native macOS CLI tools, AppKit GUI apps, and lock-fre
   - `class` & `protocol`: Single inheritance (`override`, `super.init()`, `deinit`), explicit protocol conformance, and Cocoa delegates (`NSApplicationDelegate`).
 - **Real-Time `@noarc` Boundaries:** Compile-time enforcement banning ARC allocations, `String`, collections, `@objc`, and `defer` inside `@noarc` functions and `object` methods — guaranteeing zero `objc_retain`/`objc_release`/`objc_msgSend` symbols in DSP object files.
 - **Built-in Safe Standard Primitives (no `@objc` needed):**
+  - **Canonical `void` Type:** Lowercase `void` is the canonical empty return type (with `Void` retained as a soft alias for compatibility), matching `i8`–`i64`, `f32`/`f64`, and `bool`.
   - **Strings:** `+`, `==`, `!=`, `${expr:spec}` 64-bit safe interpolation, `length()`, `slice()`, `split()`, `replace()`, `trim()`, `toInt() -> i64?`, `toFloat() -> f64?`.
   - **Collections:** `[T]` and `Dict<K, V>` with bounds/nil-safe `isEmpty`, `contains`, `first`, `last`, `append`, `pop`, `removeAt`, `insert`, `clear`, `join`, `has`, `remove`, `keys`, `values`, plus `var` in-place mutability checks.
   - **CLI & File I/O:** `args() -> [String]`, `readFile(path) -> (String?, NSError?)`, `writeFile(path, text) -> (bool, NSError?)`, `fileExists(path) -> bool`.
   - **Pure C Math & Timing (`@noarc`-compatible):** `min`, `max`, `abs`, `clamp`, `nowMs`, `sleepMs`.
+- **Auto-Resolved `std.*` Standard Library:** Import `std.path`, `std.fs`, `std.json`, `std.regex`, `std.process`, and `std.http` directly in single-file or project mode without declaring `[dependencies]` in `owift.toml`.
+- **Modern Control Flow, Generics & Tagged Enums:**
+  - `guard let` / `guard cond` early exits.
+  - `switch` with compile-time `enum` exhaustiveness checking (including `String` switches and associated-value tagged-union `enum`s).
+  - User-defined generics (`object<T>`, `func<T>`, `@noarc func<T>`) with 0-overhead C monomorphization.
+- **Built-in Developer Tooling:** `owift test` runner, `owift fmt` canonical 4-space formatter (`--check` / `--stdout`), and `owift lsp` (LSP 3.17 stdio server wired into VS Code).
 - **Tuple Returns & Value Optionals:** Native C `struct` tuple returns (`_ow_tuple_*`) even when containing ARC objects, plus stack-allocated tagged optionals (`_ow_opt_*`) usable with `if let`, `??`, and `!`.
 - **Cocoa Bridge & `.app` Bundling:** `.bridgesupport` XML + `builtins.go` Cocoa mapping, `@objc { ... }` raw blocks with `${val}` substitution, `owift build --app` macOS bundle packager with built-in Owl icon, and in-memory Source Map diagnostics (`^~~~`) without `#line` directives.
 
@@ -66,8 +73,12 @@ Other useful CLI commands:
 owift new my_tool                  # create a standalone .ow file
 owift check src/main.ow            # fast frontend type/safety check (no Clang)
 owift run -- arg1 arg2             # pass CLI arguments to args()
+owift test                         # discover and run func test...() -> void
+owift fmt [--check | --stdout]     # format .ow files (4-space canonical style)
+owift lsp                          # start LSP 3.17 server over stdio
 owift build --release              # emit binary to ./<name>
 owift build --app                  # package as macOS ./<AppName>.app
+owift install                      # install owift binary and std libs to ~/.owift
 owift version                      # show owift, Apple Clang, and SDK info
 ```
 
@@ -110,18 +121,21 @@ func main() -> void {
 
 | Path | Description |
 | :--- | :--- |
-| `cmd/owift/` | CLI entrypoint (`init`, `new`, `check`, `build`, `run`, `clean`, `version`) and embedded templates |
-| `internal/` | Lexer, Pratt parser, `.bridgesupport` resolver, semantic analyzer, Obj-C/C codegen, Clang driver, `.app` bundler |
-| `libs/` | 3-tier shared libraries: `core/` (`cocoa_ui`), `vendor/` (external C wrappers), `user/` (personal shared libs) |
-| `examples/` | Sample projects (`dsp_core`, `algo_stress`, `gui_app`, `counter_app`) |
-| `editors/` | VS Code extension (`owift-0.2.5.vsix` / `vscode-owift`) and TextMate bundle (`Owift.tmbundle`) |
+| `cmd/owift/` | CLI entrypoint (`init`, `new`, `check`, `build`, `run`, `test`, `fmt`, `lsp`, `clean`, `install`, `version`) and embedded templates |
+| `internal/` | Lexer, Pratt parser, `.bridgesupport` resolver, semantic analyzer (incl. generics), Obj-C/C codegen, `owiftfmt`, LSP server, Clang driver, `.app` bundler |
+| `libs/` | 3-tier shared libraries: `core/` (`std`, `cocoa_ui`), `vendor/` (external C wrappers), `user/` (personal shared libs) |
+| `doc/` | Language manual (`MANUAL.md`), full specification (`owift-SPEC.md`), and roadmap (`IMPROVEMENTS.md`) |
+| `examples/` | Sample projects (`dsp_core`, `algo_stress`, `gui_app`, `counter_app`, `edge_cases`) |
+| `editors/` | VS Code extension (`owift-0.2.5.vsix` / `vscode-owift` with LSP client) and TextMate bundle (`Owift.tmbundle`) |
 | `testdata/` | Verification spikes and end-to-end test fixtures |
 
 ---
 
 ## Documentation
 
-- [MANUAL.md](MANUAL.md) — Language syntax, built-in APIs, CLI usage, and AI coding guide
+- [doc/MANUAL.md](doc/MANUAL.md) — Language syntax, built-in APIs, CLI usage, and AI coding guide
+- [doc/owift-SPEC.md](doc/owift-SPEC.md) — Complete, implementation-verified language specification
+- [doc/IMPROVEMENTS.md](doc/IMPROVEMENTS.md) — Completed milestones and roadmap
 - [SPEC_NOTES.md](SPEC_NOTES.md) — Implementation notes and design boundaries
 - [@Plan/Owift-V0-2-5.md](@Plan/Owift-V0-2-5.md) — v0.2.5 architecture and language specification
 

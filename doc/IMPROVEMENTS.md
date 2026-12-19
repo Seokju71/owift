@@ -9,8 +9,8 @@
 
 ### 1. 프론트엔드 표현식 타입 체커 강화 — ✅ 완료 (Phase 1 & 2)
 - **구현 내역 (`internal/analyzer/types.go`, `internal/analyzer/checker.go`):**
-  - Phase 1: 변수/상수 선언 및 대입 타입 일치, `return` 타입 일치 (`Void` vs 비-`Void`), `if`/`while` 조건식 `bool` 검사, 함수·메서드·생성자·내장 함수 인자 개수(arity) 및 타입 일치, 비옵셔널 `nil` 및 미언래핑 `T?` 차단
-  - Phase 2: 단항/이항 연산자 피연산자 타입 검사, 미선언 변수/함수 검사, 비-`Void` 함수·클로저의 모든 분기 `return` 누락 검사
+  - Phase 1: 변수/상수 선언 및 대입 타입 일치, `return` 타입 일치 (`void` vs 비-`void`, `Void` 별칭 허용), `if`/`while` 조건식 `bool` 검사, 함수·메서드·생성자·내장 함수 인자 개수(arity) 및 타입 일치, 비옵셔널 `nil` 및 미언래핑 `T?` 차단
+  - Phase 2: 단항/이항 연산자 피연산자 타입 검사, 미선언 변수/함수 검사, 비-`void` 함수·클로저의 모든 분기 `return` 누락 검사
   - 단위 테스트(`TestAnalyzerPhase1TypeChecks`, `TestAnalyzerPhase2Checks`) 및 전체 예제(`gui_app`, `counter_app`, `dsp_core`, `edge_cases`, `algo_stress`) 통과 확인.
 
 ### 2. `switch` 문 및 `enum` 완전성(Exhaustiveness) 검사 — ✅ 완료
@@ -24,7 +24,7 @@
 - **구현 내역:**
   - `owift test [--verbose] [path]` CLI 명령 추가 (`cmd/owift/test_cmd.go`)
   - 프로젝트 모드(`*_test.ow` 자동 수집 + `src/` 모듈 및 `[dependencies]` 링크, 일반 빌드에서는 `*_test.ow` 자동 제외) 및 단일 파일 모드(`owift test foo_test.ow`) 지원
-  - 파라미터 없는 `Void` 함수(`func test...() -> Void`) 자동 수집 및 테스트 하네스(`codegen.GenerateTestRunner`) 생성
+  - 파라미터 없는 `void` 함수(`func test...() -> void`, `Void` 별칭 허용) 자동 수집 및 테스트 하네스(`codegen.GenerateTestRunner`) 생성
   - 내장 `assert(cond [, msg])`, `assertEq(a, b [, msg])` 정적 타입 검사 및 코드 생성 지원 (테스트 실패 시 파일·라인·메시지 출력 및 non-zero 종료 코드 반환)
   - Clang 헤더 검색을 `-iquote`로 개선해 `math.ow` 등 C 표준 헤더 동명 모듈 충돌 방지
   - E2E 테스트(`TestOwiftTestRunnerPassAndFail`) 통과 확인.
