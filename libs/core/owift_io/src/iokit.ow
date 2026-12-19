@@ -1,0 +1,170 @@
+// owift_io.iokit — IOKit device/service enumeration wrapper (macOS 10.9+)
+// Encapsulates IOServiceGetMatchingServices, io_iterator_t, and IOObjectRelease.
+
+func list_serial_ports*() -> [String] {
+    var out: [String] = [];
+    @objc {
+        NSMutableArray<NSString *> *ports = [NSMutableArray array];
+        CFMutableDictionaryRef matching = IOServiceMatching("IOSerialBSDClient");
+        if (matching != NULL) {
+            io_iterator_t iter = 0;
+            kern_return_t kr = IOServiceGetMatchingServices(0, matching, &iter);
+            if (kr == KERN_SUCCESS) {
+                io_object_t svc;
+                while ((svc = IOIteratorNext(iter)) != 0) {
+                    CFTypeRef pathRef = IORegistryEntryCreateCFProperty(
+                        svc,
+                        CFSTR("IOCalloutDevice"),
+                        kCFAllocatorDefault,
+                        0
+                    );
+                    if (pathRef != NULL) {
+                        if (CFGetTypeID(pathRef) == CFStringGetTypeID()) {
+                            NSString *pathStr = (__bridge NSString *)pathRef;
+                            [ports addObject:pathStr];
+                        }
+                        CFRelease(pathRef);
+                    }
+                    IOObjectRelease(svc);
+                }
+                IOObjectRelease(iter);
+            }
+        }
+        out = ports;
+    }
+    return out;
+}
+
+func list_services*(className: String) -> [String] {
+    var out: [String] = [];
+    @objc {
+        NSMutableArray<NSString *> *names = [NSMutableArray array];
+        const char *cls = [className UTF8String];
+        if (cls != NULL) {
+            CFMutableDictionaryRef matching = IOServiceMatching(cls);
+            if (matching != NULL) {
+                io_iterator_t iter = 0;
+                kern_return_t kr = IOServiceGetMatchingServices(0, matching, &iter);
+                if (kr == KERN_SUCCESS) {
+                    io_object_t svc;
+                    while ((svc = IOIteratorNext(iter)) != 0) {
+                        io_name_t nameBuf;
+                        memset(nameBuf, 0, sizeof(nameBuf));
+                        if (IORegistryEntryGetName(svc, nameBuf) == KERN_SUCCESS) {
+                            NSString *s = [NSString stringWithUTF8String:nameBuf];
+                            if (s != nil) {
+                                [names addObject:s];
+                            }
+                        }
+                        IOObjectRelease(svc);
+                    }
+                    IOObjectRelease(iter);
+                }
+            }
+        }
+        out = names;
+    }
+    return out;
+}
+
+class UsbDeviceInfo* : NSObject {
+    var name: String;
+    var vendorId: i32;
+    var productId: i32;
+}
+
+class BatteryInfo* : NSObject {
+    var present: bool;
+    var charging: bool;
+    var percent: i32;
+    var maxCapacity: i32;
+    var currentCapacity: i32;
+    var cycleCount: i32;
+}
+
+func list_usb_devices*() -> [UsbDeviceInfo] {
+    let proto = UsbDeviceInfo();
+    var out: [UsbDeviceInfo] = [];
+    @objc {
+        Class infoCls = [proto class];
+        NSMutableArray *list = [NSMutableArray array];
+        CFMutableDictionaryRef matching = IOServiceMatching("IOUSBHostDevice");
+        if (matching == NULL) {
+            matching = IOServiceMatching("IOUSBDevice");
+        }
+        if (matching != NULL) {
+            io_iterator_t iter = 0;
+            if (IOServiceGetMatchingServices(0, matching, &iter) == KERN_SUCCESS) {
+                io_object_t svc;
+                while ((svc = IOIteratorNext(iter)) != 0) {
+                    NSString *name = @"";
+                    io_name_t nameBuf;
+                    memset(nameBuf, 0, sizeof(nameBuf));
+                    if (IORegistryEntryGetName(svc, nameBuf) == KERN_SUCCESS) {
+                        NSString *s = [NSString stringWithUTF8String:nameBuf];
+                        if (s != nil) {
+                            name = s;
+                        }
+                    }
+
+                    int32_t vid = 0;
+                    int32_t pid = 0;
+                    CFTypeRef vidRef = IORegistryEntryCreateCFProperty(svc, CFSTR("idVendor"), kCFAllocatorDefault, 0);
+                    if (vidRef != NULL) {
+                        if (CFGetTypeID(vidRef) == CFNumberGetTypeID()) {
+                            CFNumberGetValue((CFNumberRef)vidRef, kCFNumberSInt32Type, &vid);
+                        }
+                        CFRelease(vidRef);
+                    }
+                    CFTypeRef pidRef = IORegistryEntryCreateCFProperty(svc, CFSTR("idProduct"), kCFAllocatorDefault, 0);
+                    if (pidRef != NULL) {
+                        if (CFGetTypeID(pidRef) == CFNumberGetTypeID()) {
+                            CFNumberGetValue((CFNumberRef)pidRef, kCFNumberSInt32Type, &pid);
+                        }
+                        CFRelease(pidRef);
+                    }
+
+                    id item = [[infoCls alloc] init];
+                    [item setValue:name forKey:@"name"];
+                    [item setValue:@(vid) forKey:@"vendorId"];
+                    [item setValue:@(pid) forKey:@"productId"];
+                    [list addObject:item];
+                    IOObjectRelease(svc);
+                }
+                IOObjectRelease(iter);
+            }
+        }
+        out = list;
+    }
+    return out;
+}
+
+func battery_info*() -> BatteryInfo {
+    let info = BatteryInfo();
+    @objc {
+        CFMutableDictionaryRef matching = IOServiceMatching("AppleSmartBattery");
+        if (matching != NULL) {
+            io_service_t svc = IOServiceGetMatchingService(0, matching);
+            if (svc != 0) {
+                CFMutableDictionaryRef props = NULL;
+                if (IORegistryEntryCreateCFProperties(svc, &props, kCFAllocatorDefault, 0) == KERN_SUCCESS && props != NULL) {
+                    NSDictionary *dict = (__bridge_transfer NSDictionary *)props;
+                    info.present = YES;
+                    NSNumber *chg = dict[@"IsCharging"];
+                    NSNumber *cur = dict[@"CurrentCapacity"];
+                    NSNumber *max = dict[@"MaxCapacity"];
+                    NSNumber *cyc = dict[@"CycleCount"];
+                    info.charging = chg != nil ? [chg boolValue] : NO;
+                    info.currentCapacity = cur != nil ? [cur intValue] : 0;
+                    info.maxCapacity = max != nil ? [max intValue] : 0;
+                    info.cycleCount = cyc != nil ? [cyc intValue] : 0;
+                    if (info.maxCapacity > 0) {
+                        info.percent = (int32_t)((info.currentCapacity * 100) / info.maxCapacity);
+                    }
+                }
+                IOObjectRelease(svc);
+            }
+        }
+    }
+    return info;
+}

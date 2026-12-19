@@ -1,13 +1,21 @@
 // macOS version-safe AppKit constants and baseline helpers (10.9+ compatible)
 
-func default_window_style*() -> usize {
-    return NSWindowStyleMaskTitled bitor NSWindowStyleMaskClosable bitor NSWindowStyleMaskMiniaturizable;
+func window_style*(resizable: bool) -> usize {
+    let base: usize = NSWindowStyleMaskTitled bitor NSWindowStyleMaskClosable bitor NSWindowStyleMaskMiniaturizable;
+    if resizable {
+        return base bitor NSWindowStyleMaskResizable;
+    }
+    return base;
 }
 
-func make_safe_window*(title: String, w: f64, h: f64) -> NSWindow {
+func default_window_style*() -> usize {
+    return window_style(false);
+}
+
+func make_safe_window_with_style*(title: String, w: f64, h: f64, resizable: bool) -> NSWindow {
     let win = NSWindow(
         contentRect: NSMakeRect(0.0, 0.0, w, h),
-        styleMask: default_window_style(),
+        styleMask: window_style(resizable),
         backing: NSBackingStoreBuffered,
         defer: false
     );
@@ -16,4 +24,68 @@ func make_safe_window*(title: String, w: f64, h: f64) -> NSWindow {
     win.setTitle(title);
     win.center();
     return win;
+}
+
+func make_safe_window*(title: String, w: f64, h: f64) -> NSWindow {
+    return make_safe_window_with_style(title, w, h, false);
+}
+
+func macos_at_least*(major: i64, minor: i64) -> bool {
+    var ok: bool = false;
+    @objc {
+        if (@available(macOS 10.10, *)) {
+            NSOperatingSystemVersion v;
+            v.majorVersion = (NSInteger)major;
+            v.minorVersion = (NSInteger)minor;
+            v.patchVersion = 0;
+            ok = [[NSProcessInfo processInfo] isOperatingSystemAtLeastVersion:v];
+        } else {
+            ok = (major < 10) || (major == 10 && minor <= 9);
+        }
+    }
+    return ok;
+}
+
+func is_dark_mode*() -> bool {
+    var dark: bool = false;
+    @objc {
+        if (@available(macOS 10.14, *)) {
+            NSAppearance *app = [NSApp effectiveAppearance];
+            if (app != nil) {
+                NSAppearanceName match = [app bestMatchFromAppearancesWithNames:@[
+                    NSAppearanceNameAqua,
+                    NSAppearanceNameDarkAqua
+                ]];
+                dark = [match isEqualToString:NSAppearanceNameDarkAqua];
+            }
+        }
+    }
+    return dark;
+}
+
+func apply_window_appearance*(win: NSWindow, dark: bool) -> bool {
+    var applied: bool = false;
+    @objc {
+        if (@available(macOS 10.14, *)) {
+            NSAppearanceName name = dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua;
+            NSAppearance *appearance = [NSAppearance appearanceNamed:name];
+            if (appearance != nil) {
+                [win setAppearance:appearance];
+                applied = YES;
+            }
+        }
+    }
+    return applied;
+}
+
+func system_symbol_image*(name: String) -> NSImage? {
+    var outImg: NSImage? = nil;
+    @objc {
+        if (@available(macOS 11.0, *)) {
+            if (name != nil && [name length] > 0) {
+                outImg = [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
+            }
+        }
+    }
+    return outImg;
 }

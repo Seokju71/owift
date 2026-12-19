@@ -1,0 +1,32 @@
+import out as audio
+import devices as devs
+import midi as md
+
+@noarc func silence_render(userData: @cPtr, outBuf: @cPtr, frames: i32, ch: i32) -> void {
+    // 0-ARC callback signature check
+    return;
+}
+
+func test_invalid_params() -> void {
+    let (dev, err) = audio.open_output(0.0, 2, silence_render, nil);
+    assert(dev == nil, "open_output with 0 sampleRate should return nil");
+    assert(err != nil, "open_output with 0 sampleRate should return error");
+}
+
+func test_invalid_channels() -> void {
+    let (dev, err) = audio.open_output(48000.0, 0, silence_render, nil);
+    assert(dev == nil, "open_output with 0 channels should return nil");
+    assert(err != nil, "open_output with 0 channels should return error");
+}
+
+func test_device_and_midi_enumeration() -> void {
+    let outs = devs.list_output_devices();
+    let ins = devs.list_input_devices();
+    assert(outs.count >= 0, "list_output_devices should return array");
+    assert(ins.count >= 0, "list_input_devices should return array");
+
+    let srcs = md.list_sources();
+    let dsts = md.list_destinations();
+    assert(srcs.count >= 0, "list_sources should return array");
+    assert(dsts.count >= 0, "list_destinations should return array");
+}

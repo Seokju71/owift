@@ -165,6 +165,7 @@ type checkCtx struct {
 	inNoARC        bool
 	inInit         bool
 	unknownClosure bool // true inside a closure without an explicit return type
+	availVersion   string
 	expectedRet    ast.TypeExpr
 	selfType       ast.TypeExpr
 }
@@ -571,6 +572,12 @@ func (c *Checker) checkStmt(mod *ModuleInfo, stmt ast.Stmt, ctx checkCtx, ss *Sc
 			ss.Current().Define(&Symbol{Name: s.IfLetName, Kind: SymVar, IsLet: true, Type: unwrappedType, Pos: s.Pos})
 			c.checkBlock(mod, s.Then, ctx, ss)
 			ss.Pop()
+		} else if s.AvailableVersion != "" {
+			thenCtx := ctx
+			if thenCtx.availVersion == "" || bridge.CompareVersions(s.AvailableVersion, thenCtx.availVersion) > 0 {
+				thenCtx.availVersion = s.AvailableVersion
+			}
+			c.checkBlock(mod, s.Then, thenCtx, ss)
 		} else {
 			c.checkExpr(mod, s.Cond, ctx, ss)
 			if condT := c.inferExprType(mod, s.Cond, ss); condT != nil && !isBoolType(condT) {
@@ -896,6 +903,47 @@ func (c *Checker) checkCallExpr(mod *ModuleInfo, call *ast.CallExpr, ctx checkCt
 						fmt.Sprintf("cannot call '%s' on immutable collection '%s'", mem.Member, objID.Name),
 						fmt.Sprintf("declare '%s' with 'var' (or mark the parameter as 'var %s: ...')", objID.Name, objID.Name),
 					)
+				}
+			}
+		}
+	}
+
+	// Check Cocoa bridge API availability guard (IntroducedIn vs macos_min / @available)
+	if c.bridge != nil {
+		if mem, ok := call.Callee.(*ast.MemberExpr); ok {
+			var clsName string
+			isClassMethod := false
+			if objID, ok := mem.Object.(*ast.IdentExpr); ok {
+				if _, isCocoa := c.bridge.Classes[objID.Name]; isCocoa {
+					clsName = objID.Name
+					isClassMethod = true
+				}
+			}
+			if clsName == "" {
+				if recvT := c.inferExprType(mod, mem.Object, ss); recvT != nil {
+					if opt, isOpt := recvT.(*ast.OptionalType); isOpt {
+						recvT = opt.Inner
+					}
+					if nt, ok := recvT.(*ast.NamedType); ok {
+						if _, isCocoa := c.bridge.Classes[nt.Name]; isCocoa {
+							clsName = nt.Name
+						}
+					}
+				}
+			}
+			if clsName != "" {
+				if rc, err := c.bridge.ResolveMethod(clsName, mem.Member, callArgLabels(call.Args), isClassMethod); err == nil && rc.VersionGuard != "" {
+					effectiveMin := c.bridge.MacOSMin
+					if ctx.availVersion != "" && bridge.CompareVersions(ctx.availVersion, effectiveMin) > 0 {
+						effectiveMin = ctx.availVersion
+					}
+					if bridge.CompareVersions(rc.VersionGuard, effectiveMin) > 0 {
+						c.diags.ErrorWithHint(
+							call.Pos,
+							fmt.Sprintf("'%s' requires macOS %s, but macos_min is %s", rc.Selector, rc.VersionGuard, c.bridge.MacOSMin),
+							fmt.Sprintf("guard with 'if @available(macOS %s) { ... }' or raise macos_min in owift.toml", rc.VersionGuard),
+						)
+					}
 				}
 			}
 		}

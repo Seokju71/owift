@@ -1,0 +1,21 @@
+func test_if_available_syntax() -> void {
+    var ran1010: bool = false;
+    if @available(macOS 10.10) {
+        ran1010 = true;
+    }
+    assert(ran1010 == true, "if @available(macOS 10.10) should run on modern macOS");
+
+    var ranFuture: bool = false;
+    if @available(macOS 99.0) {
+        ranFuture = true;
+    } else {
+        ranFuture = false;
+    }
+    assert(ranFuture == false, "if @available(macOS 99.0) should take else branch");
+
+    var ranCommaStar: bool = false;
+    if @available(macOS 10.14, *) {
+        ranCommaStar = true;
+    }
+    assert(ranCommaStar == true, "if @available(macOS 10.14, *) syntax should work");
+}

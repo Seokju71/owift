@@ -1,0 +1,69 @@
+import c_math as cm
+import vdsp as vd
+
+extern "C" func calloc(count: usize, size: usize) -> @cPtr;
+extern "C" func free(p: @cPtr) -> void;
+
+@noarc func dsp_sin_zero() -> f32 {
+    return cm.sinf(0.0 as f32);
+}
+
+func test_f32_math() -> void {
+    let s = dsp_sin_zero();
+    assert(cm.fabsf(s) < (0.0001 as f32), "sinf(0) should be 0");
+    let c = cm.cosf(0.0 as f32);
+    assert(cm.fabsf(c - (1.0 as f32)) < (0.0001 as f32), "cosf(0) should be 1");
+    let r = cm.sqrtf(9.0 as f32);
+    assert(cm.fabsf(r - (3.0 as f32)) < (0.0001 as f32), "sqrtf(9) should be 3");
+    let cl = cm.clamp_f32(2.5 as f32, -1.0 as f32, 1.0 as f32);
+    assert(cm.fabsf(cl - (1.0 as f32)) < (0.0001 as f32), "clamp_f32 should clamp to hi");
+}
+
+func test_f64_math() -> void {
+    let p = cm.pow(2.0, 10.0);
+    assert(cm.fabs(p - 1024.0) < 0.0001, "pow(2, 10) should be 1024");
+    let l = cm.log2(8.0);
+    assert(cm.fabs(l - 3.0) < 0.0001, "log2(8) should be 3");
+}
+
+func test_vdsp_ops() -> void {
+    let rawA = calloc(4 as usize, 4 as usize);
+    let rawB = calloc(4 as usize, 4 as usize);
+    let rawC = calloc(4 as usize, 4 as usize);
+    let rawScalar = calloc(1 as usize, 4 as usize);
+    var a = rawA as @cPtr<f32>;
+    var b = rawB as @cPtr<f32>;
+    var c = rawC as @cPtr<f32>;
+    var sc = rawScalar as @cPtr<f32>;
+    defer {
+        free(rawA);
+        free(rawB);
+        free(rawC);
+        free(rawScalar);
+    }
+
+    a[0] = 1.0 as f32;
+    a[1] = 2.0 as f32;
+    a[2] = 3.0 as f32;
+    a[3] = 4.0 as f32;
+    b[0] = 10.0 as f32;
+    b[1] = 20.0 as f32;
+    b[2] = 30.0 as f32;
+    b[3] = 40.0 as f32;
+    sc[0] = 2.0 as f32;
+
+    vd.vsmul(a, 1 as isize, sc, c, 1 as isize, 4 as usize);
+    assert(cm.fabsf(c[3] - (8.0 as f32)) < (0.0001 as f32), "vsmul c[3] should be 8");
+
+    vd.vadd(a, 1 as isize, b, 1 as isize, c, 1 as isize, 4 as usize);
+    assert(cm.fabsf(c[2] - (33.0 as f32)) < (0.0001 as f32), "vadd c[2] should be 33");
+
+    vd.dotpr(a, 1 as isize, b, 1 as isize, sc, 4 as usize);
+    assert(cm.fabsf(sc[0] - (300.0 as f32)) < (0.001 as f32), "dotpr should be 300");
+
+    vd.maxmgv(c, 1 as isize, sc, 4 as usize);
+    assert(cm.fabsf(sc[0] - (44.0 as f32)) < (0.0001 as f32), "maxmgv should be 44");
+
+    vd.vclr(c, 1 as isize, 4 as usize);
+    assert(cm.fabsf(c[0]) < (0.0001 as f32), "vclr should zero buffer");
+}

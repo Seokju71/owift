@@ -1,0 +1,13 @@
+# owift.toml for Real-Time Audio Demo (owift_audio + owift_math)
+[package]
+name = "audio_demo"
+entry = "src/main.ow"
+
+[build]
+macos_min = "10.9"
+arch = "x86_64"
+frameworks = ["Foundation", "AudioToolbox", "CoreAudio", "CoreMIDI", "Accelerate"]
+
+[dependencies]
+owift_math = "core/owift_math"
+owift_audio = "core/owift_audio"

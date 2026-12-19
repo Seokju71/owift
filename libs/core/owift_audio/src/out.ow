@@ -1,0 +1,251 @@
+// owift_audio.out — Real-time AudioToolbox / CoreAudio output wrapper
+// Non-real-time setup/teardown lives in AudioOut (ARC class with deinit).
+// Real-time DSP callback is a pure @cFn / @noarc function pointer (0-ARC).
+
+@objc {
+typedef void (*_OwAudioRenderFn)(void *userData, void *outBuf, int32_t frames, int32_t channels);
+
+typedef struct {
+    _OwAudioRenderFn callback;
+    void *userData;
+    int32_t channels;
+} _OwAudioRenderCtx;
+
+static OSStatus _ow_audio_render_trampoline(
+    void *inRefCon,
+    AudioUnitRenderActionFlags *ioActionFlags,
+    const AudioTimeStamp *inTimeStamp,
+    UInt32 inBusNumber,
+    UInt32 inNumberFrames,
+    AudioBufferList *ioData
+) {
+    (void)ioActionFlags;
+    (void)inTimeStamp;
+    (void)inBusNumber;
+    _OwAudioRenderCtx *ctx = (_OwAudioRenderCtx *)inRefCon;
+    if (!ctx || !ctx->callback || !ioData || ioData->mNumberBuffers == 0) {
+        return noErr;
+    }
+    AudioBuffer *buf = &ioData->mBuffers[0];
+    if (buf->mData != NULL) {
+        ctx->callback(ctx->userData, buf->mData, (int32_t)inNumberFrames, ctx->channels);
+    }
+    return noErr;
+}
+}
+
+class AudioOut* : NSObject {
+    var _unit: @cPtr;
+    var _ctx: @cPtr;
+    var _running: bool;
+    var _closed: bool;
+    var _sampleRate: f64;
+    var _channels: i32;
+
+    deinit {
+        self.close();
+    }
+
+    func start*() -> (bool, NSError?) {
+        var ok: bool = false;
+        var outErr: NSError? = nil;
+        if self._closed || self._unit == nil {
+            @objc {
+                outErr = [NSError errorWithDomain:@"owift.audio"
+                                             code:-1
+                                         userInfo:@{NSLocalizedDescriptionKey: @"AudioOut is closed"}];
+            }
+            return (false, outErr);
+        }
+        if self._running {
+            return (true, nil);
+        }
+        @objc {
+            AudioUnit unit = (AudioUnit)self._unit;
+            OSStatus st = AudioOutputUnitStart(unit);
+            if (st == noErr) {
+                self._running = YES;
+                ok = YES;
+            } else {
+                outErr = [NSError errorWithDomain:NSOSStatusErrorDomain
+                                             code:(NSInteger)st
+                                         userInfo:@{NSLocalizedDescriptionKey: @"AudioOutputUnitStart failed"}];
+            }
+        }
+        return (ok, outErr);
+    }
+
+    func stop*() -> (bool, NSError?) {
+        var ok: bool = false;
+        var outErr: NSError? = nil;
+        if self._closed || self._unit == nil || !self._running {
+            return (true, nil);
+        }
+        @objc {
+            AudioUnit unit = (AudioUnit)self._unit;
+            OSStatus st = AudioOutputUnitStop(unit);
+            if (st == noErr) {
+                self._running = NO;
+                ok = YES;
+            } else {
+                outErr = [NSError errorWithDomain:NSOSStatusErrorDomain
+                                             code:(NSInteger)st
+                                         userInfo:@{NSLocalizedDescriptionKey: @"AudioOutputUnitStop failed"}];
+            }
+        }
+        return (ok, outErr);
+    }
+
+    func close*() -> void {
+        if self._closed {
+            return;
+        }
+        @objc {
+            if (self._unit != NULL) {
+                AudioUnit unit = (AudioUnit)self._unit;
+                if (self._running) {
+                    AudioOutputUnitStop(unit);
+                    self._running = NO;
+                }
+                AudioUnitUninitialize(unit);
+                AudioComponentInstanceDispose(unit);
+                self._unit = NULL;
+            }
+            if (self._ctx != NULL) {
+                free(self._ctx);
+                self._ctx = NULL;
+            }
+            self._closed = YES;
+        }
+    }
+
+    func isRunning*() -> bool {
+        return self._running;
+    }
+
+    func sampleRate*() -> f64 {
+        return self._sampleRate;
+    }
+
+    func channels*() -> i32 {
+        return self._channels;
+    }
+}
+
+func open_output*(
+    sampleRate: f64,
+    channels: i32,
+    callback: @cFn(@cPtr, @cPtr, i32, i32) -> void,
+    userData: @cPtr
+) -> (AudioOut?, NSError?) {
+    if sampleRate <= 0.0 || channels <= 0 {
+        var badErr: NSError? = nil;
+        @objc {
+            badErr = [NSError errorWithDomain:@"owift.audio"
+                                         code:-2
+                                     userInfo:@{NSLocalizedDescriptionKey: @"sampleRate and channels must be positive"}];
+        }
+        return (nil, badErr);
+    }
+
+    let dev = AudioOut();
+    var outErr: NSError? = nil;
+    var ok: bool = false;
+
+    @objc {
+        AudioComponentDescription desc;
+        memset(&desc, 0, sizeof(desc));
+        desc.componentType = kAudioUnitType_Output;
+        desc.componentSubType = kAudioUnitSubType_DefaultOutput;
+        desc.componentManufacturer = kAudioUnitManufacturer_Apple;
+
+        AudioComponent comp = AudioComponentFindNext(NULL, &desc);
+        if (comp == NULL) {
+            outErr = [NSError errorWithDomain:NSOSStatusErrorDomain
+                                         code:-1
+                                     userInfo:@{NSLocalizedDescriptionKey: @"Default audio output component not found"}];
+        } else {
+            AudioUnit unit = NULL;
+            OSStatus st = AudioComponentInstanceNew(comp, &unit);
+            if (st != noErr || unit == NULL) {
+                outErr = [NSError errorWithDomain:NSOSStatusErrorDomain
+                                             code:(NSInteger)st
+                                         userInfo:@{NSLocalizedDescriptionKey: @"AudioComponentInstanceNew failed"}];
+            } else {
+                AudioStreamBasicDescription asbd;
+                memset(&asbd, 0, sizeof(asbd));
+                asbd.mSampleRate = sampleRate;
+                asbd.mFormatID = kAudioFormatLinearPCM;
+                asbd.mFormatFlags = kAudioFormatFlagsNativeFloatPacked;
+                asbd.mFramesPerPacket = 1;
+                asbd.mChannelsPerFrame = (UInt32)channels;
+                asbd.mBitsPerChannel = 32;
+                asbd.mBytesPerFrame = (UInt32)channels * sizeof(float);
+                asbd.mBytesPerPacket = asbd.mBytesPerFrame;
+
+                st = AudioUnitSetProperty(
+                    unit,
+                    kAudioUnitProperty_StreamFormat,
+                    kAudioUnitScope_Input,
+                    0,
+                    &asbd,
+                    sizeof(asbd)
+                );
+                if (st != noErr) {
+                    AudioComponentInstanceDispose(unit);
+                    outErr = [NSError errorWithDomain:NSOSStatusErrorDomain
+                                                 code:(NSInteger)st
+                                             userInfo:@{NSLocalizedDescriptionKey: @"Failed to set audio stream format"}];
+                } else {
+                    _OwAudioRenderCtx *ctx = (_OwAudioRenderCtx *)calloc(1, sizeof(_OwAudioRenderCtx));
+                    ctx->callback = (_OwAudioRenderFn)callback;
+                    ctx->userData = userData;
+                    ctx->channels = channels;
+
+                    AURenderCallbackStruct cb;
+                    memset(&cb, 0, sizeof(cb));
+                    cb.inputProc = _ow_audio_render_trampoline;
+                    cb.inputProcRefCon = ctx;
+
+                    st = AudioUnitSetProperty(
+                        unit,
+                        kAudioUnitProperty_SetRenderCallback,
+                        kAudioUnitScope_Input,
+                        0,
+                        &cb,
+                        sizeof(cb)
+                    );
+                    if (st != noErr) {
+                        free(ctx);
+                        AudioComponentInstanceDispose(unit);
+                        outErr = [NSError errorWithDomain:NSOSStatusErrorDomain
+                                                     code:(NSInteger)st
+                                                 userInfo:@{NSLocalizedDescriptionKey: @"Failed to set audio render callback"}];
+                    } else {
+                        st = AudioUnitInitialize(unit);
+                        if (st != noErr) {
+                            free(ctx);
+                            AudioComponentInstanceDispose(unit);
+                            outErr = [NSError errorWithDomain:NSOSStatusErrorDomain
+                                                         code:(NSInteger)st
+                                                     userInfo:@{NSLocalizedDescriptionKey: @"AudioUnitInitialize failed"}];
+                        } else {
+                            dev._unit = (void *)unit;
+                            dev._ctx = (void *)ctx;
+                            dev._running = NO;
+                            dev._closed = NO;
+                            dev._sampleRate = sampleRate;
+                            dev._channels = channels;
+                            ok = YES;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if !ok {
+        return (nil, outErr);
+    }
+    return (dev, nil);
+}

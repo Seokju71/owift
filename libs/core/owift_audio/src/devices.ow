@@ -1,0 +1,56 @@
+// owift_audio.devices — CoreAudio input/output device enumeration (macOS 10.9+)
+
+func _list_devices(wantOutput: bool) -> [String] {
+    var out: [String] = [];
+    @objc {
+        NSMutableArray<NSString *> *names = [NSMutableArray array];
+        AudioObjectPropertyAddress addr = {
+            kAudioHardwarePropertyDevices,
+            kAudioObjectPropertyScopeGlobal,
+            kAudioObjectPropertyElementMaster
+        };
+        UInt32 dataSize = 0;
+        if (AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &addr, 0, NULL, &dataSize) == noErr && dataSize > 0) {
+            UInt32 count = dataSize / sizeof(AudioDeviceID);
+            AudioDeviceID *devs = (AudioDeviceID *)calloc(count, sizeof(AudioDeviceID));
+            if (devs != NULL) {
+                if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &addr, 0, NULL, &dataSize, devs) == noErr) {
+                    AudioObjectPropertyScope scope = wantOutput ? kAudioDevicePropertyScopeOutput : kAudioDevicePropertyScopeInput;
+                    for (UInt32 i = 0; i < count; i++) {
+                        AudioObjectPropertyAddress streamAddr = {
+                            kAudioDevicePropertyStreams,
+                            scope,
+                            kAudioObjectPropertyElementMaster
+                        };
+                        UInt32 streamSize = 0;
+                        if (AudioObjectGetPropertyDataSize(devs[i], &streamAddr, 0, NULL, &streamSize) != noErr || streamSize == 0) {
+                            continue;
+                        }
+                        AudioObjectPropertyAddress nameAddr = {
+                            kAudioObjectPropertyName,
+                            kAudioObjectPropertyScopeGlobal,
+                            kAudioObjectPropertyElementMaster
+                        };
+                        CFStringRef nameRef = NULL;
+                        UInt32 nameSize = sizeof(nameRef);
+                        if (AudioObjectGetPropertyData(devs[i], &nameAddr, 0, NULL, &nameSize, &nameRef) == noErr && nameRef != NULL) {
+                            [names addObject:(__bridge NSString *)nameRef];
+                            CFRelease(nameRef);
+                        }
+                    }
+                }
+                free(devs);
+            }
+        }
+        out = names;
+    }
+    return out;
+}
+
+func list_output_devices*() -> [String] {
+    return _list_devices(true);
+}
+
+func list_input_devices*() -> [String] {
+    return _list_devices(false);
+}

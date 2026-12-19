@@ -1,0 +1,40 @@
+import owift_sec.keychain as kc
+
+func main() -> void {
+    let (tokOpt, tokErr) = kc.random_hex(16);
+    if let err = tokErr {
+        print("random_hex failed: ${err.localizedDescription}");
+        return;
+    }
+    guard let token = tokOpt else {
+        print("random_hex returned nil");
+        return;
+    }
+    print("Generated token: ${token}");
+
+    let service = "com.owift.sec_demo";
+    let account = "demo_token";
+
+    let (saved, saveErr) = kc.set(service, account, token);
+    if !saved {
+        if let err = saveErr {
+            print("Keychain set failed (code ${err.code}): ${err.localizedDescription}");
+        }
+        return;
+    }
+    print("Stored token in Keychain.");
+
+    let (loadedOpt, loadErr) = kc.get(service, account);
+    if let err = loadErr {
+        print("Keychain get failed: ${err.localizedDescription}");
+    } else if let loaded = loadedOpt {
+        print("Loaded token:    ${loaded}");
+    }
+
+    let (removed, rmErr) = kc.remove(service, account);
+    if removed {
+        print("Removed demo token from Keychain.");
+    } else if let err = rmErr {
+        print("Keychain remove failed: ${err.localizedDescription}");
+    }
+}

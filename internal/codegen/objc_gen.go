@@ -207,7 +207,12 @@ func (g *Generator) GenerateModule(mod *analyzer.ModuleInfo, isEntry bool) *Gene
 	h.writeln("#pragma once")
 	h.writeln("#import <Foundation/Foundation.h>")
 	for _, fw := range g.Frameworks {
-		if fw != "" && fw != "Foundation" {
+		if fw == "" || fw == "Foundation" {
+			continue
+		}
+		if fw == "IOKit" {
+			h.writeln("#import <IOKit/IOKitLib.h>")
+		} else {
 			h.writeln(fmt.Sprintf("#import <%s/%s.h>", fw, fw))
 		}
 	}
@@ -224,6 +229,18 @@ func (g *Generator) GenerateModule(mod *analyzer.ModuleInfo, isEntry bool) *Gene
 		h.writeln(fmt.Sprintf("#import \"%s.h\"", dep))
 	}
 	if len(mod.Imports) > 0 {
+		h.writeln("")
+	}
+
+	// Forward-declare module classes so tuple/optional typedefs can reference them.
+	hasFwdClass := false
+	for _, decl := range mod.File.Decls {
+		if cd, ok := decl.(*ast.ClassDecl); ok {
+			h.writeln(fmt.Sprintf("@class %s;", MangleSymbol(mod.Name, cd.Name)))
+			hasFwdClass = true
+		}
+	}
+	if hasFwdClass {
 		h.writeln("")
 	}
 
@@ -839,9 +856,11 @@ func (g *Generator) emitImplDecl(m *lineWriter, mod *analyzer.ModuleInfo, d ast.
 					}
 				}
 				g.inMutatingObj = fn.Mutating
+				g.curRetCType = g.cType(mod, fn.ReturnType)
 				g.emitBlockStmts(m, mod, fn.Body, "    ", localTypes)
 				g.inMutatingObj = false
 				g.inoutVars = nil
+				g.curRetCType = ""
 				g.curRetType = nil
 				m.writeln("}")
 				m.writeln("")
@@ -854,6 +873,7 @@ func (g *Generator) emitImplDecl(m *lineWriter, mod *analyzer.ModuleInfo, d ast.
 		for _, mem := range n.Members {
 			switch mm := mem.(type) {
 			case *ast.FuncDecl:
+				g.curRetCType = g.cType(mod, mm.ReturnType)
 				g.curRetType = mm.ReturnType
 				m.writelnMapped(mm.Pos, diagnostic.OriginInternalBug, g.objcMethodHeader(mod, mm)+" {")
 				localTypes := make(map[string]ast.TypeExpr)
@@ -867,6 +887,7 @@ func (g *Generator) emitImplDecl(m *lineWriter, mod *analyzer.ModuleInfo, d ast.
 				}
 				g.emitBlockStmts(m, mod, mm.Body, "    ", localTypes)
 				g.inoutVars = nil
+				g.curRetCType = ""
 				g.curRetType = nil
 				m.writeln("}")
 			case *ast.DeinitDecl:
@@ -1076,6 +1097,18 @@ func (g *Generator) emitStmt(w *lineWriter, mod *analyzer.ModuleInfo, stmt ast.S
 				}
 				w.writeln(indent + "} }")
 			}
+		} else if s.AvailableVersion != "" {
+			w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%sif (@available(macOS %s, *)) {", indent, s.AvailableVersion))
+			g.emitBlockStmts(w, mod, s.Then, indent+"    ", localTypes)
+			if s.Else != nil {
+				w.writeln(indent + "} else {")
+				if eb, ok := s.Else.(*ast.BlockStmt); ok {
+					g.emitBlockStmts(w, mod, eb, indent+"    ", localTypes)
+				} else {
+					g.emitStmt(w, mod, s.Else, indent+"    ", localTypes)
+				}
+			}
+			w.writeln(indent + "}")
 		} else {
 			w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%sif (%s) {", indent, g.emitExpr(mod, s.Cond, localTypes)))
 			g.emitBlockStmts(w, mod, s.Then, indent+"    ", localTypes)
@@ -1656,9 +1689,21 @@ func (g *Generator) emitExprExpected(mod *analyzer.ModuleInfo, expr ast.Expr, ex
 		// Module alias or module-qualified symbol: `dsp.render` -> `_ow_audio_dsp_render`
 		if id, ok := e.Object.(*ast.IdentExpr); ok {
 			if targetMod, isAlias := mod.Aliases[id.Name]; isAlias {
+				if g.analysis != nil {
+					if tm, ok := g.analysis.Modules.Get(targetMod); ok {
+						if sym, ok := tm.Scope.Lookup(e.Member); ok && sym.Kind == analyzer.SymExternFunc {
+							return e.Member
+						}
+					}
+				}
 				return MangleSymbol(targetMod, e.Member)
 			}
 			if g.analysis != nil && g.analysis.Modules.Has(id.Name) {
+				if tm, ok := g.analysis.Modules.Get(id.Name); ok {
+					if sym, ok := tm.Scope.Lookup(e.Member); ok && sym.Kind == analyzer.SymExternFunc {
+						return e.Member
+					}
+				}
 				return MangleSymbol(id.Name, e.Member)
 			}
 			// Enum case access: `Mode.idle` -> `_ow_mod_Mode_idle` (or `_ow_mod_Shape_point()` for tagged unit case)
@@ -3244,6 +3289,18 @@ func (g *Generator) inferExprType(mod *analyzer.ModuleInfo, expr ast.Expr, local
 	case *ast.UnaryExpr:
 		if e.Op == token.BANG {
 			return &ast.NamedType{Name: "bool"}
+		}
+		if e.Op == token.AMP {
+			opT := g.inferExprType(mod, e.Operand, localTypes)
+			if opT != nil {
+				return &ast.CPtrType{Elem: opT}
+			}
+		}
+		if e.Op == token.STAR {
+			opT := g.inferExprType(mod, e.Operand, localTypes)
+			if pt, ok := opT.(*ast.CPtrType); ok {
+				return pt.Elem
+			}
 		}
 		return g.inferExprType(mod, e.Operand, localTypes)
 	case *ast.ArrayLit:

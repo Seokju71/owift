@@ -1,0 +1,29 @@
+import cocoa_ui.app as app
+import cocoa_ui.compat as compat
+
+func test_macos_version_and_appearance() -> void {
+    assert(compat.macos_at_least(10, 9) == true, "macOS must be at least 10.9");
+    let _ = compat.is_dark_mode();
+
+    let win = app.window("Appearance", 240.0, 160.0);
+    if let rawWin = win.raw {
+        let appliedDark = compat.apply_window_appearance(rawWin, true);
+        let appliedLight = compat.apply_window_appearance(rawWin, false);
+        if compat.macos_at_least(10, 14) {
+            assert(appliedDark == true, "dark appearance should apply on macOS 10.14+");
+            assert(appliedLight == true, "light appearance should apply on macOS 10.14+");
+        } else {
+            assert(appliedDark == false, "dark appearance should no-op on macOS < 10.14");
+            assert(appliedLight == false, "light appearance should no-op on macOS < 10.14");
+        }
+    }
+}
+
+func test_system_symbol_fallback() -> void {
+    let img = compat.system_symbol_image("star.fill");
+    if compat.macos_at_least(11, 0) {
+        assert(img != nil, "system symbol star.fill should load on macOS 11+");
+    } else {
+        assert(img == nil, "system symbol should return nil on macOS < 11");
+    }
+}

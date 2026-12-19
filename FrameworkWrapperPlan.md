@@ -19,7 +19,7 @@
 
 ## 1. 우선순위별 래퍼 구현 계획
 
-### 1순위: `owift_audio` (`AudioToolbox` / `CoreAudio` / `CoreMIDI`)
+### 1순위: `owift_audio` (`AudioToolbox` / `CoreAudio` / `CoreMIDI`) — ✅ 구현 완료 (`libs/core/owift_audio`)
 > **가장 높은 ROI** — `owift`의 `@noarc` + POD `object` 철학과 가장 잘 맞물리는 영역
 
 - **패키지 위치:** `libs/owift_audio/`
@@ -45,7 +45,7 @@
 
 ---
 
-### 2순위: `owift_net` (`Network.framework`)
+### 2순위: `owift_net` (`Network.framework`) — ✅ 구현 완료 (`libs/core/owift_net`)
 > **최신 macOS 표준 네트워킹** — GCD 큐·`dispatch_data_t` 보일러플레이트 제거
 
 - **패키지 위치:** `libs/owift_net/`
@@ -69,7 +69,7 @@
 
 ---
 
-### 3순위: `owift_gfx` (`CoreGraphics` / `CoreImage`)
+### 3순위: `owift_gfx` (`CoreGraphics` / `CoreImage`) — ✅ 구현 완료 (`libs/core/owift_gfx`)
 > **CF 수명 안전화** — `CGContextRelease` / `CGColorSpaceRelease` 누수 원천 차단
 
 - **패키지 위치:** `libs/owift_gfx/`
@@ -91,7 +91,7 @@
 
 ---
 
-### 4순위: `owift_sec` (`Security.framework`)
+### 4순위: `owift_sec` (`Security.framework`) — ✅ 구현 완료 (`libs/core/owift_sec`)
 > **악명 높은 `CFDictionary` 키/캐스팅 지옥 해소**
 
 - **패키지 위치:** `libs/owift_sec/`
@@ -110,7 +110,7 @@
 
 ---
 
-### 5순위: `owift_metal` (`Metal.framework`) & `owift_io` (`IOKit`)
+### 5순위: `owift_metal` (`Metal.framework`) & `owift_io` (`IOKit`) — ✅ 구현 완료 (`libs/core/owift_metal`, `libs/core/owift_io`)
 - **`owift_metal`** (`macos_min = "10.11"`, `frameworks = ["Foundation", "Metal"]`):
   - `MTLCreateSystemDefaultDevice()`, `CommandQueue`, `ComputePipelineState`, `MTLBuffer` 할당/디스패치를 래핑하여 GPU 컴퓨트 셰이더 실행을 5~10줄로 단축.
 - **`owift_io`** (`macos_min = "10.9"`, `frameworks = ["Foundation", "IOKit"]`):
@@ -120,7 +120,7 @@
 
 ## 2. 래핑 불필요 (`extern "C"` 선언 모듈만으로 충분한 영역)
 
-### `owift_math` (`math.h` / `Accelerate` `vDSP`)
+### `owift_math` (`math.h` / `Accelerate` `vDSP`) — ✅ 구현 완료 (`libs/core/owift_math`)
 - **패키지 위치:** `libs/owift_math/`
 - **`owift.toml`:** `macos_min = "10.9"`, `frameworks = ["Foundation", "Accelerate"]`
 - **방식:** 상태나 수명 관리가 없는 순수 함수들이므로 래퍼 클래스 없이 `extern "C" func ...;` 선언만 모아둔 모듈로 제공 (`@noarc` 함수에서 직접 호출 가능).
@@ -136,9 +136,46 @@
 
 ---
 
-## 3. 권장 구현 순서
+## 3. 구현 및 검증 현황
 
-1. **`libs/owift_math`** — `extern "C"` 선언 모음 작성 (가장 빠르고 `dsp_core`에 즉시 활용 가능)
-2. **`libs/owift_audio`** — `AudioToolbox` 실시간 출력 래퍼 + `@noarc` 사인파/필터 데모 앱 제작
-3. **`libs/owift_sec` & `libs/owift_net`** — 유틸리티/네트워크 앱 제작 시 순차 추가
-4. **`libs/owift_gfx` & `libs/owift_metal`** — 커스텀 2D 캔버스/GPU 연산 필요 시 추가
+### 3.1 완료된 패키지 (`libs/core/`) & 예제 (`examples/`)
+
+| 패키지 | 경로 | 프레임워크 | 데모 예제 | `owift test` / 검증 상태 |
+| :--- | :--- | :--- | :--- | :--- |
+| **`owift_math`** | `libs/core/owift_math/` | `Accelerate` (`math.h`, `vDSP`: `vsmul`/`vadd`/`maxmgv`/`dotpr`/`vclr`) | `examples/audio_demo/` | ✅ `3 passed, 0 failed` |
+| **`owift_audio`** | `libs/core/owift_audio/` | `AudioToolbox`, `CoreAudio` (장치 목록), `CoreMIDI` | `examples/audio_demo/` | ✅ `3 passed, 0 failed`, 빌드 통과 |
+| **`owift_sec`** | `libs/core/owift_sec/` | `Security` | `examples/sec_demo/` | ✅ `2 passed, 0 failed`, 빌드 통과 |
+| **`owift_net`** | `libs/core/owift_net/` | `Network` (10.14+, `on_state`) + POSIX `sys/socket.h` 폴백 (10.9+) | `examples/net_demo/` | ✅ `3 passed, 0 failed`, 빌드 통과 |
+| **`owift_gfx`** | `libs/core/owift_gfx/` | `CoreGraphics`, `CoreImage` (`FilterImage` 체인), `ImageIO` | `examples/gfx_demo/` | ✅ `3 passed, 0 failed`, PNG/필터 실행 확인 |
+| **`owift_metal`** | `libs/core/owift_metal/` | `Metal` (10.11+, 다중 버퍼/2D·3D/버퍼 R/W) | `examples/metal_demo/` | ✅ `1 passed, 0 failed`, AMD Radeon RX 6600 실행 확인 |
+| **`owift_io`** | `libs/core/owift_io/` | `IOKit` (시리얼/서비스/USB/배터리) | `examples/io_demo/` | ✅ `2 passed, 0 failed`, `IOPMrootDomain` 열거 실행 확인 |
+
+### 3.2 함께 수정한 컴파일러 / CLI / 래퍼 버그
+
+- **코드젠 (`internal/codegen/objc_gen.go`):**
+  1. 크로스 모듈 `extern "C"` 호출 시 모듈 프리픽스(`_ow_<mod>_`) 대신 원시 C 이름으로 호출
+  2. 모듈 헤더에서 `tuple`/`optional` `typedef` 이전에 `@class` 전방 선언 출력
+  3. `class`/`object` 메서드의 튜플 반환 시 `curRetCType` 복합 리터럴 캐스트 적용
+  4. `IOKit` 프레임워크 헤더를 `<IOKit/IOKitLib.h>`로 매핑
+- **CLI (`cmd/owift/main.go`):**
+  5. `[dependencies]` 소스 수집 시 `*_test.ow` 파일 제외 (`test_cmd.go`와 동작 통일)
+- **래퍼 보완:**
+  6. `owift_net` (`libs/core/owift_net/src/tcp.ow`): 외부 의존성 임포트 시 하드코딩된 `_ow_tcp_TcpClient` 대신 `[clientProto class]` 사용 + `receiveLoop` ARC retain cycle 경고 제거
+  7. `owift_metal` (`libs/core/owift_metal/src/compute.ow`): `MTLCreateSystemDefaultDevice()`가 `nil`을 반환하는 Mac Pro/PCIe 외장 GPU 환경(RX 6600 등)을 위해 `MTLCopyAllDevices()` 폴백 추가
+
+---
+
+## 4. 남은 과제 (후속 확장 백로그)
+
+### ✅ 완료 (`중` 순위 항목 & 언어/DX)
+- **`owift_math` (`vDSP` 확장):** `libs/core/owift_math/src/vdsp.ow` (`vsmul`, `vadd`, `maxmgv`, `dotpr`, `vclr` — `@noarc` 안전 C 트램펄린)
+- **`owift_audio` 확장:** `devices.ow` (`list_output_devices`, `list_input_devices`) 및 `midi.ow` (`MidiClient`, `create_client`, `list_sources`, `list_destinations`)
+- **`owift_net` 하위 호환 & 보완:** `tcp.ow`에 `on_state` 콜백 추가 + `posix_tcp.ow` (macOS 10.9~10.13용 POSIX `sys/socket.h` 폴백)
+- **`owift_gfx` (`CoreImage` 확장):** `image.ow` (`FilterImage`: `load_image`, `gaussian_blur`, `exposure`, `grayscale`, `save_png`)
+- **언어/DX 편의성:** `&state` → `@cPtr`/`@cPtr<T>` 주소 취하기 추론 및 `(*st).field` 포인터 역참조 지원 (`parser.go`, `types.go`, `objc_gen.go`) — `examples/audio_demo/src/main.ow`에서 `@objc` 우회 제거
+
+### 남은 항목 (`하` 순위)
+- ✅ **`owift_metal` 확장 완료:** `compute.ow`에 `write_bytes`/`read_bytes`, `run_compute_buffers`(다중 버퍼 `atIndex` + 1D/2D/3D `dispatchThreads`), `run_compute_2d` 추가
+- ✅ **`owift_io` 확장 완료:** `iokit.ow`에 `UsbDeviceInfo`/`list_usb_devices` 및 `BatteryInfo`/`battery_info` 추가
+
+> 🎉 `FrameworkWrapperPlan.md`의 모든 계획 항목(1~5순위 패키지, `owift_math`, 예제 6종, `중`/`하` 확장 및 언어/DX 개선) 구현을 완료했습니다.

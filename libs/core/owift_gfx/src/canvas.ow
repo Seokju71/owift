@@ -1,0 +1,160 @@
+// owift_gfx.canvas — CoreGraphics bitmap canvas wrapper with automatic CFRelease
+// Prevents CGContextRef / CGColorSpaceRef / CGImageRef leaks via deinit.
+
+object Color* {
+    var r: f64;
+    var g: f64;
+    var b: f64;
+    var a: f64;
+}
+
+object Rect* {
+    var x: f64;
+    var y: f64;
+    var w: f64;
+    var h: f64;
+}
+
+class Bitmap* : NSObject {
+    var _ctx: @cPtr;
+    var _width: i32;
+    var _height: i32;
+    var _closed: bool;
+
+    deinit {
+        self.close();
+    }
+
+    func width*() -> i32 {
+        return self._width;
+    }
+
+    func height*() -> i32 {
+        return self._height;
+    }
+
+    func fill_all*(r: f64, g: f64, b: f64, a: f64) -> void {
+        if self._closed || self._ctx == nil {
+            return;
+        }
+        @objc {
+            CGContextRef ctx = (CGContextRef)self._ctx;
+            CGContextSetRGBFillColor(ctx, r, g, b, a);
+            CGContextFillRect(ctx, CGRectMake(0, 0, (CGFloat)self._width, (CGFloat)self._height));
+        }
+    }
+
+    func fill_rect*(x: f64, y: f64, w: f64, h: f64, r: f64, g: f64, b: f64, a: f64) -> void {
+        if self._closed || self._ctx == nil {
+            return;
+        }
+        @objc {
+            CGContextRef ctx = (CGContextRef)self._ctx;
+            CGContextSetRGBFillColor(ctx, r, g, b, a);
+            CGContextFillRect(ctx, CGRectMake(x, y, w, h));
+        }
+    }
+
+    func stroke_rect*(x: f64, y: f64, w: f64, h: f64, lineWidth: f64, r: f64, g: f64, b: f64, a: f64) -> void {
+        if self._closed || self._ctx == nil {
+            return;
+        }
+        @objc {
+            CGContextRef ctx = (CGContextRef)self._ctx;
+            CGContextSetRGBStrokeColor(ctx, r, g, b, a);
+            CGContextSetLineWidth(ctx, lineWidth);
+            CGContextStrokeRect(ctx, CGRectMake(x, y, w, h));
+        }
+    }
+
+    func save_png*(path: String) -> (bool, NSError?) {
+        var ok: bool = false;
+        var outErr: NSError? = nil;
+        if self._closed || self._ctx == nil {
+            @objc {
+                outErr = [NSError errorWithDomain:@"owift.gfx"
+                                             code:-1
+                                         userInfo:@{NSLocalizedDescriptionKey: @"Bitmap is closed"}];
+            }
+            return (false, outErr);
+        }
+        @objc {
+            CGContextRef ctx = (CGContextRef)self._ctx;
+            CGImageRef img = CGBitmapContextCreateImage(ctx);
+            if (img == NULL) {
+                outErr = [NSError errorWithDomain:@"owift.gfx"
+                                             code:-2
+                                         userInfo:@{NSLocalizedDescriptionKey: @"CGBitmapContextCreateImage failed"}];
+            } else {
+                NSURL *url = [NSURL fileURLWithPath:path];
+                CFStringRef pngType = CFSTR("public.png");
+                CGImageDestinationRef dest = CGImageDestinationCreateWithURL((__bridge CFURLRef)url, pngType, 1, NULL);
+                if (dest == NULL) {
+                    CGImageRelease(img);
+                    outErr = [NSError errorWithDomain:@"owift.gfx"
+                                                 code:-3
+                                             userInfo:@{NSLocalizedDescriptionKey: @"CGImageDestinationCreateWithURL failed"}];
+                } else {
+                    CGImageDestinationAddImage(dest, img, NULL);
+                    if (CGImageDestinationFinalize(dest)) {
+                        ok = YES;
+                    } else {
+                        outErr = [NSError errorWithDomain:@"owift.gfx"
+                                                     code:-4
+                                                 userInfo:@{NSLocalizedDescriptionKey: @"CGImageDestinationFinalize failed"}];
+                    }
+                    CFRelease(dest);
+                    CGImageRelease(img);
+                }
+            }
+        }
+        return (ok, outErr);
+    }
+
+    func close*() -> void {
+        if self._closed {
+            return;
+        }
+        @objc {
+            if (self._ctx != NULL) {
+                CGContextRelease((CGContextRef)self._ctx);
+                self._ctx = NULL;
+            }
+            self._closed = YES;
+        }
+    }
+}
+
+func bitmap*(width: i32, height: i32) -> Bitmap? {
+    if width <= 0 || height <= 0 {
+        return nil;
+    }
+    let bmp = Bitmap();
+    var ok: bool = false;
+    @objc {
+        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+        if (cs != NULL) {
+            CGContextRef ctx = CGBitmapContextCreate(
+                NULL,
+                (size_t)width,
+                (size_t)height,
+                8,
+                (size_t)width * 4,
+                cs,
+                kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big
+            );
+            CGColorSpaceRelease(cs);
+            if (ctx != NULL) {
+                bmp._ctx = (void *)ctx;
+                bmp._width = width;
+                bmp._height = height;
+                bmp._closed = NO;
+                ok = YES;
+            }
+        }
+    }
+    if !ok {
+        return nil;
+    }
+    return bmp;
+}

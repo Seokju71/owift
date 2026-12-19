@@ -1,0 +1,46 @@
+import owift_net.tcp as net
+
+extern "C" func usleep(usec: ui32) -> i32;
+
+func main() -> void {
+    let port: i32 = 18080;
+
+    let (srvOpt, srvErr) = net.listen(port, (peer: net.TcpClient) -> void {
+        peer.on_receive((msg: String) -> void {
+            print("[server] recv: ${msg}");
+            peer.send("PONG\n");
+        });
+    });
+    if let err = srvErr {
+        print("listen failed: ${err.localizedDescription}");
+        return;
+    }
+    guard let srv = srvOpt else {
+        print("listener is nil");
+        return;
+    }
+    srv.start();
+    usleep(100000);
+
+    let (cliOpt, cliErr) = net.connect("127.0.0.1", port);
+    if let err = cliErr {
+        print("connect failed: ${err.localizedDescription}");
+        srv.close();
+        return;
+    }
+    guard let cli = cliOpt else {
+        print("client is nil");
+        srv.close();
+        return;
+    }
+    cli.start();
+    cli.on_receive((msg: String) -> void {
+        print("[client] recv: ${msg}");
+    });
+    cli.send("PING\n");
+
+    usleep(200000);
+    cli.close();
+    srv.close();
+    print("Done.");
+}

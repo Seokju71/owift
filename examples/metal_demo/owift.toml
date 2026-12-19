@@ -1,0 +1,12 @@
+# owift.toml for Metal Compute Shader Demo (owift_metal)
+[package]
+name = "metal_demo"
+entry = "src/main.ow"
+
+[build]
+macos_min = "10.11"
+arch = "x86_64"
+frameworks = ["Foundation", "Metal"]
+
+[dependencies]
+owift_metal = "core/owift_metal"

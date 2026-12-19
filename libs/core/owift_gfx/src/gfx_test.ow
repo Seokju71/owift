@@ -1,0 +1,61 @@
+import canvas as gfx
+import image as ci
+import std.fs as fs
+
+func test_bitmap_create_and_export_png() -> void {
+    let optBmp = gfx.bitmap(64, 64);
+    guard let bmp = optBmp else {
+        assert(false, "bitmap(64, 64) should succeed");
+        return;
+    }
+    assertEq(bmp.width(), 64, "width should be 64");
+    assertEq(bmp.height(), 64, "height should be 64");
+    bmp.fill_all(0.1, 0.2, 0.3, 1.0);
+    bmp.fill_rect(8.0, 8.0, 32.0, 32.0, 1.0, 0.5, 0.2, 1.0);
+    bmp.stroke_rect(4.0, 4.0, 56.0, 56.0, 2.0, 1.0, 1.0, 1.0, 1.0);
+
+    let outPath = "/tmp/owift_gfx_test.png";
+    let (ok, err) = bmp.save_png(outPath);
+    assert(ok, "save_png should succeed");
+    assert(err == nil, "save_png should not return error");
+    assert(fs.exists(outPath), "exported PNG file should exist");
+    fs.remove(outPath);
+    bmp.close();
+}
+
+func test_bitmap_invalid_size() -> void {
+    assert(gfx.bitmap(0, 64) == nil, "0 width should return nil");
+    assert(gfx.bitmap(64, -1) == nil, "negative height should return nil");
+}
+
+func test_coreimage_filter_chain() -> void {
+    let optBmp = gfx.bitmap(32, 32);
+    guard let bmp = optBmp else {
+        assert(false, "bitmap(32, 32) should succeed");
+        return;
+    }
+    bmp.fill_all(0.2, 0.4, 0.8, 1.0);
+    bmp.fill_rect(8.0, 8.0, 16.0, 16.0, 1.0, 0.5, 0.1, 1.0);
+
+    let inPath = "/tmp/owift_ci_in.png";
+    let outPath = "/tmp/owift_ci_out.png";
+    let (saved, _) = bmp.save_png(inPath);
+    assert(saved, "input PNG should save");
+    bmp.close();
+
+    let optImg = ci.load_image(inPath);
+    guard let img = optImg else {
+        fs.remove(inPath);
+        assert(false, "load_image should succeed");
+        return;
+    }
+    let filtered = img.gaussian_blur(2.0).exposure(0.3).grayscale();
+    assert(filtered.width() > 0.0, "filtered width should be > 0");
+    let (ok, err) = filtered.save_png(outPath);
+    assert(ok, "filtered save_png should succeed");
+    assert(err == nil, "filtered save_png should not return error");
+    assert(fs.exists(outPath), "filtered PNG should exist");
+
+    fs.remove(inPath);
+    fs.remove(outPath);
+}

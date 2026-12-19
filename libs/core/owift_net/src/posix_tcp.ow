@@ -1,0 +1,175 @@
+// owift_net.posix_tcp — POSIX socket TCP client fallback (macOS 10.9+ compatible)
+// Use when targeting macOS 10.9-10.13 where Network.framework (10.14+) is unavailable.
+
+@objc {
+#include <sys/socket.h>
+#include <netdb.h>
+#include <unistd.h>
+#include <arpa/inet.h>
+#include <string.h>
+}
+
+class PosixTcpClient* : NSObject {
+    var _fd: i32;
+    var _closed: bool;
+
+    deinit {
+        self.close();
+    }
+
+    func send*(data: String) -> (bool, NSError?) {
+        var ok: bool = false;
+        var outErr: NSError? = nil;
+        if self._closed || self._fd < 0 {
+            @objc {
+                outErr = [NSError errorWithDomain:@"owift.net.posix"
+                                             code:-1
+                                         userInfo:@{NSLocalizedDescriptionKey: @"Socket is closed"}];
+            }
+            return (false, outErr);
+        }
+        @objc {
+            NSData *nsData = [data dataUsingEncoding:NSUTF8StringEncoding];
+            const char *ptr = (const char *)nsData.bytes;
+            size_t total = nsData.length;
+            size_t sent = 0;
+            BOOL failed = NO;
+            while (sent < total) {
+                ssize_t n = send(self._fd, ptr + sent, total - sent, 0);
+                if (n <= 0) {
+                    int e = errno;
+                    outErr = [NSError errorWithDomain:NSPOSIXErrorDomain
+                                                 code:(NSInteger)e
+                                             userInfo:@{NSLocalizedDescriptionKey: @"send() failed"}];
+                    failed = YES;
+                    break;
+                }
+                sent += (size_t)n;
+            }
+            ok = !failed;
+        }
+        return (ok, outErr);
+    }
+
+    func recv*(maxBytes: i32) -> (String?, NSError?) {
+        var ok: bool = false;
+        var outStr: String = "";
+        var outErr: NSError? = nil;
+        if self._closed || self._fd < 0 || maxBytes <= 0 {
+            @objc {
+                outErr = [NSError errorWithDomain:@"owift.net.posix"
+                                             code:-1
+                                         userInfo:@{NSLocalizedDescriptionKey: @"Invalid socket or maxBytes"}];
+            }
+            return (nil, outErr);
+        }
+        @objc {
+            char *buf = (char *)malloc((size_t)maxBytes + 1);
+            if (buf == NULL) {
+                outErr = [NSError errorWithDomain:NSPOSIXErrorDomain
+                                             code:ENOMEM
+                                         userInfo:@{NSLocalizedDescriptionKey: @"malloc failed"}];
+            } else {
+                ssize_t n = recv(self._fd, buf, (size_t)maxBytes, 0);
+                if (n < 0) {
+                    int e = errno;
+                    outErr = [NSError errorWithDomain:NSPOSIXErrorDomain
+                                                 code:(NSInteger)e
+                                             userInfo:@{NSLocalizedDescriptionKey: @"recv() failed"}];
+                } else {
+                    buf[n] = '\0';
+                    NSString *s = [[NSString alloc] initWithBytes:buf length:(NSUInteger)n encoding:NSUTF8StringEncoding];
+                    if (s != nil) {
+                        outStr = s;
+                        ok = YES;
+                    } else {
+                        outErr = [NSError errorWithDomain:@"owift.net.posix"
+                                                     code:-2
+                                                 userInfo:@{NSLocalizedDescriptionKey: @"Received bytes are not valid UTF-8"}];
+                    }
+                }
+                free(buf);
+            }
+        }
+        if ok {
+            return (outStr, nil);
+        }
+        return (nil, outErr);
+    }
+
+    func close*() -> void {
+        if self._closed {
+            return;
+        }
+        self._closed = true;
+        @objc {
+            if (self._fd >= 0) {
+                close(self._fd);
+                self._fd = -1;
+            }
+        }
+    }
+}
+
+func connect_posix*(host: String, port: i32) -> (PosixTcpClient?, NSError?) {
+    if port <= 0 || port > 65535 {
+        var badErr: NSError? = nil;
+        @objc {
+            badErr = [NSError errorWithDomain:@"owift.net.posix"
+                                         code:-1
+                                     userInfo:@{NSLocalizedDescriptionKey: @"Invalid TCP port"}];
+        }
+        return (nil, badErr);
+    }
+
+    let client = PosixTcpClient();
+    var ok: bool = false;
+    var outErr: NSError? = nil;
+
+    @objc {
+        NSString *portStr = [NSString stringWithFormat:@"%d", port];
+        struct addrinfo hints;
+        memset(&hints, 0, sizeof(hints));
+        hints.ai_family = AF_UNSPEC;
+        hints.ai_socktype = SOCK_STREAM;
+
+        struct addrinfo *res = NULL;
+        int rc = getaddrinfo(host.UTF8String, portStr.UTF8String, &hints, &res);
+        if (rc != 0 || res == NULL) {
+            outErr = [NSError errorWithDomain:@"owift.net.posix"
+                                         code:(NSInteger)rc
+                                     userInfo:@{NSLocalizedDescriptionKey: @"getaddrinfo failed"}];
+        } else {
+            int fd = -1;
+            int lastErr = 0;
+            for (struct addrinfo *p = res; p != NULL; p = p->ai_next) {
+                fd = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
+                if (fd < 0) {
+                    lastErr = errno;
+                    continue;
+                }
+                if (connect(fd, p->ai_addr, p->ai_addrlen) == 0) {
+                    break;
+                }
+                lastErr = errno;
+                close(fd);
+                fd = -1;
+            }
+            freeaddrinfo(res);
+            if (fd >= 0) {
+                client._fd = fd;
+                client._closed = NO;
+                ok = YES;
+            } else {
+                outErr = [NSError errorWithDomain:NSPOSIXErrorDomain
+                                             code:(NSInteger)lastErr
+                                         userInfo:@{NSLocalizedDescriptionKey: @"connect() failed"}];
+            }
+        }
+    }
+
+    if !ok {
+        return (nil, outErr);
+    }
+    return (client, nil);
+}

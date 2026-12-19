@@ -1,0 +1,12 @@
+# owift.toml for Network.framework TCP Demo (owift_net)
+[package]
+name = "net_demo"
+entry = "src/main.ow"
+
+[build]
+macos_min = "10.14"
+arch = "x86_64"
+frameworks = ["Foundation", "Network"]
+
+[dependencies]
+owift_net = "core/owift_net"

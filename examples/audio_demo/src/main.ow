@@ -1,0 +1,70 @@
+import owift_math.c_math as cm
+import owift_audio.out as audio
+
+extern "C" func sleep(seconds: ui32) -> ui32;
+
+object SynthState {
+    var phase: f32;
+    var freq: f32;
+    var sampleRate: f32;
+    var gain: f32;
+}
+
+@noarc func render_sine(userData: @cPtr, outBuf: @cPtr, frames: i32, ch: i32) -> void {
+    if userData == nil || outBuf == nil || frames <= 0 || ch <= 0 {
+        return;
+    }
+    var st = userData as @cPtr<SynthState>;
+    var buf = outBuf as @cPtr<f32>;
+    let twoPi: f32 = 6.2831853 as f32;
+    var phase: f32 = (*st).phase;
+    let inc: f32 = twoPi * (*st).freq / (*st).sampleRate;
+    let gain: f32 = (*st).gain;
+
+    var i: i32 = 0;
+    while i < frames {
+        let sample: f32 = cm.sinf(phase) * gain;
+        var c: i32 = 0;
+        while c < ch {
+            buf[i * ch + c] = sample;
+            c = c + 1;
+        }
+        phase = phase + inc;
+        if phase >= twoPi {
+            phase = phase - twoPi;
+        }
+        i = i + 1;
+    }
+    (*st).phase = phase;
+}
+
+func main() -> void {
+    var state = SynthState(0.0 as f32, 440.0 as f32, 48000.0 as f32, 0.2 as f32);
+    let statePtr: @cPtr = &state;
+
+    let (devOpt, openErr) = audio.open_output(48000.0, 2, render_sine, statePtr);
+    if let err = openErr {
+        print("Failed to open audio output: ${err.localizedDescription}");
+        return;
+    }
+    guard let dev = devOpt else {
+        print("Audio device is nil");
+        return;
+    }
+
+    let (started, startErr) = dev.start();
+    if !started {
+        if let err = startErr {
+            print("Failed to start audio output: ${err.localizedDescription}");
+        }
+        dev.close();
+        return;
+    }
+
+    print("Playing 440 Hz sine wave (${dev.sampleRate()} Hz, ${dev.channels()} ch)...");
+    sleep(1);
+
+    dev.stop();
+    dev.close();
+    print("Done.");
+}

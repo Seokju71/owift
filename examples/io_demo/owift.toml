@@ -1,0 +1,12 @@
+# owift.toml for IOKit Enumeration Demo (owift_io)
+[package]
+name = "io_demo"
+entry = "src/main.ow"
+
+[build]
+macos_min = "10.9"
+arch = "x86_64"
+frameworks = ["Foundation", "IOKit"]
+
+[dependencies]
+owift_io = "core/owift_io"

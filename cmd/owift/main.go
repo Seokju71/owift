@@ -688,7 +688,7 @@ func analyzeProject(root, singleFile string) (*analyzer.Result, *config.Config, 
 				if walkErr != nil {
 					return walkErr
 				}
-				if !d.IsDir() && strings.HasSuffix(p, ".ow") {
+				if !d.IsDir() && strings.HasSuffix(p, ".ow") && !strings.HasSuffix(p, "_test.ow") {
 					relInside, _ := filepath.Rel(depSrc, p)
 					logical := filepath.ToSlash(filepath.Join(depName, relInside))
 					entries = append(entries, sourceEntry{logicalPath: logical, diskPath: p})

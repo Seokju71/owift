@@ -1,0 +1,9 @@
+# Owift Network.framework TCP Wrapper Package (macOS 10.14+)
+[package]
+name = "owift_net"
+entry = "src/tcp.ow"
+
+[build]
+macos_min = "10.14"
+arch = "x86_64"
+frameworks = ["Foundation", "Network"]

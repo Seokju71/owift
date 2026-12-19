@@ -1204,6 +1204,35 @@ func (p *Parser) parseIfStmt() *ast.IfStmt {
 		}
 		p.expect(token.ASSIGN)
 		stmt.IfLetExpr = p.parseExpr(precNone)
+	} else if p.cur().Kind == token.AT_AVAILABLE {
+		p.advance()
+		p.expect(token.LPAREN)
+		platTok, ok := p.expect(token.IDENT)
+		if ok && platTok.Literal != "macOS" {
+			p.diags.Errorf(platTok.Pos, "unsupported platform %q in @available (expected 'macOS')", platTok.Literal)
+		}
+		ver := ""
+		if p.cur().Kind == token.FLOAT || p.cur().Kind == token.INT {
+			ver = p.advance().Literal
+			for p.cur().Kind == token.DOT {
+				p.advance()
+				if p.cur().Kind == token.INT {
+					ver += "." + p.advance().Literal
+				} else {
+					break
+				}
+			}
+		} else {
+			p.diags.Errorf(p.cur().Pos, "expected macOS version number in @available (e.g. macOS 11.0)")
+		}
+		if p.cur().Kind == token.COMMA {
+			p.advance()
+			if p.cur().Kind == token.STAR {
+				p.advance()
+			}
+		}
+		p.expect(token.RPAREN)
+		stmt.AvailableVersion = ver
 	} else {
 		stmt.Cond = p.parseExpr(precNone)
 		if isAssignOp(p.cur().Kind) {
@@ -1557,7 +1586,7 @@ func (p *Parser) parseExpr(minPrec int) ast.Expr {
 func (p *Parser) parsePrefixExpr() ast.Expr {
 	tok := p.cur()
 	switch tok.Kind {
-	case token.MINUS, token.PLUS, token.BANG, token.BITNOT, token.AMP:
+	case token.MINUS, token.PLUS, token.BANG, token.BITNOT, token.AMP, token.STAR:
 		op := p.advance()
 		operand := p.parseExpr(precUnary - 1) // right-associative unary
 		return &ast.UnaryExpr{Pos: op.Pos, Op: op.Kind, Operand: operand}

@@ -1,0 +1,24 @@
+import compute as mtl
+
+func test_metal_device_api() -> void {
+    let optDev = mtl.default_device();
+    guard let dev = optDev else {
+        // Headless CI or VM environments may not expose a Metal GPU.
+        return;
+    }
+    assert(dev.name().length > 0, "Metal device name should not be empty");
+    let optBuf = dev.alloc_bytes(64);
+    guard let buf = optBuf else {
+        assert(false, "alloc_bytes(64) should succeed when Metal device is present");
+        return;
+    }
+    assertEq(buf.length(), 64, "buffer length should be 64");
+    assert(buf.contents() != nil, "shared buffer contents pointer should be non-nil");
+
+    var srcVal: i32 = 12345;
+    var dstVal: i32 = 0;
+    assert(buf.write_bytes(&srcVal, 4, 0), "write_bytes should succeed");
+    assert(buf.read_bytes(&dstVal, 4, 0), "read_bytes should succeed");
+    assertEq(dstVal, 12345, "read_bytes should return written value");
+    assert(!buf.write_bytes(&srcVal, 4, 64), "out-of-bounds write_bytes should fail");
+}

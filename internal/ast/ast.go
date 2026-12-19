@@ -338,12 +338,13 @@ func (s *ExprStmt) Span() token.Pos { return s.Pos }
 func (s *ExprStmt) stmtNode()       {}
 
 type IfStmt struct {
-	Pos       token.Pos
-	IfLetName string // non-empty for `if let x = expr { ... }`
-	IfLetExpr Expr
-	Cond      Expr
-	Then      *BlockStmt
-	Else      Stmt // *BlockStmt, *IfStmt, or nil
+	Pos              token.Pos
+	IfLetName        string // non-empty for `if let x = expr { ... }`
+	IfLetExpr        Expr
+	AvailableVersion string // non-empty for `if @available(macOS X.Y) { ... }`
+	Cond             Expr
+	Then             *BlockStmt
+	Else             Stmt // *BlockStmt, *IfStmt, or nil
 }
 
 func (s *IfStmt) Span() token.Pos { return s.Pos }

@@ -67,7 +67,8 @@ const (
 	AT_CSLICE // @cSlice
 	AT_CSTR   // @cStr
 	AT_CFN   // @cFn
-	AT_SEL   // @sel
+	AT_SEL       // @sel
+	AT_AVAILABLE // @available
 
 	// Hard keywords (36)
 	FUNC
@@ -169,6 +170,7 @@ var kindNames = map[Kind]string{
 	AT_CSTR:      "@cStr",
 	AT_CFN:       "@cFn",
 	AT_SEL:       "@sel",
+	AT_AVAILABLE: "@available",
 	FUNC:         "func",
 	LET:          "let",
 	VAR:          "var",
@@ -268,7 +270,8 @@ var atKeywords = map[string]Kind{
 	"cSlice": AT_CSLICE,
 	"cStr":   AT_CSTR,
 	"cFn":   AT_CFN,
-	"sel":   AT_SEL,
+	"sel":       AT_SEL,
+	"available": AT_AVAILABLE,
 }
 
 var softTypeNames = map[string]string{

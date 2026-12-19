@@ -1,0 +1,82 @@
+// owift_audio.midi — CoreMIDI endpoint enumeration & client wrapper (macOS 10.9+)
+
+class MidiClient* : NSObject {
+    var _client: ui32;
+    var _closed: bool;
+
+    deinit {
+        self.close();
+    }
+
+    func close*() -> void {
+        if self._closed {
+            return;
+        }
+        @objc {
+            if (self._client != 0) {
+                MIDIClientDispose((MIDIClientRef)self._client);
+                self._client = 0;
+            }
+            self._closed = YES;
+        }
+    }
+}
+
+func create_client*(name: String) -> (MidiClient?, NSError?) {
+    let mc = MidiClient();
+    var ok: bool = false;
+    var outErr: NSError? = nil;
+    @objc {
+        MIDIClientRef ref = 0;
+        OSStatus st = MIDIClientCreate((__bridge CFStringRef)name, NULL, NULL, &ref);
+        if (st == noErr && ref != 0) {
+            mc._client = (uint32_t)ref;
+            mc._closed = NO;
+            ok = YES;
+        } else {
+            outErr = [NSError errorWithDomain:NSOSStatusErrorDomain
+                                         code:(NSInteger)st
+                                     userInfo:@{NSLocalizedDescriptionKey: @"MIDIClientCreate failed"}];
+        }
+    }
+    if !ok {
+        return (nil, outErr);
+    }
+    return (mc, nil);
+}
+
+func list_sources*() -> [String] {
+    var out: [String] = [];
+    @objc {
+        NSMutableArray<NSString *> *names = [NSMutableArray array];
+        ItemCount n = MIDIGetNumberOfSources();
+        for (ItemCount i = 0; i < n; i++) {
+            MIDIEndpointRef ep = MIDIGetSource(i);
+            CFStringRef nameRef = NULL;
+            if (MIDIObjectGetStringProperty(ep, kMIDIPropertyDisplayName, &nameRef) == noErr && nameRef != NULL) {
+                [names addObject:(__bridge NSString *)nameRef];
+                CFRelease(nameRef);
+            }
+        }
+        out = names;
+    }
+    return out;
+}
+
+func list_destinations*() -> [String] {
+    var out: [String] = [];
+    @objc {
+        NSMutableArray<NSString *> *names = [NSMutableArray array];
+        ItemCount n = MIDIGetNumberOfDestinations();
+        for (ItemCount i = 0; i < n; i++) {
+            MIDIEndpointRef ep = MIDIGetDestination(i);
+            CFStringRef nameRef = NULL;
+            if (MIDIObjectGetStringProperty(ep, kMIDIPropertyDisplayName, &nameRef) == noErr && nameRef != NULL) {
+                [names addObject:(__bridge NSString *)nameRef];
+                CFRelease(nameRef);
+            }
+        }
+        out = names;
+    }
+    return out;
+}

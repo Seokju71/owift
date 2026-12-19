@@ -20,17 +20,87 @@ class AppWindow* : NSObject {
         self.raw.makeKeyAndOrderFront(nil);
         NSApp.activateIgnoringOtherApps(true);
     }
+
+    func setTitle*(title: String) -> void {
+        self.raw.setTitle(title);
+    }
+
+    func title*() -> String {
+        return self.raw.title();
+    }
+
+    func setSize*(w: f64, h: f64) -> void {
+        @objc {
+            [self.raw setContentSize:NSMakeSize((CGFloat)w, (CGFloat)h)];
+        }
+    }
+
+    func width*() -> f64 {
+        var w: f64 = 0.0;
+        @objc {
+            NSView *cv = [self.raw contentView];
+            if (cv != nil) {
+                w = (double)cv.frame.size.width;
+            }
+        }
+        return w;
+    }
+
+    func height*() -> f64 {
+        var h: f64 = 0.0;
+        @objc {
+            NSView *cv = [self.raw contentView];
+            if (cv != nil) {
+                h = (double)cv.frame.size.height;
+            }
+        }
+        return h;
+    }
+
+    func setResizable*(resizable: bool) -> void {
+        @objc {
+            NSUInteger mask = [self.raw styleMask];
+            if (resizable) {
+                mask |= NSWindowStyleMaskResizable;
+            } else {
+                mask &= ~((NSUInteger)NSWindowStyleMaskResizable);
+            }
+            [self.raw setStyleMask:mask];
+        }
+    }
+
+    func close*() -> void {
+        @objc {
+            [self.raw close];
+        }
+    }
 }
 
 class _CocoaAppDelegate : NSObject, NSApplicationDelegate {
     var mainWin: AppWindow?;
+    var extraWindows: [AppWindow]?;
+    var quitOnLastWindowClosed: bool = true;
+
+    func retainWindow*(win: AppWindow) -> void {
+        if self.extraWindows == nil {
+            var arr: [AppWindow] = [win];
+            self.extraWindows = arr;
+            return;
+        }
+        @objc {
+            NSMutableArray *m = (NSMutableArray *)self.extraWindows;
+            [m addObject:win];
+        }
+    }
 
     override func applicationShouldTerminateAfterLastWindowClosed(sender: NSApplication) -> bool {
-        return true;
+        return self.quitOnLastWindowClosed;
     }
 
     override func applicationDidFinishLaunching(notification: NSNotification) -> void {
-        self.mainWin.show();
+        if self.mainWin != nil {
+            self.mainWin.show();
+        }
     }
 }
 
@@ -40,11 +110,37 @@ func window*(title: String, w: f64, h: f64) -> AppWindow {
     return aw;
 }
 
-func run*(win: AppWindow) -> void {
+func window_resizable*(title: String, w: f64, h: f64) -> AppWindow {
+    let aw = AppWindow();
+    aw.raw = compat.make_safe_window_with_style(title, w, h, true);
+    return aw;
+}
+
+func on_main*(task: () -> void) -> void {
+    @objc {
+        void (^blk)(void) = task;
+        if (blk == nil) {
+            return;
+        }
+        if ([NSThread isMainThread]) {
+            blk();
+        } else {
+            dispatch_async(dispatch_get_main_queue(), blk);
+        }
+    }
+}
+
+func run_with_options*(win: AppWindow, quitOnLastClosed: bool) -> void {
     let app = NSApplication.sharedApplication();
     app.setActivationPolicy(NSApplicationActivationPolicyRegular);
     let del = _CocoaAppDelegate();
     del.mainWin = win;
+    del.quitOnLastWindowClosed = quitOnLastClosed;
+    del.retainWindow(win);
     app.setDelegate(del);
     app.run();
+}
+
+func run*(win: AppWindow) -> void {
+    run_with_options(win, true);
 }

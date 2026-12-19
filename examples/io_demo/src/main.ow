@@ -1,0 +1,15 @@
+import owift_io.iokit as io
+
+func main() -> void {
+    let ports = io.list_serial_ports();
+    print("Serial ports (${ports.count}):");
+    for p in ports {
+        print("  - ${p}");
+    }
+
+    let pm = io.list_services("IOPMrootDomain");
+    print("IOPMrootDomain services (${pm.count}):");
+    for s in pm {
+        print("  - ${s}");
+    }
+}

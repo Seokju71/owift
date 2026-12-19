@@ -807,6 +807,20 @@ func (c *Checker) inferExprType(mod *ModuleInfo, expr ast.Expr, ss *ScopeStack) 
 		if e.Op == token.BANG {
 			return &ast.NamedType{Name: "bool"}
 		}
+		if e.Op == token.AMP {
+			opT := c.inferExprType(mod, e.Operand, ss)
+			if opT != nil && !c.typeContainsARC(mod, opT) {
+				return &ast.CPtrType{Elem: opT}
+			}
+			return opT
+		}
+		if e.Op == token.STAR {
+			opT := c.inferExprType(mod, e.Operand, ss)
+			if pt, ok := opT.(*ast.CPtrType); ok {
+				return pt.Elem
+			}
+			return nil
+		}
 		return c.inferExprType(mod, e.Operand, ss)
 	case *ast.ArrayLit:
 		if len(e.Elems) > 0 {
@@ -1886,6 +1900,10 @@ func (c *Checker) checkUnaryOp(mod *ModuleInfo, e *ast.UnaryExpr, ss *ScopeStack
 	case token.BITNOT:
 		if nt, ok := opT.(*ast.NamedType); !ok || nt.Module != "" || !isIntTypeName(nt.Name) {
 			c.diags.Errorf(e.Pos, "cannot apply 'bitnot' to non-integer type '%s'", FormatType(opT))
+		}
+	case token.STAR:
+		if _, ok := opT.(*ast.CPtrType); !ok {
+			c.diags.Errorf(e.Pos, "cannot dereference non-typed-pointer type '%s'", FormatType(opT))
 		}
 	}
 }

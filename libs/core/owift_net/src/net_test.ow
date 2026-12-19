@@ -1,0 +1,22 @@
+import tcp as net
+import posix_tcp as pnet
+
+func test_invalid_port_connect() -> void {
+    let (conn, err) = net.connect("127.0.0.1", 0);
+    assert(conn == nil, "connect with port 0 should return nil");
+    assert(err != nil, "connect with port 0 should return error");
+}
+
+func test_invalid_port_listen() -> void {
+    let (srv, err) = net.listen(70000, (c: net.TcpClient) -> void {
+        c.close();
+    });
+    assert(srv == nil, "listen with port > 65535 should return nil");
+    assert(err != nil, "listen with port > 65535 should return error");
+}
+
+func test_posix_invalid_port() -> void {
+    let (cli, err) = pnet.connect_posix("127.0.0.1", -1);
+    assert(cli == nil, "connect_posix with negative port should return nil");
+    assert(err != nil, "connect_posix with negative port should return error");
+}

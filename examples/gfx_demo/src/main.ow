@@ -1,0 +1,27 @@
+import owift_gfx.canvas as gfx
+
+func main() -> void {
+    let optBmp = gfx.bitmap(256, 256);
+    guard let bmp = optBmp else {
+        print("Failed to create bitmap");
+        return;
+    }
+
+    bmp.fill_all(0.10, 0.12, 0.18, 1.0);
+    bmp.fill_rect(24.0, 24.0, 120.0, 120.0, 0.95, 0.45, 0.20, 1.0);
+    bmp.fill_rect(100.0, 100.0, 132.0, 132.0, 0.20, 0.65, 0.95, 0.85);
+    bmp.stroke_rect(12.0, 12.0, 232.0, 232.0, 3.0, 1.0, 1.0, 1.0, 0.9);
+
+    let outPath = "output.png";
+    let (ok, err) = bmp.save_png(outPath);
+    if !ok {
+        if let e = err {
+            print("Failed to save PNG: ${e.localizedDescription}");
+        }
+        bmp.close();
+        return;
+    }
+
+    bmp.close();
+    print("Saved ${outPath} (${bmp.width()}x${bmp.height()})");
+}

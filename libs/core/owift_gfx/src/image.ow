@@ -1,0 +1,128 @@
+// owift_gfx.image — CoreImage filter chain wrapper (macOS 10.9+)
+// Encapsulates CIFilter, CIContext, CGImageRef, and ImageIO PNG export safely.
+
+class FilterImage* : NSObject {
+    var _img: NSObject?;
+
+    func _apply_filter(name: String, key: String, val: f64) -> FilterImage {
+        let out = FilterImage();
+        out._img = self._img;
+        if self._img == nil {
+            return out;
+        }
+        @objc {
+            CIImage *input = (CIImage *)self._img;
+            CIFilter *filter = [CIFilter filterWithName:name];
+            if (filter != nil) {
+                [filter setValue:input forKey:kCIInputImageKey];
+                if (key.length > 0) {
+                    [filter setValue:@(val) forKey:key];
+                }
+                CIImage *result = filter.outputImage;
+                if (result != nil) {
+                    // Preserve finite extent when blur/filter expands bounds.
+                    if ([name isEqualToString:@"CIGaussianBlur"]) {
+                        result = [result imageByCroppingToRect:input.extent];
+                    }
+                    out._img = (NSObject *)result;
+                }
+            }
+        }
+        return out;
+    }
+
+    func gaussian_blur*(radius: f64) -> FilterImage {
+        return self._apply_filter("CIGaussianBlur", "inputRadius", radius);
+    }
+
+    func exposure*(ev: f64) -> FilterImage {
+        return self._apply_filter("CIExposureAdjust", "inputEV", ev);
+    }
+
+    func grayscale*() -> FilterImage {
+        return self._apply_filter("CIPhotoEffectMono", "", 0.0);
+    }
+
+    func width*() -> f64 {
+        var w: f64 = 0.0;
+        @objc {
+            CIImage *img = (CIImage *)self._img;
+            if (img != nil) {
+                w = img.extent.size.width;
+            }
+        }
+        return w;
+    }
+
+    func height*() -> f64 {
+        var h: f64 = 0.0;
+        @objc {
+            CIImage *img = (CIImage *)self._img;
+            if (img != nil) {
+                h = img.extent.size.height;
+            }
+        }
+        return h;
+    }
+
+    func save_png*(path: String) -> (bool, NSError?) {
+        var ok: bool = false;
+        var outErr: NSError? = nil;
+        if self._img == nil {
+            @objc {
+                outErr = [NSError errorWithDomain:@"owift.gfx.image"
+                                             code:-1
+                                         userInfo:@{NSLocalizedDescriptionKey: @"FilterImage is empty"}];
+            }
+            return (false, outErr);
+        }
+        @objc {
+            CIImage *ci = (CIImage *)self._img;
+            CIContext *ctx = [CIContext contextWithOptions:nil];
+            CGImageRef cg = [ctx createCGImage:ci fromRect:ci.extent];
+            if (cg == NULL) {
+                outErr = [NSError errorWithDomain:@"owift.gfx.image"
+                                             code:-2
+                                         userInfo:@{NSLocalizedDescriptionKey: @"createCGImage failed"}];
+            } else {
+                NSURL *url = [NSURL fileURLWithPath:path];
+                CGImageDestinationRef dest = CGImageDestinationCreateWithURL((__bridge CFURLRef)url, CFSTR("public.png"), 1, NULL);
+                if (dest == NULL) {
+                    CGImageRelease(cg);
+                    outErr = [NSError errorWithDomain:@"owift.gfx.image"
+                                                 code:-3
+                                             userInfo:@{NSLocalizedDescriptionKey: @"CGImageDestinationCreateWithURL failed"}];
+                } else {
+                    CGImageDestinationAddImage(dest, cg, NULL);
+                    if (CGImageDestinationFinalize(dest)) {
+                        ok = YES;
+                    } else {
+                        outErr = [NSError errorWithDomain:@"owift.gfx.image"
+                                                     code:-4
+                                                 userInfo:@{NSLocalizedDescriptionKey: @"CGImageDestinationFinalize failed"}];
+                    }
+                    CFRelease(dest);
+                    CGImageRelease(cg);
+                }
+            }
+        }
+        return (ok, outErr);
+    }
+}
+
+func load_image*(path: String) -> FilterImage? {
+    let fi = FilterImage();
+    var ok: bool = false;
+    @objc {
+        NSURL *url = [NSURL fileURLWithPath:path];
+        CIImage *img = [CIImage imageWithContentsOfURL:url];
+        if (img != nil) {
+            fi._img = (NSObject *)img;
+            ok = YES;
+        }
+    }
+    if !ok {
+        return nil;
+    }
+    return fi;
+}

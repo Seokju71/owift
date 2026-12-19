@@ -1,0 +1,9 @@
+# Owift C Math & Accelerate Declarations Package (macOS 10.9+ Baseline)
+[package]
+name = "owift_math"
+entry = "src/c_math.ow"
+
+[build]
+macos_min = "10.9"
+arch = "x86_64"
+frameworks = ["Foundation", "Accelerate"]

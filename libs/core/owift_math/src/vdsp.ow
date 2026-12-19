@@ -1,0 +1,47 @@
+// owift_math.vdsp — Accelerate vDSP float vector operations (0-ARC @noarc wrappers)
+// Thin C trampolines cast `float *` to `const float *` so calls never conflict
+// with <Accelerate/Accelerate.h> prototypes while remaining @noarc real-time safe.
+
+@objc {
+void _ow_c_vdsp_vsmul(float *a, long ia, float *b, float *c, long ic, unsigned long n) {
+    vDSP_vsmul((const float *)a, (vDSP_Stride)ia, (const float *)b, c, (vDSP_Stride)ic, (vDSP_Length)n);
+}
+void _ow_c_vdsp_vadd(float *a, long ia, float *b, long ib, float *c, long ic, unsigned long n) {
+    vDSP_vadd((const float *)a, (vDSP_Stride)ia, (const float *)b, (vDSP_Stride)ib, c, (vDSP_Stride)ic, (vDSP_Length)n);
+}
+void _ow_c_vdsp_maxmgv(float *a, long ia, float *c, unsigned long n) {
+    vDSP_maxmgv((const float *)a, (vDSP_Stride)ia, c, (vDSP_Length)n);
+}
+void _ow_c_vdsp_dotpr(float *a, long ia, float *b, long ib, float *c, unsigned long n) {
+    vDSP_dotpr((const float *)a, (vDSP_Stride)ia, (const float *)b, (vDSP_Stride)ib, c, (vDSP_Length)n);
+}
+void _ow_c_vdsp_vclr(float *c, long ic, unsigned long n) {
+    vDSP_vclr(c, (vDSP_Stride)ic, (vDSP_Length)n);
+}
+}
+
+extern "C" func _ow_c_vdsp_vsmul(a: @cPtr<f32>, ia: isize, b: @cPtr<f32>, c: @cPtr<f32>, ic: isize, n: usize) -> void;
+extern "C" func _ow_c_vdsp_vadd(a: @cPtr<f32>, ia: isize, b: @cPtr<f32>, ib: isize, c: @cPtr<f32>, ic: isize, n: usize) -> void;
+extern "C" func _ow_c_vdsp_maxmgv(a: @cPtr<f32>, ia: isize, c: @cPtr<f32>, n: usize) -> void;
+extern "C" func _ow_c_vdsp_dotpr(a: @cPtr<f32>, ia: isize, b: @cPtr<f32>, ib: isize, c: @cPtr<f32>, n: usize) -> void;
+extern "C" func _ow_c_vdsp_vclr(c: @cPtr<f32>, ic: isize, n: usize) -> void;
+
+@noarc func vsmul*(a: @cPtr<f32>, ia: isize, b: @cPtr<f32>, c: @cPtr<f32>, ic: isize, n: usize) -> void {
+    _ow_c_vdsp_vsmul(a, ia, b, c, ic, n);
+}
+
+@noarc func vadd*(a: @cPtr<f32>, ia: isize, b: @cPtr<f32>, ib: isize, c: @cPtr<f32>, ic: isize, n: usize) -> void {
+    _ow_c_vdsp_vadd(a, ia, b, ib, c, ic, n);
+}
+
+@noarc func maxmgv*(a: @cPtr<f32>, ia: isize, c: @cPtr<f32>, n: usize) -> void {
+    _ow_c_vdsp_maxmgv(a, ia, c, n);
+}
+
+@noarc func dotpr*(a: @cPtr<f32>, ia: isize, b: @cPtr<f32>, ib: isize, c: @cPtr<f32>, n: usize) -> void {
+    _ow_c_vdsp_dotpr(a, ia, b, ib, c, n);
+}
+
+@noarc func vclr*(c: @cPtr<f32>, ic: isize, n: usize) -> void {
+    _ow_c_vdsp_vclr(c, ic, n);
+}

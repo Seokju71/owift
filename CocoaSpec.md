@@ -97,3 +97,23 @@ func main() -> Void {
 | **Phase 2** | `Button` 등 컨트롤에서 클로저 콜백(`() -> Void`)을 받을 수 있도록 `objc_gen.go` 블록 프로퍼티/캡처 보완 | 다중 문장 클로저 내 `self`/외부 변수 캡처 검증 |
 | **Phase 3** | `cocoa_ui` 패키지 구현 (`app`, `window`, `controls`, `dialog`) + `macos_min = "10.9"` 기준 `-Wunguarded-availability` 통과 검증 | Phase 1, 2 |
 | **Phase 4** | Owift 언어 레벨 `if @available(macOS X.Y)` 및 `bridge` 버전 가드 진단 연동 | Phase 3 실사용 피드백 반영 |
+
+---
+
+## 6. `cocoa_ui` 확장 우선순위 (P0~P3)
+
+| 우선순위 | 상태 | 범위 | 주요 항목 |
+| :--- | :--- | :--- | :--- |
+| **P0** | ✅ 완료 | 실사용 앱 & 타 패키지 연동 필수 | `app.on_main`, `Label`/`Button` 커스터마이징, `TextField`, `Checkbox`, `Slider`, `dialog.ow`(`open_file`, `open_directory`, `save_file`, `alert`, `confirm`) |
+| **P1** | ✅ 완료 | 창·앱 수명주기 & 레이아웃 완성도 | `AppWindow` 스타일 옵션(`resizable`, `setTitle`, `setSize`, `width`/`height`, `close`), 다중 창 강한 참조, `run_with_options`(`quitOnLastClosed`), `ImageView`, `layout.ow`(`VStack`/`HStack`) |
+| **P2** | ✅ 완료 | macOS 버전 호환성 가드 & 폴백 | `compat.ow` 런타임 `@available` 헬퍼(`macos_at_least`, `is_dark_mode`, `apply_window_appearance`, `system_symbol_image`), `setPlaceholderString:` 10.9 폴백(`NSTextFieldCell`) 수정, `-Werror=unguarded-availability` 통과 |
+| **P3** | ✅ 완료 | 컴파일러/언어 레벨 통합 | `if @available(macOS X.Y)` 문법(`token.AT_AVAILABLE`, `ast.IfStmt.AvailableVersion`, `parser`, `objc_gen`), `bridge` `IntroducedIn` 기반 컴파일 타임 버전 가드 진단(`checker.go`) |
+
+### P0 ~ P3 검증 결과
+- `examples/counter_app`: `owift build` 통과, `OWIFT_GUI_SMOKE=1` 통과 (`Smoke label text: Count: 2`)
+- `examples/counter_app/src/cocoa_p0_test.ow`: `on_main`, `Label`/`Button`, `TextField`/`Checkbox`/`Slider`, `dialog` 링크 검증 통과
+- `examples/counter_app/src/cocoa_p1_test.ow`: `AppWindow` 수명주기/리사이즈, `ImageView`, `VStack`/`HStack` 통과
+- `examples/counter_app/src/cocoa_p2_test.ow`: `macos_at_least`, 다크 모드/외관 적용, SF Symbols 폴백 통과
+- `examples/counter_app/src/cocoa_p3_test.ow`: `if @available(macOS X.Y)` / `(macOS X.Y, *)` 통과 (`Tests: 8 passed, 0 failed`)
+- `clang -fsyntax-only -fobjc-arc -mmacosx-version-min=10.9 -Werror=unguarded-availability -Werror=unguarded-availability-new`: `cocoa_ui_*.m` 5개 모듈 경고·에러 0건
+- `go test -v -run TestVersionGuard ./internal/analyzer`: 무가드 호출 에러 및 `if @available(macOS 10.12)` 가드 통과 확인

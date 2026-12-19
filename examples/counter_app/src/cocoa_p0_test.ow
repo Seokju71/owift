@@ -1,0 +1,79 @@
+import cocoa_ui.app as app
+import cocoa_ui.controls as ui
+import cocoa_ui.dialog as dlg
+
+func test_on_main_runs_task() -> void {
+    var ran: bool = false;
+    app.on_main(() -> void {
+        ran = true;
+    });
+    assert(ran == true, "on_main should execute task immediately on main thread");
+}
+
+func test_label_and_button_customization() -> void {
+    let win = app.window("Test", 320.0, 200.0);
+    let lbl = ui.label(win, "Hello", 10.0, 120.0, 200.0, 30.0);
+    lbl.setFontSize(14.0);
+    lbl.alignLeft();
+    lbl.setColor(0.2, 0.4, 0.8, 1.0);
+    lbl.setText("Updated");
+    assert(lbl.text() == "Updated", "label text should update");
+
+    var clicked: i32 = 0;
+    let btn = ui.button(win, "Go", 10.0, 80.0, 80.0, 30.0, () -> void {
+        clicked += 1;
+    });
+    btn.setTitle("Run");
+    assert(btn.title() == "Run", "button title should update");
+    btn._handleTap(nil);
+    assert(clicked == 1, "button tap callback should fire");
+    btn.setEnabled(false);
+}
+
+func test_textfield_checkbox_slider() -> void {
+    let win = app.window("Controls", 320.0, 200.0);
+
+    let tf = ui.text_field(win, "Enter name", 10.0, 140.0, 200.0, 24.0);
+    tf.setPlaceholder("Type here");
+    var submitted: String = "";
+    tf.onSubmit((val: String) -> void {
+        submitted = val;
+    });
+    tf.setText("Owift");
+    assert(tf.text() == "Owift", "textfield text should match");
+    tf._handleSubmit(nil);
+    assert(submitted == "Owift", "textfield onSubmit should receive current text");
+
+    let cb = ui.checkbox(win, "Enable DSP", false, 10.0, 100.0, 140.0, 24.0);
+    assert(cb.isChecked() == false, "checkbox should start unchecked");
+    var toggledTo: bool = false;
+    cb.onToggle((state: bool) -> void {
+        toggledTo = state;
+    });
+    cb.setChecked(true);
+    assert(cb.isChecked() == true, "checkbox should be checked");
+    cb._handleToggle(nil);
+    assert(toggledTo == true, "checkbox onToggle should receive new state");
+
+    let sl = ui.slider(win, 0.0, 100.0, 25.0, 10.0, 60.0, 200.0, 24.0);
+    assert(sl.value() == 25.0, "slider should start at 25.0");
+    var lastVal: f64 = 0.0;
+    sl.onChange((v: f64) -> void {
+        lastVal = v;
+    });
+    sl.setRange(0.0, 200.0);
+    sl.setValue(75.0);
+    assert(sl.value() == 75.0, "slider value should update to 75.0");
+    sl._handleChange(nil);
+    assert(lastVal == 75.0, "slider onChange should receive new value");
+
+    // Reference dialog module to ensure it compiles and links cleanly.
+    var checkDlg: bool = false;
+    if checkDlg {
+        let (_, _) = dlg.open_file("Test");
+        let (_, _) = dlg.open_directory("Test");
+        let (_, _) = dlg.save_file("Test", "out.txt");
+        dlg.alert("Test", "Message");
+        let _ = dlg.confirm("Test", "Proceed?", "OK", "Cancel");
+    }
+}

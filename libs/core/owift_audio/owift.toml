@@ -1,0 +1,9 @@
+# Owift Real-Time Audio Wrapper Package (macOS 10.9+ Baseline)
+[package]
+name = "owift_audio"
+entry = "src/out.ow"
+
+[build]
+macos_min = "10.9"
+arch = "x86_64"
+frameworks = ["Foundation", "AudioToolbox", "CoreAudio", "CoreMIDI"]

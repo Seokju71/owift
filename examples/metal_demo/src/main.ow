@@ -1,0 +1,41 @@
+import owift_metal.compute as mtl
+
+func main() -> void {
+    let optDev = mtl.default_device();
+    guard let dev = optDev else {
+        print("No Metal-compatible GPU available on this system.");
+        return;
+    }
+    print("Metal device: ${dev.name()}");
+
+    let count: i64 = 8;
+    let byteLen: i64 = count * 4;
+    let optBuf = dev.alloc_bytes(byteLen);
+    guard let buf = optBuf else {
+        print("Failed to allocate Metal buffer.");
+        return;
+    }
+
+    var ptr = buf.contents() as @cPtr<f32>;
+    var i: i64 = 0;
+    while i < count {
+        ptr[i] = (i + 1) as f32;
+        i = i + 1;
+    }
+
+    let shader = "#include <metal_stdlib>\nusing namespace metal;\nkernel void scale2(device float* data [[buffer(0)]], uint id [[thread_position_in_grid]]) {\n    data[id] = data[id] * 2.0;\n}\n";
+
+    let (ok, err) = dev.run_compute_1d(shader, "scale2", buf, count);
+    if !ok {
+        if let e = err {
+            print("Metal compute failed: ${e.localizedDescription}");
+        }
+        return;
+    }
+
+    var j: i64 = 0;
+    while j < count {
+        print("data[${j}] = ${ptr[j]}");
+        j = j + 1;
+    }
+}

@@ -1,0 +1,200 @@
+// owift_metal.compute — Metal.framework compute shader wrapper (macOS 10.11+)
+// Wraps MTLDevice, MTLCommandQueue, MTLComputePipelineState, and MTLBuffer.
+
+class MetalBuffer* : NSObject {
+    var _buf: NSObject?;
+    var _length: i64;
+
+    func length*() -> i64 {
+        return self._length;
+    }
+
+    func contents*() -> @cPtr {
+        var ptr: @cPtr = nil;
+        @objc {
+            id<MTLBuffer> buf = (id<MTLBuffer>)self._buf;
+            if (buf != nil) {
+                ptr = [buf contents];
+            }
+        }
+        return ptr;
+    }
+
+    func write_bytes*(src: @cPtr, size: i64, offset: i64) -> bool {
+        var ok: bool = false;
+        if src == nil || size <= 0 || offset < 0 || offset + size > self._length {
+            return false;
+        }
+        @objc {
+            id<MTLBuffer> buf = (id<MTLBuffer>)self._buf;
+            if (buf != nil && [buf contents] != NULL) {
+                uint8_t *dst = (uint8_t *)[buf contents];
+                memcpy(dst + offset, src, (size_t)size);
+                ok = YES;
+            }
+        }
+        return ok;
+    }
+
+    func read_bytes*(dst: @cPtr, size: i64, offset: i64) -> bool {
+        var ok: bool = false;
+        if dst == nil || size <= 0 || offset < 0 || offset + size > self._length {
+            return false;
+        }
+        @objc {
+            id<MTLBuffer> buf = (id<MTLBuffer>)self._buf;
+            if (buf != nil && [buf contents] != NULL) {
+                const uint8_t *src = (const uint8_t *)[buf contents];
+                memcpy(dst, src + offset, (size_t)size);
+                ok = YES;
+            }
+        }
+        return ok;
+    }
+}
+
+class MetalDevice* : NSObject {
+    var _dev: NSObject?;
+    var _queue: NSObject?;
+
+    func name*() -> String {
+        var out: String = "";
+        @objc {
+            id<MTLDevice> dev = (id<MTLDevice>)self._dev;
+            if (dev != nil) {
+                out = [dev name];
+            }
+        }
+        return out;
+    }
+
+    func alloc_bytes*(size: i64) -> MetalBuffer? {
+        if size <= 0 || self._dev == nil {
+            return nil;
+        }
+        let mb = MetalBuffer();
+        var ok: bool = false;
+        @objc {
+            id<MTLDevice> dev = (id<MTLDevice>)self._dev;
+            id<MTLBuffer> buf = [dev newBufferWithLength:(NSUInteger)size options:MTLResourceStorageModeShared];
+            if (buf != nil) {
+                mb._buf = (NSObject *)buf;
+                mb._length = size;
+                ok = YES;
+            }
+        }
+        if !ok {
+            return nil;
+        }
+        return mb;
+    }
+
+    func run_compute_buffers*(source: String, fnName: String, buffers: [MetalBuffer], gx: i64, gy: i64, gz: i64) -> (bool, NSError?) {
+        var ok: bool = false;
+        var outErr: NSError? = nil;
+        if self._dev == nil || self._queue == nil || gx <= 0 || gy <= 0 || gz <= 0 {
+            @objc {
+                outErr = [NSError errorWithDomain:@"owift.metal"
+                                             code:-1
+                                         userInfo:@{NSLocalizedDescriptionKey: @"Invalid Metal device or dispatch grid"}];
+            }
+            return (false, outErr);
+        }
+        @objc {
+            id<MTLDevice> dev = (id<MTLDevice>)self._dev;
+            id<MTLCommandQueue> queue = (id<MTLCommandQueue>)self._queue;
+
+            NSError *err = nil;
+            id<MTLLibrary> lib = [dev newLibraryWithSource:source options:nil error:&err];
+            if (lib == nil || err != nil) {
+                outErr = err;
+            } else {
+                id<MTLFunction> fn = [lib newFunctionWithName:fnName];
+                if (fn == nil) {
+                    outErr = [NSError errorWithDomain:@"owift.metal"
+                                                 code:-2
+                                             userInfo:@{NSLocalizedDescriptionKey: @"Metal kernel function not found"}];
+                } else {
+                    id<MTLComputePipelineState> pso = [dev newComputePipelineStateWithFunction:fn error:&err];
+                    if (pso == nil || err != nil) {
+                        outErr = err;
+                    } else {
+                        id<MTLCommandBuffer> cmd = [queue commandBuffer];
+                        id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
+                        [enc setComputePipelineState:pso];
+                        for (NSUInteger idx = 0; idx < buffers.count; idx++) {
+                            id mbObj = buffers[idx];
+                            id<MTLBuffer> mtlBuf = (id<MTLBuffer>)[mbObj valueForKey:@"_buf"];
+                            if (mtlBuf != nil) {
+                                [enc setBuffer:mtlBuf offset:0 atIndex:idx];
+                            }
+                        }
+
+                        NSUInteger maxThreads = [pso maxTotalThreadsPerThreadgroup];
+                        NSUInteger tw = [pso threadExecutionWidth];
+                        if (tw == 0) tw = 1;
+                        NSUInteger lx = (NSUInteger)gx < tw ? (NSUInteger)gx : tw;
+                        NSUInteger ly = 1;
+                        NSUInteger lz = 1;
+                        if (gy > 1 && lx > 0 && maxThreads / lx > 1) {
+                            NSUInteger capY = maxThreads / lx;
+                            ly = (NSUInteger)gy < capY ? (NSUInteger)gy : capY;
+                        }
+                        if (gz > 1 && lx * ly > 0 && maxThreads / (lx * ly) > 1) {
+                            NSUInteger capZ = maxThreads / (lx * ly);
+                            lz = (NSUInteger)gz < capZ ? (NSUInteger)gz : capZ;
+                        }
+                        MTLSize grid = MTLSizeMake((NSUInteger)gx, (NSUInteger)gy, (NSUInteger)gz);
+                        MTLSize group = MTLSizeMake(lx, ly, lz);
+                        [enc dispatchThreads:grid threadsPerThreadgroup:group];
+                        [enc endEncoding];
+                        [cmd commit];
+                        [cmd waitUntilCompleted];
+                        if (cmd.error != nil) {
+                            outErr = cmd.error;
+                        } else {
+                            ok = YES;
+                        }
+                    }
+                }
+            }
+        }
+        return (ok, outErr);
+    }
+
+    func run_compute_2d*(source: String, fnName: String, buf: MetalBuffer, width: i64, height: i64) -> (bool, NSError?) {
+        let bufs: [MetalBuffer] = [buf];
+        return self.run_compute_buffers(source, fnName, bufs, width, height, 1);
+    }
+
+    func run_compute_1d*(source: String, fnName: String, buf: MetalBuffer, count: i64) -> (bool, NSError?) {
+        let bufs: [MetalBuffer] = [buf];
+        return self.run_compute_buffers(source, fnName, bufs, count, 1, 1);
+    }
+}
+
+func default_device*() -> MetalDevice? {
+    let md = MetalDevice();
+    var ok: bool = false;
+    @objc {
+        id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+        if (dev == nil) {
+            NSArray<id<MTLDevice>> *all = MTLCopyAllDevices();
+            if (all.count > 0) {
+                dev = all[0];
+            }
+        }
+        if (dev != nil) {
+            id<MTLCommandQueue> queue = [dev newCommandQueue];
+            if (queue != nil) {
+                md._dev = (NSObject *)dev;
+                md._queue = (NSObject *)queue;
+                ok = YES;
+            }
+        }
+    }
+    if !ok {
+        return nil;
+    }
+    return md;
+}

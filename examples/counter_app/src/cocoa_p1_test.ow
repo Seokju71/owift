@@ -1,0 +1,35 @@
+import cocoa_ui.app as app
+import cocoa_ui.controls as ui
+import cocoa_ui.layout as lay
+
+func test_window_lifecycle_options() -> void {
+    let win = app.window_resizable("Initial", 400.0, 300.0);
+    assert(win.title() == "Initial", "window title should match initial");
+    win.setTitle("Renamed");
+    assert(win.title() == "Renamed", "window title should update");
+    win.setSize(480.0, 360.0);
+    assert(win.width() == 480.0, "window width should update");
+    assert(win.height() == 360.0, "window height should update");
+    win.setResizable(false);
+    win.setResizable(true);
+    win.close();
+}
+
+func test_image_view_and_layout() -> void {
+    let win = app.window("Layout", 320.0, 240.0);
+    let iv = ui.image_view(win, 10.0, 10.0, 100.0, 100.0);
+    assert(iv.loadFile("/nonexistent/path/image.png") == false, "missing image should return false");
+    iv.clearImage();
+
+    let vs = lay.vstack(20.0, 220.0, 280.0, 10.0);
+    let y1 = vs.nextY(30.0);
+    let y2 = vs.nextY(20.0);
+    assert(y1 == 190.0, "first vstack y should be 190.0");
+    assert(y2 == 160.0, "second vstack y should be 160.0");
+
+    let hs = lay.hstack(16.0, 40.0, 32.0, 8.0);
+    let x1 = hs.nextX(100.0);
+    let x2 = hs.nextX(80.0);
+    assert(x1 == 16.0, "first hstack x should be 16.0");
+    assert(x2 == 124.0, "second hstack x should be 124.0");
+}
