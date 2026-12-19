@@ -102,6 +102,7 @@ identifier = "com.owift.myapp"
 - `@cStr`: C string (`const char *`).
 - `@cFn(Args...) -> Ret`: Pure C function pointer (`Ret (*)(Args...)`).
 - `@sel(selectorName:)`: Objective-C selector literal (`@selector(selectorName:)`).
+- `@available(macOS X.Y)` (or `(macOS X.Y, *)`): Runtime macOS availability guard used with `if @available(macOS X.Y) { ... } else { ... }`.
 
 ---
 
@@ -260,6 +261,16 @@ defer {
     print("runs on scope exit in LIFO order");
 }
 ```
+- **`if @available(macOS X.Y)` runtime availability guard:**
+  ```owift
+  if @available(macOS 10.14) {
+      // macOS 10.14+ APIs allowed here even when macos_min = "10.9"
+  } else {
+      // Fallback for older macOS
+  }
+  ```
+  - Also accepts the trailing wildcard form `if @available(macOS 10.14, *) { ... }`.
+  - Emits native Clang `if (@available(macOS X.Y, *)) { ... }` and raises the analyzer's effective minimum macOS version inside the `then` branch.
 - **`guard` early exit (`guard let` / `guard cond`):**
   ```owift
   func unwrapPositive(x: i64?) -> i64 {
@@ -401,6 +412,9 @@ extern "C" func tanhf(x: f32) -> f32;
 - **Safety rules:**
   - Element type `T` cannot contain ARC objects (`@cSlice<String>` is a compile error).
   - Non-escaping: `@cSlice<T>` variables cannot be captured by closures. For async/GCD work, pass POD `object` state by value and keep `inout`/`@cSlice<T>` mutations inside synchronous scopes.
+- **Typed C Pointer Address-of & Dereference (`&state` / `(*ptr).field`):**
+  - Taking `&x` of a variable infers `@cPtr` / `@cPtr<T>` (e.g. passing state structs to `@cFn` callbacks without `@objc`).
+  - Inside `@noarc` / C-interop functions, `(*ptr).field` dereferences a typed `@cPtr<T>` pointer directly.
 
 ### 9.3 `@objc { ... }` Raw Escape Hatch
 ```owift
@@ -463,7 +477,12 @@ No `owift.toml` dependency entry is required; import directly in single files or
 - **Frontend Static Type Checker (`owift check`):**
   - Enforces `let`/`var` initialization & assignment types, `return` type matching (and missing `return` paths on non-`void` functions/closures), `bool` conditions on `if`/`while`, call arity & argument types, non-optional `nil` / un-unwrapped `T?` rejection, unary/binary operator operand types, undefined identifier/function checks, and `enum` `switch` exhaustiveness.
   - Preserves contextual literal inference (`let f: f32 = 4 / 3;`, `let m: Mode = .idle;`) and gradual typing for unbridged Cocoa APIs.
-- **Cocoa Bridge:** Classes/methods registered in `.bridgesupport` / `internal/bridge/builtins.go` (e.g. `NSApplication.sharedApplication()`, `NSWindow(...)`, `NSButton(...)`, `NSTextField(...)`, `win.setTitle(...)`, `@sel(onClick:)`) can be called directly in pure Owift syntax. Unbridged APIs can be wrapped in `@objc { ... }`.
+- **Cocoa Bridge & Version Guards:**
+  - Classes/methods registered in `.bridgesupport` / `internal/bridge/builtins.go` (e.g. `NSApplication.sharedApplication()`, `NSWindow(...)`, `NSButton(...)`, `NSTextField(...)`, `win.setTitle(...)`, `@sel(onClick:)`) can be called directly in pure Owift syntax. Unbridged APIs can be wrapped in `@objc { ... }`.
+  - **Compile-time `IntroducedIn` guard:** Calling a bridged Cocoa class or instance method whose `IntroducedIn` version exceeds both `macos_min` and any enclosing `if @available(macOS X.Y)` guard emits a compile-time error with a hint to guard or raise `macos_min`.
+- **Core Shared Framework Packages (`libs/core/`):**
+  - `cocoa_ui` (AppKit 10.9+ baseline, `app.on_main`, `AppWindow` lifecycle, `Label`/`Button`/`TextField`/`Checkbox`/`Slider`/`ImageView`, `dialog.ow`, `layout.ow`, `compat.ow` `@available` helpers)
+  - `owift_math` (`Accelerate` / `math.h` / `vDSP`), `owift_audio` (`AudioToolbox`, `CoreAudio`, `CoreMIDI`), `owift_net` (`Network.framework` 10.14+ & POSIX 10.9+ fallback), `owift_gfx` (`CoreGraphics`, `CoreImage`, `ImageIO`), `owift_sec` (`Security`), `owift_metal` (`Metal` 10.11+), `owift_io` (`IOKit`).
 - **Diagnostic Origin Tags:** Clang errors are mapped back to `.ow` positions via in-memory Source Map (no `#line` directives) and tagged as:
   - `[owift:objc-raw]`: Error inside user `@objc { ... }` block
   - `[owift:ffi-mismatch]`: `extern "C"` signature mismatch

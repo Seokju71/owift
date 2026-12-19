@@ -37,7 +37,8 @@ It is designed for writing native macOS CLI tools, AppKit GUI apps, and lock-fre
   - User-defined generics (`object<T>`, `func<T>`, `@noarc func<T>`) with 0-overhead C monomorphization.
 - **Built-in Developer Tooling:** `owift test` runner, `owift fmt` canonical 4-space formatter (`--check` / `--stdout`), and `owift lsp` (LSP 3.17 stdio server wired into VS Code).
 - **Tuple Returns & Value Optionals:** Native C `struct` tuple returns (`_ow_tuple_*`) even when containing ARC objects, plus stack-allocated tagged optionals (`_ow_opt_*`) usable with `if let`, `??`, and `!`.
-- **Cocoa Bridge & `.app` Bundling:** `.bridgesupport` XML + `builtins.go` Cocoa mapping, `@objc { ... }` raw blocks with `${val}` substitution, `owift build --app` macOS bundle packager with built-in Owl icon, and in-memory Source Map diagnostics (`^~~~`) without `#line` directives.
+- **Cocoa Bridge, Availability Guards & `.app` Bundling:** `.bridgesupport` XML + `builtins.go` Cocoa mapping, compile-time `IntroducedIn` version-guard diagnostics, `if @available(macOS X.Y)` (and `(macOS X.Y, *)`) runtime checks, `@objc { ... }` raw blocks with `${val}` substitution, `owift build --app` macOS bundle packager with built-in Owl icon, and in-memory Source Map diagnostics (`^~~~`) without `#line` directives.
+- **Typed C Pointers & Zero-Overhead Interop:** `@cPtr<T>`, `@cSlice<T>`, `inout`/`&`, address-of `&state` inference to `@cPtr`/`@cPtr<T>`, and `(*ptr).field` dereferencing for clean `@noarc` C/DSP callbacks without `@objc`.
 
 ---
 
@@ -123,9 +124,9 @@ func main() -> void {
 | :--- | :--- |
 | `cmd/owift/` | CLI entrypoint (`init`, `new`, `check`, `build`, `run`, `test`, `fmt`, `lsp`, `clean`, `install`, `version`) and embedded templates |
 | `internal/` | Lexer, Pratt parser, `.bridgesupport` resolver, semantic analyzer (incl. generics), Obj-C/C codegen, `owiftfmt`, LSP server, Clang driver, `.app` bundler |
-| `libs/` | 3-tier shared libraries: `core/` (`std`, `cocoa_ui`), `vendor/` (external C wrappers), `user/` (personal shared libs) |
+| `libs/` | 3-tier shared libraries: `core/` (`std`, `cocoa_ui`, `owift_math`, `owift_audio`, `owift_net`, `owift_gfx`, `owift_sec`, `owift_metal`, `owift_io`), `vendor/` (external C wrappers), `user/` (personal shared libs) |
 | `doc/` | Language manual (`MANUAL.md`), full specification (`owift-SPEC.md`), and roadmap (`IMPROVEMENTS.md`) |
-| `examples/` | Sample projects (`dsp_core`, `algo_stress`, `gui_app`, `counter_app`, `edge_cases`) |
+| `examples/` | Sample projects (`dsp_core`, `algo_stress`, `gui_app`, `counter_app`, `edge_cases`, `audio_demo`, `gfx_demo`, `io_demo`, `metal_demo`, `net_demo`, `sec_demo`) |
 | `editors/` | VS Code extension (`owift-0.2.5.vsix` / `vscode-owift` with LSP client) and TextMate bundle (`Owift.tmbundle`) |
 | `testdata/` | Verification spikes and end-to-end test fixtures |
 
@@ -136,6 +137,8 @@ func main() -> void {
 - [doc/MANUAL.md](doc/MANUAL.md) — Language syntax, built-in APIs, CLI usage, and AI coding guide
 - [doc/owift-SPEC.md](doc/owift-SPEC.md) — Complete, implementation-verified language specification
 - [doc/IMPROVEMENTS.md](doc/IMPROVEMENTS.md) — Completed milestones and roadmap
+- [CocoaSpec.md](CocoaSpec.md) — Cocoa (`cocoa_ui`) wrapper architecture, P0–P3 roadmap, and macOS 10.9+ compatibility verification
+- [FrameworkWrapperPlan.md](FrameworkWrapperPlan.md) — Non-Cocoa macOS framework wrappers (`owift_audio`, `owift_net`, `owift_gfx`, `owift_sec`, `owift_metal`, `owift_io`, `owift_math`)
 - [SPEC_NOTES.md](SPEC_NOTES.md) — Implementation notes and design boundaries
 - [@Plan/Owift-V0-2-5.md](@Plan/Owift-V0-2-5.md) — v0.2.5 architecture and language specification
 

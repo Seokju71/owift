@@ -305,8 +305,14 @@ let cb = ([weak self] v: i32) -> void {
 - 캡처 리스트 `[weak self]`, `[unowned self]`를 지원합니다.
 - POD `object`를 캡처할 때는 값 복사가 수행됩니다.
 
-### 5.3 제어 흐름 (`guard`, `switch`, `if let`, `for`, `while`, `defer`, 연관값 `enum`)
+### 5.3 제어 흐름 (`if @available`, `guard`, `switch`, `if let`, `for`, `while`, `defer`, 연관값 `enum`)
 ```owift
+if @available(macOS 10.14) {
+    // macOS 10.14+ 전용 API를 macos_min = "10.9"에서도 안전하게 호출
+} else {
+    // 구버전 macOS 폴백
+}
+
 enum Mode* : i32 {
     case idle = 0;
     case running = 1;
@@ -487,7 +493,7 @@ let out = process(&st, 1.0);
 ```
 - 스택 값 타입 구조체(`typedef struct { T *ptr; int64_t len; } _ow_cslice_<T>;`)로 생성되어 ARC/박싱 없이 C `float *` 루프와 동일한 성능을 냅니다.
 - `buf.count`(`i64`), `buf.ptr`(`@cPtr<T>`), `buf[i]` 직접 인덱싱을 지원합니다. 원소 쓰기(`buf[i] = ...`)에는 `var buf: @cSlice<T>`가 필요합니다.
-- 타입 지정 C 포인터 `@cPtr<T>`(`T *`)도 지원하며, `extern "C"` 시그니처와 직접 연동하고 `p[i]` 인덱싱(`var p: @cPtr<T>`로 쓰기 가능) 및 `@cSlice<T>(ptr: p, count: n)` 래핑이 가능합니다(비제네릭 `@cPtr`는 `void *`로 유지).
+- 타입 지정 C 포인터 `@cPtr<T>`(`T *`)도 지원하며, `extern "C"` 시그니처와 직접 연동하고 `p[i]` 인덱싱(`var p: @cPtr<T>`로 쓰기 가능), `&state` → `@cPtr`/`@cPtr<T>` 주소 취하기 추론, `(*ptr).field` 포인터 역참조 및 `@cSlice<T>(ptr: p, count: n)` 래핑이 가능합니다(비제네릭 `@cPtr`는 `void *`로 유지).
 - ARC 원소 타입(`@cSlice<String>` 등) 및 클로저 캡처는 컴파일 에러로 금지됩니다.
 
 ### 7.4 `@objc { ... }` 원시 블록
@@ -500,6 +506,8 @@ func log_value(x: i64) -> void {
 }
 ```
 - 블록 내부에서 `${varName}`으로 현재 스코프 변수를 치환할 수 있으며, 원시 C/Obj-C 비트 기호(`&`, `|`, `<<` 등)와 Cocoa 메시지 전송(`[win makeKeyAndOrderFront:nil]`)을 자유롭게 사용할 수 있습니다.
+- Cocoa 브릿지 메서드 중 `IntroducedIn` 버전이 `owift.toml`의 `macos_min`보다 높은 API를 가드 없이 호출하면 컴파일 타임 에러가 발생하므로, `if @available(macOS X.Y) { ... }` (또는 `(macOS X.Y, *)`) 블록으로 감싸거나 `macos_min`을 올려야 합니다.
+- `libs/core/`에 `std`, `cocoa_ui` 외에도 `owift_math`(`Accelerate`/`vDSP`), `owift_audio`(`AudioToolbox`/`CoreAudio`/`CoreMIDI`), `owift_net`(`Network` + POSIX 폴백), `owift_gfx`(`CoreGraphics`/`CoreImage`), `owift_sec`(`Security`), `owift_metal`(`Metal`), `owift_io`(`IOKit`) 코어 래퍼 패키지가 제공되며 `owift.toml` `[dependencies]`로 참조합니다.
 
 ---
 

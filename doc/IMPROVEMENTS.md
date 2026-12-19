@@ -109,3 +109,20 @@
 | **7** | **P2-8. `owift lsp`** | ✅ 완료 — 실시간 진단·Quick Fix·Hover·Definition·Completion + VS Code 연동 |
 | **8** | **P2-10. 연관값 `enum` (Tagged Union)** | ✅ 완료 — POD `struct`+`union` / ARC 안전 `struct` + `switch` 패턴 바인딩 |
 | **9** | **P2-9. 코드 포매터 (`owift fmt`)** | ✅ 완료 — 4칸 표준 포매팅(`--check`/`--stdout`) + LSP/VS Code 문서 포매팅 연동 |
+
+---
+
+## P3 — Cocoa 호환성, 포인터 DX 및 코어 프레임워크 래퍼 (✅ 완료)
+
+### 11. `if @available(macOS X.Y)` & `bridge` 버전 가드 — ✅ 완료
+- `internal/token/token.go`, `internal/ast/ast.go`, `internal/parser/parser.go`, `internal/codegen/objc_gen.go`: `@available(macOS X.Y)` / `(macOS X.Y, *)` 문법 추가 (`if (@available(macOS X.Y, *))` 생성)
+- `internal/analyzer/checker.go`: Cocoa 브릿지 `VersionGuard`(`IntroducedIn`)와 `macos_min` / `checkCtx.availVersion` 비교 후 무가드 호출 시 컴파일 타임 에러·힌트 진단 (`TestVersionGuardUnguardedErrorAndAvailablePass`)
+
+### 12. `&state` / `(*ptr).field` 포인터 DX & 코드젠/CLI 보강 — ✅ 완료
+- `parser.go`, `types.go`, `objc_gen.go`: `&state` → `@cPtr`/`@cPtr<T>` 주소 취하기 추론 및 `(*ptr).field` 포인터 역참조 지원
+- 코드젠: 크로스 모듈 `extern "C"` 원시 C 이름 호출, `tuple`/`optional` `typedef` 이전 `@class` 전방 선언, `class`/`object` 메서드 튜플 반환 캐스트, `IOKit` → `<IOKit/IOKitLib.h>` 헤더 매핑
+- CLI (`cmd/owift/main.go`): `[dependencies]` 소스 수집 시 `*_test.ow` 제외
+
+### 13. `cocoa_ui` P0~P3 및 비-Cocoa 코어 프레임워크 래퍼 (`libs/core/`) — ✅ 완료
+- `cocoa_ui`: `app.on_main`, `AppWindow` 수명주기/리사이즈/다중 창 유지, `Label`/`Button` 커스터마이징, `TextField`/`Checkbox`/`Slider`/`ImageView`, `dialog.ow`, `layout.ow`(`VStack`/`HStack`), `compat.ow` 런타임 `@available` 헬퍼(`macos_at_least`, `is_dark_mode`, `apply_window_appearance`, `system_symbol_image`), `-Werror=unguarded-availability` (`10.9`) 경고·에러 0건
+- `owift_math`(`Accelerate`/`vDSP`), `owift_audio`(`AudioToolbox`/`CoreAudio`/`CoreMIDI`), `owift_net`(`Network` 10.14+ & POSIX 10.9+ 폴백), `owift_gfx`(`CoreGraphics`/`CoreImage`/`ImageIO`), `owift_sec`(`Security`), `owift_metal`(`Metal` 10.11+), `owift_io`(`IOKit`) 패키지 및 `examples/*_demo/` 6종 완성
