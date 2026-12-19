@@ -135,6 +135,7 @@ func main() -> void {
 ## Documentation
 
 - [doc/MANUAL.md](doc/MANUAL.md) — Language syntax, built-in APIs, CLI usage, and AI coding guide
+- [doc/CORE_LIBS.md](doc/CORE_LIBS.md) — `libs/core/` standard library (`std.*`) and framework wrapper API reference (v0.3.0)
 - [doc/owift-SPEC.md](doc/owift-SPEC.md) — Complete, implementation-verified language specification
 - [doc/IMPROVEMENTS.md](doc/IMPROVEMENTS.md) — Completed milestones and roadmap
 - [CocoaSpec.md](CocoaSpec.md) — Cocoa (`cocoa_ui`) wrapper architecture, P0–P3 roadmap, and macOS 10.9+ compatibility verification
