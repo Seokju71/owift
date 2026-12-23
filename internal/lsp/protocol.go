@@ -77,12 +77,46 @@ type ServerInfo struct {
 }
 
 type ServerCapabilities struct {
-	TextDocumentSync           int                `json:"textDocumentSync"` // 1 = Full
-	HoverProvider              bool               `json:"hoverProvider"`
-	DefinitionProvider         bool               `json:"definitionProvider"`
-	CodeActionProvider         bool               `json:"codeActionProvider"`
-	DocumentFormattingProvider bool               `json:"documentFormattingProvider"`
-	CompletionProvider         *CompletionOptions `json:"completionProvider,omitempty"`
+	TextDocumentSync           int                   `json:"textDocumentSync"` // 1 = Full
+	HoverProvider              bool                  `json:"hoverProvider"`
+	DefinitionProvider         bool                  `json:"definitionProvider"`
+	CodeActionProvider         bool                  `json:"codeActionProvider"`
+	DocumentFormattingProvider bool                  `json:"documentFormattingProvider"`
+	DocumentSymbolProvider     bool                  `json:"documentSymbolProvider"`
+	SignatureHelpProvider      *SignatureHelpOptions `json:"signatureHelpProvider,omitempty"`
+	CompletionProvider         *CompletionOptions    `json:"completionProvider,omitempty"`
+}
+
+type SignatureHelpOptions struct {
+	TriggerCharacters []string `json:"triggerCharacters,omitempty"`
+}
+
+type DocumentSymbolParams struct {
+	TextDocument TextDocumentIdentifier `json:"textDocument"`
+}
+
+type DocumentSymbol struct {
+	Name           string           `json:"name"`
+	Detail         string           `json:"detail,omitempty"`
+	Kind           int              `json:"kind"` // LSP SymbolKind
+	Range          Range            `json:"range"`
+	SelectionRange Range            `json:"selectionRange"`
+	Children       []DocumentSymbol `json:"children,omitempty"`
+}
+
+type SignatureHelp struct {
+	Signatures      []SignatureInformation `json:"signatures"`
+	ActiveSignature int                    `json:"activeSignature"`
+	ActiveParameter int                    `json:"activeParameter"`
+}
+
+type SignatureInformation struct {
+	Label      string                 `json:"label"`
+	Parameters []ParameterInformation `json:"parameters,omitempty"`
+}
+
+type ParameterInformation struct {
+	Label string `json:"label"`
 }
 
 type CompletionOptions struct {

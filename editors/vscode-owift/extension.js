@@ -549,7 +549,45 @@ function startLSPClient(context) {
           ed.newText
         ));
       },
-    })
+    }),
+    vscode.languages.registerDocumentSymbolProvider('owift', {
+      async provideDocumentSymbols(doc) {
+        const res = await sendRequest('textDocument/documentSymbol', {
+          textDocument: { uri: doc.uri.toString() },
+        });
+        if (!Array.isArray(res)) return [];
+        const convert = (item) => {
+          const r = new vscode.Range(item.range.start.line, item.range.start.character, item.range.end.line, item.range.end.character);
+          const sr = new vscode.Range(item.selectionRange.start.line, item.selectionRange.start.character, item.selectionRange.end.line, item.selectionRange.end.character);
+          const sym = new vscode.DocumentSymbol(item.name, item.detail || '', item.kind || 12, r, sr);
+          if (Array.isArray(item.children)) {
+            sym.children = item.children.map(convert);
+          }
+          return sym;
+        };
+        return res.map(convert);
+      },
+    }),
+    vscode.languages.registerSignatureHelpProvider('owift', {
+      async provideSignatureHelp(doc, pos) {
+        const res = await sendRequest('textDocument/signatureHelp', {
+          textDocument: { uri: doc.uri.toString() },
+          position: { line: pos.line, character: pos.character },
+        });
+        if (!res || !Array.isArray(res.signatures) || res.signatures.length === 0) return null;
+        const sh = new vscode.SignatureHelp();
+        sh.activeSignature = res.activeSignature || 0;
+        sh.activeParameter = res.activeParameter || 0;
+        sh.signatures = res.signatures.map((sig) => {
+          const si = new vscode.SignatureInformation(sig.label);
+          if (Array.isArray(sig.parameters)) {
+            si.parameters = sig.parameters.map((p) => new vscode.ParameterInformation(p.label));
+          }
+          return si;
+        });
+        return sh;
+      },
+    }, '(', ',')
   );
 }
 

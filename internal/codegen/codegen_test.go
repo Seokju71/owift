@@ -57,9 +57,10 @@ fn load_pair*(a: i64, b: ui64) -> (String?, NSError?) {
 		t.Errorf("expected explicit @protocol without implicit <NSObject> in header:\n%s", unit.Header)
 	}
 
-	// Verify tuple C struct with __strong fields
-	if !strings.Contains(unit.Header, "} _ow_tuple_opt_String_opt_NSError;") ||
-		!strings.Contains(unit.Header, "NSString * __strong _0;") {
+	// Verify tuple C struct with _OW_ARC_FIELD (Clang __has_feature(objc_arc_fields) guard)
+	if !strings.Contains(unit.Header, "__has_feature(objc_arc_fields)") ||
+		!strings.Contains(unit.Header, "} _ow_tuple_opt_String_opt_NSError;") ||
+		!strings.Contains(unit.Header, "NSString * _OW_ARC_FIELD _0;") {
 		t.Errorf("missing expected ARC tuple struct in header:\n%s", unit.Header)
 	}
 

@@ -136,8 +136,10 @@ func (g *Generator) emitObjCMessage(mod *analyzer.ModuleInfo, recv, methodName s
 	// Check Cocoa bridge selector if available
 	var bridgeLabels []string
 	wrapNSError := false
+	bridgeRet := ""
 	if len(userParams) == 0 && g.Bridge != nil && className != "" {
 		if rc, err := g.Bridge.ResolveMethod(className, methodName, argLabelsOf(args), isClassCall); err == nil {
+			bridgeRet = rc.Method.ReturnType
 			segs := strings.Split(strings.TrimSuffix(rc.Selector, ":"), ":")
 			if rc.WrapNSError && len(segs) == len(args)+1 {
 				bridgeLabels = segs[:len(args)]
@@ -168,7 +170,11 @@ func (g *Generator) emitObjCMessage(mod *analyzer.ModuleInfo, recv, methodName s
 	if wrapNSError {
 		parts = append(parts, "error:&_ow_err")
 		msgSend := fmt.Sprintf("[%s %s]", recv, strings.Join(parts, " "))
-		return fmt.Sprintf("({ NSError * __autoreleasing _ow_err = nil; __auto_type _ow_res = %s; struct { __typeof__(_ow_res) _0; NSError * _1; } _ow_tup = { _ow_res, _ow_err }; _ow_tup; })", msgSend)
+		resField := "__typeof__(_ow_res) _0"
+		if bridgeRet != "" && bridgeRet != "bool" && bridgeRet != "BOOL" && bridgeRet != "void" && !strings.HasPrefix(bridgeRet, "i") && !strings.HasPrefix(bridgeRet, "u") && !strings.HasPrefix(bridgeRet, "f") {
+			resField = "__typeof__(_ow_res) _OW_ARC_FIELD _0"
+		}
+		return fmt.Sprintf("({ NSError * __autoreleasing _ow_err = nil; __auto_type _ow_res = %s; struct { %s; NSError * _OW_ARC_FIELD _1; } _ow_tup = { _ow_res, _ow_err }; _ow_tup; })", msgSend, resField)
 	}
 	return fmt.Sprintf("[%s %s]", recv, strings.Join(parts, " "))
 }

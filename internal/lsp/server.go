@@ -123,6 +123,10 @@ func (s *Server) handleMessage(msg *Message) bool {
 				DefinitionProvider:         true,
 				CodeActionProvider:         true,
 				DocumentFormattingProvider: true,
+				DocumentSymbolProvider:     true,
+				SignatureHelpProvider: &SignatureHelpOptions{
+					TriggerCharacters: []string{"(", ","},
+				},
 				CompletionProvider: &CompletionOptions{
 					TriggerCharacters: []string{".", "<"},
 				},
@@ -230,6 +234,22 @@ func (s *Server) handleMessage(msg *Message) bool {
 			}
 		} else {
 			s.sendResponse(msg.ID, []TextEdit{}, nil)
+		}
+
+	case "textDocument/documentSymbol":
+		var params DocumentSymbolParams
+		if json.Unmarshal(msg.Params, &params) == nil {
+			s.sendResponse(msg.ID, s.handleDocumentSymbol(params), nil)
+		} else {
+			s.sendResponse(msg.ID, []DocumentSymbol{}, nil)
+		}
+
+	case "textDocument/signatureHelp":
+		var params TextDocumentPositionParams
+		if json.Unmarshal(msg.Params, &params) == nil {
+			s.sendResponse(msg.ID, s.handleSignatureHelp(params), nil)
+		} else {
+			s.sendResponse(msg.ID, nil, nil)
 		}
 
 	default:
@@ -502,6 +522,7 @@ func defaultDepResolver(projectRoot, depName, depRel string) string {
 		}
 		libDirs = append(libDirs, filepath.Join(filepath.Dir(exe), "..", "libs"))
 	}
+	libDirs = append(libDirs, "/usr/local/owift/libs")
 	if home, err := os.UserHomeDir(); err == nil {
 		libDirs = append(libDirs, filepath.Join(home, ".owift", "libs"))
 	}

@@ -281,7 +281,19 @@ func (g *Generator) GenerateModule(mod *analyzer.ModuleInfo, isEntry bool) *Gene
 		return true
 	})
 
-	// Emit tuple C structs (_0, _1, ... with __strong for ARC fields)
+	// Emit ARC field qualifier macro for Clang compatibility:
+	// - Apple Clang 11+ / LLVM Clang 8+ (__has_feature(objc_arc_fields)): __strong
+	// - Older Clang (e.g. macOS 10.13 High Sierra): __unsafe_unretained
+	h.writeln("#ifndef _OW_ARC_FIELD")
+	h.writeln("#if defined(__clang__) && __has_feature(objc_arc_fields)")
+	h.writeln("#define _OW_ARC_FIELD __strong")
+	h.writeln("#else")
+	h.writeln("#define _OW_ARC_FIELD __unsafe_unretained")
+	h.writeln("#endif")
+	h.writeln("#endif")
+	h.writeln("")
+
+	// Emit tuple C structs (_0, _1, ... with _OW_ARC_FIELD for ARC fields)
 	g.tupleDefs.Range(func(name string, tt *ast.TupleType) bool {
 		guard := "_OW_TYPE_" + name
 		h.writeln(fmt.Sprintf("#ifndef %s", guard))
@@ -817,7 +829,7 @@ func (g *Generator) cType(mod *analyzer.ModuleInfo, t ast.TypeExpr) string {
 func (g *Generator) cStructFieldType(mod *analyzer.ModuleInfo, t ast.TypeExpr) string {
 	ct := g.cType(mod, t)
 	if !g.isValueType(mod, t) && strings.HasSuffix(ct, "*") {
-		return ct + " __strong"
+		return ct + " _OW_ARC_FIELD"
 	}
 	return ct
 }

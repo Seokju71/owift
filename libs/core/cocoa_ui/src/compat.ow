@@ -3,17 +3,19 @@
 fn window_style*(resizable: bool) -> usize {
     var base: usize = 0;
     var resBit: usize = 0;
-    if @available(macOS 10.12) {
-        @objc {
+    @objc {
+        #if defined(__MAC_10_12) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_10_12
+        if (@available(macOS 10.12, *)) {
             base = (NSUInteger)(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable);
             resBit = (NSUInteger)NSWindowStyleMaskResizable;
-        }
-    } else {
-        // Legacy macOS 10.9–10.11 constants (identical bit values, guarded for old SDK clarity)
-        @objc {
+        } else {
             base = (NSUInteger)(1 | 2 | 4);
             resBit = (NSUInteger)8;
         }
+        #else
+        base = (NSUInteger)(1 | 2 | 4);
+        resBit = (NSUInteger)8;
+        #endif
     }
     if resizable {
         return base bitor resBit;
@@ -46,6 +48,7 @@ fn make_safe_window*(title: String, w: f64, h: f64) -> NSWindow {
 fn macos_at_least*(major: i64, minor: i64) -> bool {
     var ok: bool = false;
     @objc {
+        #if defined(__MAC_10_10) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_10_10
         if (@available(macOS 10.10, *)) {
             NSOperatingSystemVersion v;
             v.majorVersion = (NSInteger)major;
@@ -55,6 +58,9 @@ fn macos_at_least*(major: i64, minor: i64) -> bool {
         } else {
             ok = (major < 10) || (major == 10 && minor <= 9);
         }
+        #else
+        ok = (major < 10) || (major == 10 && minor <= 9);
+        #endif
     }
     return ok;
 }
@@ -62,6 +68,7 @@ fn macos_at_least*(major: i64, minor: i64) -> bool {
 fn is_dark_mode*() -> bool {
     var dark: bool = false;
     @objc {
+        #if defined(__MAC_10_14) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_10_14
         if (@available(macOS 10.14, *)) {
             NSAppearance *app = [NSApp effectiveAppearance];
             if (app != nil) {
@@ -72,30 +79,35 @@ fn is_dark_mode*() -> bool {
                 dark = [match isEqualToString:NSAppearanceNameDarkAqua];
             }
         }
+        #endif
     }
     return dark;
 }
 
 fn apply_window_appearance*(win: NSWindow, dark: bool) -> bool {
     var applied: bool = false;
-    if @available(macOS 10.14) {
-        @objc {
+    @objc {
+        #if defined(__MAC_10_14) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_10_14
+        if (@available(macOS 10.14, *)) {
             NSAppearanceName name = dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua;
             NSAppearance *appearance = [NSAppearance appearanceNamed:name];
             if (appearance != nil) {
                 [win setAppearance:appearance];
                 applied = YES;
             }
-        }
-    } else if @available(macOS 10.10) {
-        // macOS 10.10–10.13 fallback before NSAppearanceNameDarkAqua
-        @objc {
-            NSString *name = dark ? NSAppearanceNameVibrantDark : NSAppearanceNameAqua;
-            NSAppearance *appearance = [NSAppearance appearanceNamed:name];
-            if (appearance != nil) {
-                [win setAppearance:appearance];
-                applied = YES;
+        } else
+        #endif
+        {
+            #if defined(__MAC_10_10) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_10_10
+            if (@available(macOS 10.10, *)) {
+                NSString *name = dark ? NSAppearanceNameVibrantDark : NSAppearanceNameAqua;
+                NSAppearance *appearance = [NSAppearance appearanceNamed:name];
+                if (appearance != nil) {
+                    [win setAppearance:appearance];
+                    applied = YES;
+                }
             }
+            #endif
         }
     }
     return applied;
@@ -103,12 +115,14 @@ fn apply_window_appearance*(win: NSWindow, dark: bool) -> bool {
 
 fn system_symbol_image*(name: String) -> NSImage? {
     var outImg: NSImage? = nil;
-    if @available(macOS 11.0) {
-        @objc {
+    @objc {
+        #if defined(__MAC_11_0) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_11_0
+        if (@available(macOS 11.0, *)) {
             if (name != nil && [name length] > 0) {
                 outImg = [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
             }
         }
+        #endif
     }
     return outImg;
 }

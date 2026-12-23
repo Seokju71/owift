@@ -45,7 +45,7 @@ owift fmt   [--check | --stdout] [paths...] # Format .ow files (4-space canonica
 owift watch [file.ow]                     # Poll and re-run owift check on file changes
 owift lsp                                 # Start LSP 3.17 server over stdio (VS Code / Neovim)
 owift clean                               # Remove .owift-build/, ./<name>, ./<App>.app
-owift install [--dir <path>]              # Install owift binary and libs/ to ~/.owift (or OWIFT_HOME)
+owift install [--dir <path>]              # Install owift binary and libs/ to /usr/local/owift (or OWIFT_HOME)
 owift version                             # Print version, Clang path, macOS SDK
 owift --rebuild-cache                     # Rebuild Cocoa .bridgesupport cache
 ```

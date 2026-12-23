@@ -44,7 +44,7 @@ owift fmt   [--check | --stdout] [paths...] # .ow 소스 코드 표준 포매팅
 owift watch [file.ow]                     # 파일 변경 감지 시 owift check 자동 재실행
 owift lsp                                 # stdio 기반 LSP 3.17 언어 서버 실행 (VS Code / Neovim)
 owift clean                               # .owift-build/, ./<name>, ./<App>.app 삭제
-owift install [--dir <path>]              # owift 바이너리와 libs/를 ~/.owift (또는 OWIFT_HOME)에 설치
+owift install [--dir <path>]              # owift 바이너리와 libs/를 /usr/local/owift (또는 OWIFT_HOME)에 설치
 owift version                             # owift 버전, Apple Clang, macOS SDK 출력
 owift --rebuild-cache                     # Cocoa .bridgesupport gob 캐시 재생성
 ```

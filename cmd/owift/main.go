@@ -357,11 +357,7 @@ func defaultOwiftHome() (string, error) {
 	if env := strings.TrimSpace(os.Getenv("OWIFT_HOME")); env != "" {
 		return env, nil
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", fmt.Errorf("cannot determine home directory: %w", err)
-	}
-	return filepath.Join(home, ".owift"), nil
+	return "/usr/local/owift", nil
 }
 
 func cmdInstall(args []string) error {
@@ -404,6 +400,9 @@ func cmdInstall(args []string) error {
 	}
 
 	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		if os.IsPermission(err) {
+			return fmt.Errorf("failed to create %s: %w (try 'sudo owift install' or 'owift install --dir ~/.owift')", binDir, err)
+		}
 		return fmt.Errorf("failed to create %s: %w", binDir, err)
 	}
 	if !sameFilePath(exePath, dstBin) {
@@ -544,7 +543,7 @@ func resolveDependencyRoot(projectRoot, depName, depRel string) string {
 		return localVendor
 	}
 
-	// 3-5. Global installed libs ($OWIFT_HOME/libs, <exe>/../libs, ~/.owift/libs)
+	// 3-5. Global installed libs ($OWIFT_HOME/libs, <exe>/../libs, /usr/local/owift/libs, ~/.owift/libs)
 	// Search order: explicit tier path (e.g. core/cocoa_ui, vendor/sdl2) -> user -> vendor -> core
 	var libDirs []string
 	if env := strings.TrimSpace(os.Getenv("OWIFT_HOME")); env != "" {
@@ -556,6 +555,7 @@ func resolveDependencyRoot(projectRoot, depName, depRel string) string {
 		}
 		libDirs = append(libDirs, filepath.Join(filepath.Dir(exe), "..", "libs"))
 	}
+	libDirs = append(libDirs, "/usr/local/owift/libs")
 	if home, err := os.UserHomeDir(); err == nil {
 		libDirs = append(libDirs, filepath.Join(home, ".owift", "libs"))
 	}

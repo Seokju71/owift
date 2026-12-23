@@ -79,7 +79,7 @@ owift fmt [--check | --stdout]     # format .ow files (4-space canonical style)
 owift lsp                          # start LSP 3.17 server over stdio
 owift build --release              # emit binary to ./<name>
 owift build --app                  # package as macOS ./<AppName>.app
-owift install                      # install owift binary and std libs to ~/.owift
+owift install                      # install owift binary and std libs to /usr/local/owift
 owift version                      # show owift, Apple Clang, and SDK info
 ```
 

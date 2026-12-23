@@ -1,7 +1,6 @@
 package diagnostic
 
 import (
-	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -199,7 +198,27 @@ func (b *Bag) Diagnostics() []*Diagnostic {
 	return dedup
 }
 
-// Err returns an errors.Join error containing all SeverityError diagnostics, or nil.
+type multiError struct {
+	errs []error
+}
+
+func (m *multiError) Error() string {
+	var b strings.Builder
+	for i, err := range m.errs {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(err.Error())
+	}
+	return b.String()
+}
+
+func (m *multiError) Unwrap() []error {
+	return m.errs
+}
+
+// Err returns a joined error containing all SeverityError diagnostics, or nil.
+// Uses a local multiError instead of errors.Join for Go 1.19 compatibility.
 func (b *Bag) Err() error {
 	diags := b.Diagnostics()
 	errs := make([]error, 0, len(diags))
@@ -211,7 +230,10 @@ func (b *Bag) Err() error {
 	if len(errs) == 0 {
 		return nil
 	}
-	return errors.Join(errs...)
+	if len(errs) == 1 {
+		return errs[0]
+	}
+	return &multiError{errs: errs}
 }
 
 // Render formats all diagnostics with source-line caret underlines (^~~~) and hints.
