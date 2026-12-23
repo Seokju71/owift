@@ -26,6 +26,7 @@ mkdir -p "$PKGROOT/usr/local/owift/libs/core"
 mkdir -p "$PKGROOT/usr/local/owift/libs/vendor"
 mkdir -p "$PKGROOT/usr/local/owift/libs/user"
 mkdir -p "$PKGROOT/usr/local/owift/editors"
+mkdir -p "$PKGROOT/usr/local/owift/doc"
 mkdir -p "$PKGROOT/etc/paths.d"
 
 # Binaries
@@ -44,6 +45,11 @@ if [ -f "$ROOT/editors/owift-${VERSION}.vsix" ]; then
 fi
 if [ -d "$ROOT/editors/Owift.tmbundle" ]; then
     rsync -a --exclude '.DS_Store' "$ROOT/editors/Owift.tmbundle" "$PKGROOT/usr/local/owift/editors/"
+fi
+
+# Documentation (manual, AI spec, roadmap, improvements, archive)
+if [ -d "$ROOT/doc" ]; then
+    rsync -a --exclude '.DS_Store' "$ROOT/doc/" "$PKGROOT/usr/local/owift/doc/"
 fi
 
 # Automatic PATH registration for all shells (macOS 10.9+)
