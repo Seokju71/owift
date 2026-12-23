@@ -71,48 +71,78 @@
 		</dict>
 		<key>strings</key>
 		<dict>
-			<key>begin</key>
-			<string>"</string>
-			<key>end</key>
-			<string>"</string>
-			<key>name</key>
-			<string>string.quoted.double.owift</string>
 			<key>patterns</key>
 			<array>
 				<dict>
-					<key>match</key>
-					<string>\\([nrt\\"$0]|.)</string>
+					<key>begin</key>
+					<string>r"</string>
+					<key>end</key>
+					<string>"</string>
 					<key>name</key>
-					<string>constant.character.escape.owift</string>
+					<string>string.quoted.double.raw.owift</string>
 				</dict>
 				<dict>
 					<key>begin</key>
-					<string>\$\{</string>
-					<key>beginCaptures</key>
-					<dict>
-						<key>0</key>
-						<dict>
-							<key>name</key>
-							<string>punctuation.section.interpolation.begin.owift</string>
-						</dict>
-					</dict>
+					<string>b"</string>
 					<key>end</key>
-					<string>\}</string>
-					<key>endCaptures</key>
-					<dict>
-						<key>0</key>
-						<dict>
-							<key>name</key>
-							<string>punctuation.section.interpolation.end.owift</string>
-						</dict>
-					</dict>
+					<string>"</string>
 					<key>name</key>
-					<string>meta.embedded.line.owift</string>
+					<string>string.quoted.double.byte.owift</string>
 					<key>patterns</key>
 					<array>
 						<dict>
-							<key>include</key>
-							<string>$self</string>
+							<key>match</key>
+							<string>\\([nrt\\"0]|.)</string>
+							<key>name</key>
+							<string>constant.character.escape.owift</string>
+						</dict>
+					</array>
+				</dict>
+				<dict>
+					<key>begin</key>
+					<string>"</string>
+					<key>end</key>
+					<string>"</string>
+					<key>name</key>
+					<string>string.quoted.double.owift</string>
+					<key>patterns</key>
+					<array>
+						<dict>
+							<key>match</key>
+							<string>\\([nrt\\"$0]|.)</string>
+							<key>name</key>
+							<string>constant.character.escape.owift</string>
+						</dict>
+						<dict>
+							<key>begin</key>
+							<string>\$\{</string>
+							<key>beginCaptures</key>
+							<dict>
+								<key>0</key>
+								<dict>
+									<key>name</key>
+									<string>punctuation.section.interpolation.begin.owift</string>
+								</dict>
+							</dict>
+							<key>end</key>
+							<string>\}</string>
+							<key>endCaptures</key>
+							<dict>
+								<key>0</key>
+								<dict>
+									<key>name</key>
+									<string>punctuation.section.interpolation.end.owift</string>
+								</dict>
+							</dict>
+							<key>name</key>
+							<string>meta.embedded.line.owift</string>
+							<key>patterns</key>
+							<array>
+								<dict>
+									<key>include</key>
+									<string>$self</string>
+								</dict>
+							</array>
 						</dict>
 					</array>
 				</dict>
@@ -124,7 +154,7 @@
 			<array>
 				<dict>
 					<key>match</key>
-					<string>@(objc|noarc|cPtr|cSlice|cStr|cFn|sel|available)\b</string>
+					<string>@(objc|noarc|cPtr|cSlice|cArray|cStr|cFn|sel|available|effect|link|export)\b</string>
 					<key>name</key>
 					<string>storage.modifier.attribute.owift</string>
 				</dict>
@@ -176,7 +206,7 @@
 						</dict>
 					</dict>
 					<key>match</key>
-					<string>\b(class|object|protocol|enum)\s+([A-Za-z_][A-Za-z0-9_]*)(\*?)</string>
+					<string>\b(class|object|protocol|enum|flags)\s+([A-Za-z_][A-Za-z0-9_]*)(\*?)</string>
 				</dict>
 			</array>
 		</dict>
@@ -198,13 +228,13 @@
 				</dict>
 				<dict>
 					<key>match</key>
-					<string>\b(fn|let|var|class|object|protocol|enum|case|mutating|inout|override|weak|unowned)\b</string>
+					<string>\b(fn|let|var|class|object|protocol|enum|flags|case|mutating|inout|override|weak|unowned|unsafe)\b</string>
 					<key>name</key>
 					<string>keyword.declaration.owift</string>
 				</dict>
 				<dict>
 					<key>match</key>
-					<string>\b(as|bitand|bitor|xor|bitnot|shl|shr)\b</string>
+					<string>\b(as|bitcast|bitand|bitor|xor|bitnot|shl|shr)\b</string>
 					<key>name</key>
 					<string>keyword.operator.word.owift</string>
 				</dict>
@@ -264,13 +294,13 @@
 				</dict>
 				<dict>
 					<key>match</key>
-					<string>\b[0-9][0-9_]*\.[0-9][0-9_]*([eE][+-]?[0-9_]+)?\b</string>
+					<string>\b[0-9][0-9_]*\.[0-9][0-9_]*([eE][+-]?[0-9_]+)?(f32|f64)?\b</string>
 					<key>name</key>
 					<string>constant.numeric.float.owift</string>
 				</dict>
 				<dict>
 					<key>match</key>
-					<string>\b[0-9][0-9_]*\b</string>
+					<string>\b[0-9][0-9_]*(f32|f64|ui32|ui64|i32|i64|u32|u64)?\b</string>
 					<key>name</key>
 					<string>constant.numeric.integer.owift</string>
 				</dict>

@@ -25,6 +25,7 @@ mkdir -p "$PKGROOT/usr/local/owift/bin"
 mkdir -p "$PKGROOT/usr/local/owift/libs/core"
 mkdir -p "$PKGROOT/usr/local/owift/libs/vendor"
 mkdir -p "$PKGROOT/usr/local/owift/libs/user"
+mkdir -p "$PKGROOT/usr/local/owift/editors"
 mkdir -p "$PKGROOT/etc/paths.d"
 
 # Binaries
@@ -36,6 +37,14 @@ chmod 755 "$PKGROOT/usr/local/owift/bin/owift" "$PKGROOT/usr/local/owift/bin/owi
 rsync -a --exclude '.owift-build' --exclude '.DS_Store' "$ROOT/libs/core/" "$PKGROOT/usr/local/owift/libs/core/"
 rsync -a --exclude '.owift-build' --exclude '.DS_Store' "$ROOT/libs/vendor/" "$PKGROOT/usr/local/owift/libs/vendor/"
 rsync -a --exclude '.owift-build' --exclude '.DS_Store' "$ROOT/libs/user/" "$PKGROOT/usr/local/owift/libs/user/"
+
+# Editor extensions (VS Code .vsix & TextMate bundle)
+if [ -f "$ROOT/editors/owift-${VERSION}.vsix" ]; then
+    cp "$ROOT/editors/owift-${VERSION}.vsix" "$PKGROOT/usr/local/owift/editors/"
+fi
+if [ -d "$ROOT/editors/Owift.tmbundle" ]; then
+    rsync -a --exclude '.DS_Store' "$ROOT/editors/Owift.tmbundle" "$PKGROOT/usr/local/owift/editors/"
+fi
 
 # Automatic PATH registration for all shells (macOS 10.9+)
 echo "/usr/local/owift/bin" > "$PKGROOT/etc/paths.d/owift"

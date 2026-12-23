@@ -672,6 +672,9 @@ func (g *Generator) emitExprExpected(mod *analyzer.ModuleInfo, expr ast.Expr, ex
 				}
 				if targetMod, ok := g.analysis.Modules.Get(tModName); ok {
 					if sym, found := targetMod.Scope.Lookup(mem.Member); found {
+						if sym.Kind == analyzer.SymClass && len(e.Args) == 0 {
+							return fmt.Sprintf("[[%s alloc] init]", MangleSymbol(tModName, mem.Member))
+						}
 						if sym.Kind == analyzer.SymObject {
 							if objDecl, ok := sym.Decl.(*ast.ObjectDecl); ok {
 								if len(objDecl.TypeParams) > 0 {

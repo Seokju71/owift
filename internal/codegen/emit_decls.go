@@ -357,6 +357,48 @@ func (g *Generator) emitImplDecl(m *lineWriter, mod *analyzer.ModuleInfo, d ast.
 	case *ast.ClassDecl:
 		mangled := MangleSymbol(mod.Name, n.Name)
 		m.writelnMapped(n.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("@implementation %s", mangled))
+		hasCustomInit := false
+		var initFields []*ast.VarDecl
+		for _, mem := range n.Members {
+			if _, ok := mem.(*ast.InitDecl); ok {
+				hasCustomInit = true
+			} else if vd, ok := mem.(*ast.VarDecl); ok && vd.Init != nil {
+				initFields = append(initFields, vd)
+			}
+		}
+		if !hasCustomInit && len(initFields) > 0 {
+			m.writeln("- (instancetype)init {")
+			m.writeln("    self = [super init];")
+			m.writeln("    if (self) {")
+			for _, vd := range initFields {
+				var initCode string
+				if !vd.IsLet {
+					if _, isArr := vd.Type.(*ast.ArrayType); isArr {
+						if al, ok := vd.Init.(*ast.ArrayLit); ok && len(al.Elems) == 0 {
+							initCode = "[NSMutableArray array]"
+						}
+					} else if _, isDict := vd.Type.(*ast.DictType); isDict {
+						if dl, ok := vd.Init.(*ast.DictLit); ok && len(dl.Entries) == 0 {
+							initCode = "[NSMutableDictionary dictionary]"
+						}
+					}
+				}
+				if initCode == "" {
+					initCode = g.emitExprExpected(mod, vd.Init, vd.Type, nil)
+					if !vd.IsLet {
+						if _, isArr := vd.Type.(*ast.ArrayType); isArr {
+							initCode = fmt.Sprintf("[(%s) mutableCopy]", initCode)
+						} else if _, isDict := vd.Type.(*ast.DictType); isDict {
+							initCode = fmt.Sprintf("[(%s) mutableCopy]", initCode)
+						}
+					}
+				}
+				m.writelnMapped(vd.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("        self.%s = %s;", SafeLocalIdent(vd.Name), initCode))
+			}
+			m.writeln("    }")
+			m.writeln("    return self;")
+			m.writeln("}")
+		}
 		for _, mem := range n.Members {
 			switch mm := mem.(type) {
 			case *ast.FuncDecl:

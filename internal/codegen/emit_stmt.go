@@ -32,6 +32,29 @@ func cloneStringMap(m map[string]string) map[string]string {
 	return out
 }
 
+func stripOuterParens(s string) string {
+	for len(s) >= 2 && s[0] == '(' && s[len(s)-1] == ')' {
+		depth := 0
+		wrapsAll := true
+		for i := 0; i < len(s); i++ {
+			if s[i] == '(' {
+				depth++
+			} else if s[i] == ')' {
+				depth--
+				if depth == 0 && i < len(s)-1 {
+					wrapsAll = false
+					break
+				}
+			}
+		}
+		if !wrapsAll || depth != 0 {
+			break
+		}
+		s = s[1 : len(s)-1]
+	}
+	return s
+}
+
 func (g *Generator) flushTryHoists(w *lineWriter, pos token.Pos, indent string) {
 	if len(g.tryHoists) == 0 {
 		return
@@ -422,7 +445,7 @@ func (g *Generator) emitStmt(w *lineWriter, mod *analyzer.ModuleInfo, stmt ast.S
 			}
 			w.writeln(indent + "}")
 		} else {
-			condCode := g.emitExpr(mod, s.Cond, localTypes)
+			condCode := stripOuterParens(g.emitExpr(mod, s.Cond, localTypes))
 			g.flushTryHoists(w, s.Pos, indent)
 			w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%sif (%s) {", indent, condCode))
 			thenTypes := cloneLocalTypes(localTypes)
@@ -536,7 +559,7 @@ func (g *Generator) emitStmt(w *lineWriter, mod *analyzer.ModuleInfo, stmt ast.S
 		}
 
 	case *ast.WhileStmt:
-		w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%swhile (%s) {", indent, g.emitExpr(mod, s.Cond, localTypes)))
+		w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%swhile (%s) {", indent, stripOuterParens(g.emitExpr(mod, s.Cond, localTypes))))
 		g.emitBlockStmts(w, mod, s.Body, indent+"    ", localTypes)
 		w.writeln(indent + "}")
 

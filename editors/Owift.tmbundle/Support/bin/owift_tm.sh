@@ -4,7 +4,7 @@ set -uo pipefail
 ACTION="${1:-run}"
 
 # Ensure common macOS toolchains are on PATH when launched from GUI TextMate
-export PATH="$HOME/.owift/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$HOME/go/bin:$PATH"
+export PATH="/usr/local/owift/bin:$HOME/.owift/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$HOME/go/bin:$PATH"
 
 html_escape() {
 	perl -pe 's/&/&amp;/g; s/</&lt;/g; s/>/&gt;/g; s/"/&quot;/g;'

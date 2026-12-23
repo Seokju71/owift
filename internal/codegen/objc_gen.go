@@ -1325,7 +1325,7 @@ func (g *Generator) inferExprType(mod *analyzer.ModuleInfo, expr ast.Expr, local
 				case *ast.ClassDecl:
 					for _, mem := range decl.Members {
 						if vd, ok := mem.(*ast.VarDecl); ok && vd.Name == e.Member {
-							return vd.Type
+							return g.qualifyTypeInModule(lookupMod, lookupMod.Name, vd.Type)
 						}
 					}
 				case *ast.ObjectDecl:
@@ -1335,7 +1335,7 @@ func (g *Generator) inferExprType(mod *analyzer.ModuleInfo, expr ast.Expr, local
 					}
 					for _, mem := range decl.Members {
 						if vd, ok := mem.(*ast.VarDecl); ok && vd.Name == e.Member {
-							return g.applySubst(analyzer.SubstituteType(vd.Type, subst))
+							return g.applySubst(g.qualifyTypeInModule(lookupMod, lookupMod.Name, analyzer.SubstituteType(vd.Type, subst)))
 						}
 					}
 				}

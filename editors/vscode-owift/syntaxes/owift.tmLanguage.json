@@ -28,26 +28,46 @@
       ]
     },
     "strings": {
-      "name": "string.quoted.double.owift",
-      "begin": "\"",
-      "end": "\"",
       "patterns": [
         {
-          "name": "constant.character.escape.owift",
-          "match": "\\\\([nrt\\\\\"$0]|.)"
+          "name": "string.quoted.double.raw.owift",
+          "begin": "r\"",
+          "end": "\""
         },
         {
-          "name": "meta.embedded.line.owift",
-          "begin": "\\$\\{",
-          "end": "\\}",
-          "beginCaptures": {
-            "0": { "name": "punctuation.section.interpolation.begin.owift" }
-          },
-          "endCaptures": {
-            "0": { "name": "punctuation.section.interpolation.end.owift" }
-          },
+          "name": "string.quoted.double.byte.owift",
+          "begin": "b\"",
+          "end": "\"",
           "patterns": [
-            { "include": "$self" }
+            {
+              "name": "constant.character.escape.owift",
+              "match": "\\\\([nrt\\\\\"0]|.)"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.double.owift",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.owift",
+              "match": "\\\\([nrt\\\\\"$0]|.)"
+            },
+            {
+              "name": "meta.embedded.line.owift",
+              "begin": "\\$\\{",
+              "end": "\\}",
+              "beginCaptures": {
+                "0": { "name": "punctuation.section.interpolation.begin.owift" }
+              },
+              "endCaptures": {
+                "0": { "name": "punctuation.section.interpolation.end.owift" }
+              },
+              "patterns": [
+                { "include": "$self" }
+              ]
+            }
           ]
         }
       ]
@@ -56,7 +76,7 @@
       "patterns": [
         {
           "name": "storage.modifier.attribute.owift",
-          "match": "@(objc|noarc|cPtr|cSlice|cStr|cFn|sel|available)\\b"
+          "match": "@(objc|noarc|cPtr|cSlice|cArray|cStr|cFn|sel|available|effect|link|export)\\b"
         }
       ]
     },
@@ -71,7 +91,7 @@
           }
         },
         {
-          "match": "\\b(class|object|protocol|enum)\\s+([A-Za-z_][A-Za-z0-9_]*)(\\*?)",
+          "match": "\\b(class|object|protocol|enum|flags)\\s+([A-Za-z_][A-Za-z0-9_]*)(\\*?)",
           "captures": {
             "1": { "name": "keyword.declaration.type.owift" },
             "2": { "name": "entity.name.type.owift" },
@@ -92,11 +112,11 @@
         },
         {
           "name": "keyword.declaration.owift",
-          "match": "\\b(fn|let|var|class|object|protocol|enum|case|mutating|inout|override|weak|unowned)\\b"
+          "match": "\\b(fn|let|var|class|object|protocol|enum|flags|case|mutating|inout|override|weak|unowned|unsafe)\\b"
         },
         {
           "name": "keyword.operator.word.owift",
-          "match": "\\b(as|bitand|bitor|xor|bitnot|shl|shr)\\b"
+          "match": "\\b(as|bitcast|bitand|bitor|xor|bitnot|shl|shr)\\b"
         },
         {
           "name": "constant.language.owift",
@@ -136,11 +156,11 @@
         },
         {
           "name": "constant.numeric.float.owift",
-          "match": "\\b[0-9][0-9_]*\\.[0-9][0-9_]*([eE][+-]?[0-9_]+)?\\b"
+          "match": "\\b[0-9][0-9_]*\\.[0-9][0-9_]*([eE][+-]?[0-9_]+)?(f32|f64)?\\b"
         },
         {
           "name": "constant.numeric.integer.owift",
-          "match": "\\b[0-9][0-9_]*\\b"
+          "match": "\\b[0-9][0-9_]*(f32|f64|ui32|ui64|i32|i64|u32|u64)?\\b"
         }
       ]
     },
