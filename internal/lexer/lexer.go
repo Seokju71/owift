@@ -221,6 +221,11 @@ func (l *Lexer) NextToken() token.Token {
 		return token.Token{Kind: token.LBRACE, Literal: "{", Pos: startPos, NoSpaceBefore: noSpace}
 	}
 
+	// Byte/C string literal: b"..." (no interpolation, @noarc safe)
+	if ch == 'b' && l.peekAt(1) == '"' {
+		return l.scanByteString(noSpace)
+	}
+
 	// Identifiers and keywords
 	if isIdentStart(ch) {
 		return l.scanIdent(noSpace)
@@ -398,6 +403,52 @@ func (l *Lexer) scanNumber(noSpace bool) token.Token {
 	return token.Token{
 		Kind:          kind,
 		Literal:       lit,
+		Pos:           startPos,
+		NoSpaceBefore: noSpace,
+	}
+}
+
+func (l *Lexer) scanByteString(noSpace bool) token.Token {
+	startPos := l.curPos(2)
+	l.advance() // consume 'b'
+	l.advance() // consume opening '"'
+	var buf strings.Builder
+	closed := false
+	for !l.eof() {
+		ch := l.advance()
+		if ch == '"' {
+			closed = true
+			break
+		}
+		if ch == '\\' && !l.eof() {
+			esc := l.advance()
+			switch esc {
+			case 'n':
+				buf.WriteByte('\n')
+			case 'r':
+				buf.WriteByte('\r')
+			case 't':
+				buf.WriteByte('\t')
+			case '\\':
+				buf.WriteByte('\\')
+			case '"':
+				buf.WriteByte('"')
+			case '0':
+				buf.WriteByte(0)
+			default:
+				buf.WriteByte(esc)
+			}
+			continue
+		}
+		buf.WriteByte(ch)
+	}
+	if !closed {
+		l.diags.ErrorfCode(diagnostic.CodeLexError, startPos, "unterminated byte string literal")
+	}
+	startPos.Length = l.pos - startPos.Offset
+	return token.Token{
+		Kind:          token.BYTE_STRING,
+		Literal:       buf.String(),
 		Pos:           startPos,
 		NoSpaceBefore: noSpace,
 	}

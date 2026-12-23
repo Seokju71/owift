@@ -193,6 +193,17 @@ func (p *Parser) parseTopLevelDecl() ast.Decl {
 		return p.parseProtocolDecl()
 	case token.ENUM:
 		return p.parseEnumDecl()
+	case token.AT_EFFECT:
+		eff := p.parseEffectAttr()
+		if p.cur().Kind == token.EXTERN {
+			ext := p.parseExternFuncDecl()
+			if ext != nil {
+				ext.Effect = eff
+			}
+			return ext
+		}
+		p.diags.ErrorWithHintCode(diagnostic.CodeParseError, p.cur().Pos, "@effect is only allowed on extern declarations", "place @effect(none|alloc|io) directly before extern \"C\" func ...")
+		return nil
 	case token.EXTERN:
 		return p.parseExternFuncDecl()
 	case token.AT_OBJC:
@@ -345,6 +356,28 @@ func (p *Parser) parseVarOrTupleDecl(allowExport bool) ast.Decl {
 	if p.cur().Kind == token.ASSIGN {
 		p.advance()
 		initExpr = p.parseExpr(precNone)
+		if p.cur().Kind == token.ELSE {
+			p.advance()
+			var elseErrName string
+			if errTok, ok := p.expect(token.IDENT); ok {
+				elseErrName = errTok.Literal
+			}
+			elseErrBody := p.parseBlock(false)
+			p.forbidTrailingSemicolonAfterBlock("else")
+			return &ast.VarDecl{
+				Pos:         startPos,
+				IsLet:       isLet,
+				IsWeak:      isWeak,
+				IsUnowned:   isUnowned,
+				Exported:    exported,
+				Name:        nameTok.Literal,
+				NamePos:     nameTok.Pos,
+				Type:        typeExpr,
+				Init:        initExpr,
+				ElseErrName: elseErrName,
+				ElseErrBody: elseErrBody,
+			}
+		}
 	}
 
 	p.expectSemicolon()
@@ -829,6 +862,25 @@ func (p *Parser) parseEnumDecl() *ast.EnumDecl {
 	}
 	p.forbidTrailingSemicolonAfterBlock("enum")
 	return decl
+}
+
+func (p *Parser) parseEffectAttr() string {
+	start := p.advance() // consume '@effect'
+	if _, ok := p.expect(token.LPAREN); !ok {
+		return ""
+	}
+	effTok, ok := p.expect(token.IDENT)
+	if !ok {
+		return ""
+	}
+	p.expect(token.RPAREN)
+	switch effTok.Literal {
+	case "none", "alloc", "io":
+		return effTok.Literal
+	default:
+		p.diags.ErrorfCode(diagnostic.CodeParseError, start.Pos, "unknown @effect '%s' (expected 'none', 'alloc', or 'io')", effTok.Literal)
+		return ""
+	}
 }
 
 func (p *Parser) parseExternFuncDecl() *ast.ExternFuncDecl {
@@ -1637,6 +1689,10 @@ func (p *Parser) parsePrefixExpr() ast.Expr {
 		p.advance()
 		return &ast.StringLit{Pos: tok.Pos, Value: tok.Literal}
 
+	case token.BYTE_STRING:
+		p.advance()
+		return &ast.ByteStringLit{Pos: tok.Pos, Value: tok.Literal}
+
 	case token.STRING_START:
 		return p.parseInterpString()
 
@@ -1682,6 +1738,17 @@ func (p *Parser) parsePrefixExpr() ast.Expr {
 		// Check for Dict<K, V>{ ... } literal
 		if tok.Literal == "Dict" && p.peek(1).Kind == token.LT {
 			return p.parseDictLit()
+		}
+		// Check for bitcast<T>(expr)
+		if tok.Literal == "bitcast" && p.peek(1).Kind == token.LT {
+			p.advance() // consume 'bitcast'
+			p.advance() // consume '<'
+			targetT := p.parseType()
+			p.expect(token.GT)
+			p.expect(token.LPAREN)
+			inner := p.parseExpr(precNone)
+			p.expect(token.RPAREN)
+			return &ast.BitcastExpr{Pos: tok.Pos, Type: targetT, Expr: inner}
 		}
 		p.advance()
 		return &ast.IdentExpr{Pos: tok.Pos, Name: tok.Literal}

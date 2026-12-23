@@ -39,6 +39,7 @@ const (
 type Diagnostic struct {
 	Pos      token.Pos
 	Severity Severity
+	Code     string
 	Origin   ErrorOrigin
 	Message  string
 	Hint     string
@@ -52,6 +53,9 @@ func (d *Diagnostic) Error() string {
 		fmt.Fprintf(&b, "%s: ", d.Pos.String())
 	}
 	fmt.Fprintf(&b, "%s", d.Severity.String())
+	if d.Code != "" {
+		fmt.Fprintf(&b, "[%s]", d.Code)
+	}
 	if d.Origin != OriginFrontend {
 		fmt.Fprintf(&b, " %s", d.Origin)
 	}
@@ -103,6 +107,40 @@ func (b *Bag) Warnf(pos token.Pos, format string, args ...any) {
 	b.Add(&Diagnostic{
 		Pos:      pos,
 		Severity: SeverityWarning,
+		Origin:   OriginFrontend,
+		Message:  fmt.Sprintf(format, args...),
+	})
+}
+
+// ErrorfCode appends a frontend error diagnostic with a structured code.
+func (b *Bag) ErrorfCode(code string, pos token.Pos, format string, args ...any) {
+	b.Add(&Diagnostic{
+		Pos:      pos,
+		Severity: SeverityError,
+		Code:     code,
+		Origin:   OriginFrontend,
+		Message:  fmt.Sprintf(format, args...),
+	})
+}
+
+// ErrorWithHintCode appends a coded frontend error diagnostic with a hint line.
+func (b *Bag) ErrorWithHintCode(code string, pos token.Pos, msg, hint string) {
+	b.Add(&Diagnostic{
+		Pos:      pos,
+		Severity: SeverityError,
+		Code:     code,
+		Origin:   OriginFrontend,
+		Message:  msg,
+		Hint:     hint,
+	})
+}
+
+// WarnfCode appends a coded warning diagnostic.
+func (b *Bag) WarnfCode(code string, pos token.Pos, format string, args ...any) {
+	b.Add(&Diagnostic{
+		Pos:      pos,
+		Severity: SeverityWarning,
+		Code:     code,
 		Origin:   OriginFrontend,
 		Message:  fmt.Sprintf(format, args...),
 	})

@@ -1050,3 +1050,54 @@ func main() -> void {
 		t.Fatalf("expected valid P4 code to pass, got:\n%s", bag.Render(map[string]string{"p4_ok.ow": src}))
 	}
 }
+
+func TestPortedErrorTaintAndExternEffect(t *testing.T) {
+	src := `
+@effect(none)
+extern "C" func tanhf(x: f32) -> f32;
+
+@effect(alloc)
+extern "C" func malloc(n: usize) -> @cPtr;
+
+@effect(io)
+extern "C" func puts(s: @cStr) -> i32;
+
+@noarc func bad_dsp*(x: f32) -> f32 {
+    let _p = malloc(16);
+    let _r = puts(b"hi");
+    return tanhf(x);
+}
+
+func bad_unwrap*() -> String {
+    let (text, err) = readFile("a.txt");
+    return text!;
+}
+
+func good_guard*() -> String {
+    let (text, err) = readFile("a.txt");
+    if err != nil {
+        return "";
+    }
+    return text!;
+}
+`
+	bag := diagnostic.NewBag()
+	f := parser.Parse("ported.ow", src, bag)
+	if bag.HasErrors() {
+		t.Fatalf("parse errors: %v", bag.Err())
+	}
+	NewChecker(bag, nil).CheckFiles([]*ast.File{f})
+	rendered := bag.Render(map[string]string{"ported.ow": src})
+	for _, want := range []string{
+		"error[E5001]: @noarc function cannot call extern 'malloc' with @effect(alloc)",
+		"error[E5001]: @noarc function cannot call extern 'puts' with @effect(io)",
+		"error[E4001]: force-unwrapping 'text' before checking error 'err'",
+	} {
+		if !strings.Contains(rendered, want) {
+			t.Errorf("missing %q in diagnostics:\n%s", want, rendered)
+		}
+	}
+	if len(bag.Diagnostics()) != 3 {
+		t.Fatalf("expected 3 diagnostics, got %d:\n%s", len(bag.Diagnostics()), rendered)
+	}
+}

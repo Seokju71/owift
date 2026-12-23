@@ -92,15 +92,17 @@ func (d *ImportDecl) Span() token.Pos { return d.Pos }
 func (d *ImportDecl) declNode()       {}
 
 type VarDecl struct {
-	Pos       token.Pos
-	IsLet     bool
-	IsWeak    bool
-	IsUnowned bool
-	Exported  bool
-	Name      string
-	NamePos   token.Pos
-	Type      TypeExpr
-	Init      Expr
+	Pos         token.Pos
+	IsLet       bool
+	IsWeak      bool
+	IsUnowned   bool
+	Exported    bool
+	Name        string
+	NamePos     token.Pos
+	Type        TypeExpr
+	Init        Expr
+	ElseErrName string
+	ElseErrBody *BlockStmt
 }
 
 func (d *VarDecl) Span() token.Pos { return d.Pos }
@@ -216,6 +218,7 @@ func (d *EnumDecl) HasAssociatedValues() bool {
 type ExternFuncDecl struct {
 	Pos        token.Pos
 	ABI        string // "C"
+	Effect     string // "", "none", "alloc", "io"
 	Exported   bool
 	Name       string
 	NamePos    token.Pos
@@ -469,6 +472,23 @@ type FloatLit struct {
 
 func (e *FloatLit) Span() token.Pos { return e.Pos }
 func (e *FloatLit) exprNode()       {}
+
+type ByteStringLit struct {
+	Pos   token.Pos
+	Value string
+}
+
+func (e *ByteStringLit) Span() token.Pos { return e.Pos }
+func (e *ByteStringLit) exprNode()       {}
+
+type BitcastExpr struct {
+	Pos  token.Pos
+	Type TypeExpr
+	Expr Expr
+}
+
+func (e *BitcastExpr) Span() token.Pos { return e.Pos }
+func (e *BitcastExpr) exprNode()       {}
 
 type BoolLit struct {
 	Pos   token.Pos

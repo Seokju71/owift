@@ -31,6 +31,7 @@ type Checker struct {
 	seenGenericFuncs   map[string]bool
 	inferredTypeArgs   map[*ast.CallExpr][]ast.TypeExpr
 	selfPkg            string
+	tainted            map[string]string
 }
 
 // SetSelfPackage sets the current package's name so self-imports of the form
@@ -460,6 +461,9 @@ func (c *Checker) checkFuncDecl(mod *ModuleInfo, fn *ast.FuncDecl, ctx checkCtx)
 	if fn.Body == nil {
 		return
 	}
+	prevTainted := c.tainted
+	c.tainted = make(map[string]string)
+	defer func() { c.tainted = prevTainted }()
 	ss := NewScopeStack()
 	if ctx.selfType != nil {
 		ss.Current().Define(&Symbol{Name: "self", Kind: SymVar, IsLet: !fn.Mutating, Type: ctx.selfType, Pos: fn.Pos})
@@ -507,7 +511,33 @@ func (c *Checker) checkStmt(mod *ModuleInfo, stmt ast.Stmt, ctx checkCtx, ss *Sc
 		var inferredType ast.TypeExpr
 		if s.Init != nil {
 			c.checkExpr(mod, s.Init, ctx, ss)
-			if s.Type != nil {
+			if s.ElseErrBody != nil {
+				initT := c.inferExprType(mod, s.Init, ss)
+				if elem0, ok := isNSErrorTuple(initT); ok {
+					inferredType = elem0
+					if opt, isOpt := inferredType.(*ast.OptionalType); isOpt && !c.isTaggedValueOptional(mod, opt.Inner) {
+						inferredType = opt.Inner
+					}
+				}
+				ss.Push()
+				ss.Current().Define(&Symbol{
+					Name:  s.ElseErrName,
+					Kind:  SymVar,
+					IsLet: true,
+					Type:  &ast.NamedType{Name: "NSError"},
+					Pos:   s.Pos,
+				})
+				c.checkBlock(mod, s.ElseErrBody, ctx, ss)
+				ss.Pop()
+				if !blockAlwaysExits(s.ElseErrBody) {
+					c.diags.ErrorWithHintCode(
+						diagnostic.CodeUncheckedError,
+						s.Pos,
+						fmt.Sprintf("'else %s' error handler block must exit", s.ElseErrName),
+						"end the block with 'return', 'break', or 'continue'",
+					)
+				}
+			} else if s.Type != nil {
 				c.checkExprAssignable(mod, s.Type, s.Init, ss, s.Init.Span(), fmt.Sprintf("variable '%s'", s.Name))
 			} else {
 				inferredType = c.inferExprType(mod, s.Init, ss)
@@ -541,6 +571,11 @@ func (c *Checker) checkStmt(mod *ModuleInfo, stmt ast.Stmt, ctx checkCtx, ss *Sc
 						c.diags.Errorf(s.Pos, "tuple destructuring count mismatch: expected %d elements, got %d", len(tt.Elems), len(s.Names))
 					} else {
 						tupleElems = tt.Elems
+					}
+				}
+				if len(s.Names) == 2 && c.tainted != nil {
+					if _, isErrTup := isNSErrorTuple(initT); isErrTup {
+						c.tainted[s.Names[0]] = s.Names[1]
 					}
 				}
 			}
@@ -609,6 +644,11 @@ func (c *Checker) checkStmt(mod *ModuleInfo, stmt ast.Stmt, ctx checkCtx, ss *Sc
 			if condT := c.inferExprType(mod, s.Cond, ss); condT != nil && !isBoolType(condT) {
 				c.diags.Errorf(s.Cond.Span(), "condition in 'if' statement must be 'bool', got '%s'", FormatType(condT))
 			}
+			savedTaint := cloneTaintMap(c.tainted)
+			errName, errOp := extractErrNilCheck(s.Cond)
+			if errName != "" && errOp == token.EQ {
+				c.clearTaintForErr(errName)
+			}
 			narrowed := false
 			if name, ok := narrowedNilIdent(s.Cond); ok {
 				if sym, found := ss.Current().Lookup(name); found {
@@ -624,9 +664,18 @@ func (c *Checker) checkStmt(mod *ModuleInfo, stmt ast.Stmt, ctx checkCtx, ss *Sc
 			if !narrowed {
 				c.checkBlock(mod, s.Then, ctx, ss)
 			}
-		}
-		if s.Else != nil {
-			c.checkStmt(mod, s.Else, ctx, ss)
+			c.tainted = savedTaint
+			if s.Else != nil {
+				elseSaved := cloneTaintMap(c.tainted)
+				if errName != "" && errOp == token.NEQ {
+					c.clearTaintForErr(errName)
+				}
+				c.checkStmt(mod, s.Else, ctx, ss)
+				c.tainted = elseSaved
+			}
+			if errName != "" && errOp == token.NEQ && blockAlwaysExits(s.Then) {
+				c.clearTaintForErr(errName)
+			}
 		}
 
 	case *ast.GuardStmt:
@@ -865,6 +914,21 @@ func (c *Checker) checkExpr(mod *ModuleInfo, expr ast.Expr, ctx checkCtx, ss *Sc
 		c.checkExpr(mod, e.Object, ctx, ss)
 		c.checkExpr(mod, e.Index, ctx, ss)
 	case *ast.ForceUnwrapExpr:
+		if id, ok := e.Expr.(*ast.IdentExpr); ok && c.tainted != nil {
+			if errName, isTainted := c.tainted[id.Name]; isTainted {
+				c.diags.ErrorWithHintCode(
+					diagnostic.CodeUncheckedError,
+					e.Pos,
+					fmt.Sprintf("force-unwrapping '%s' before checking error '%s'", id.Name, errName),
+					fmt.Sprintf("check 'if %s != nil { return; }' or 'if %s == nil { ... }' first (or use '??')", errName, errName),
+				)
+			}
+		}
+		c.checkExpr(mod, e.Expr, ctx, ss)
+	case *ast.BitcastExpr:
+		if (ctx.inNoARC || ctx.inObject) && e.Type != nil && c.typeContainsARC(mod, e.Type) {
+			c.diags.ErrorfCode(diagnostic.CodeNoARCError, e.Pos, "bitcast target type cannot contain ARC type inside @noarc/object")
+		}
 		c.checkExpr(mod, e.Expr, ctx, ss)
 	case *ast.TryExpr:
 		c.checkExpr(mod, e.Expr, ctx, ss)
@@ -932,20 +996,32 @@ func (c *Checker) checkCallExpr(mod *ModuleInfo, call *ast.CallExpr, ctx checkCt
 			}
 		}
 
-		// Inside @noarc: forbid calling non-@noarc Owift functions and class constructors
+		// Inside @noarc: forbid calling non-@noarc Owift functions, class constructors, and @effect(alloc|io) extern C funcs
 		if ctx.inNoARC {
 			if sym, found := mod.Scope.Lookup(id.Name); found {
 				if sym.Kind == SymFunc && !sym.NoARC {
-					c.diags.Errorf(call.Pos, "@noarc function cannot call non-@noarc function '%s'", id.Name)
+					c.diags.ErrorfCode(diagnostic.CodeNoARCError, call.Pos, "@noarc function cannot call non-@noarc function '%s'", id.Name)
 				}
 				if sym.Kind == SymClass {
-					c.diags.Errorf(call.Pos, "@noarc function cannot allocate ARC class '%s'", id.Name)
+					c.diags.ErrorfCode(diagnostic.CodeNoARCError, call.Pos, "@noarc function cannot allocate ARC class '%s'", id.Name)
+				}
+				if sym.Kind == SymExternFunc {
+					if ext, ok := sym.Decl.(*ast.ExternFuncDecl); ok && (ext.Effect == "alloc" || ext.Effect == "io") {
+						c.diags.ErrorfCode(diagnostic.CodeNoARCError, call.Pos, "@noarc function cannot call extern '%s' with @effect(%s)", id.Name, ext.Effect)
+					}
 				}
 			}
 		}
 		if ctx.inObject {
-			if sym, found := mod.Scope.Lookup(id.Name); found && sym.Kind == SymClass {
-				c.diags.Errorf(call.Pos, "pure POD object method cannot allocate ARC class '%s'", id.Name)
+			if sym, found := mod.Scope.Lookup(id.Name); found {
+				if sym.Kind == SymClass {
+					c.diags.ErrorfCode(diagnostic.CodePODError, call.Pos, "pure POD object method cannot allocate ARC class '%s'", id.Name)
+				}
+				if sym.Kind == SymExternFunc {
+					if ext, ok := sym.Decl.(*ast.ExternFuncDecl); ok && (ext.Effect == "alloc" || ext.Effect == "io") {
+						c.diags.ErrorfCode(diagnostic.CodePODError, call.Pos, "pure POD object method cannot call extern '%s' with @effect(%s)", id.Name, ext.Effect)
+					}
+				}
 			}
 		}
 
@@ -1587,4 +1663,38 @@ func CSliceStructName(elem ast.TypeExpr, curMod string) string {
 // CArrayStructName returns `_ow_carray_<SanitizedType>_<Len>` for fixed-size C stack buffers.
 func CArrayStructName(elem ast.TypeExpr, length int64, curMod string) string {
 	return fmt.Sprintf("_ow_carray_%s_%d", SanitizeTypeName(elem, curMod), length)
+}
+
+func extractErrNilCheck(cond ast.Expr) (string, token.Kind) {
+	bin, ok := cond.(*ast.BinaryExpr)
+	if !ok || (bin.Op != token.EQ && bin.Op != token.NEQ) {
+		return "", token.ILLEGAL
+	}
+	if id, ok := bin.Left.(*ast.IdentExpr); ok {
+		if _, isNil := bin.Right.(*ast.NilLit); isNil {
+			return id.Name, bin.Op
+		}
+	}
+	if id, ok := bin.Right.(*ast.IdentExpr); ok {
+		if _, isNil := bin.Left.(*ast.NilLit); isNil {
+			return id.Name, bin.Op
+		}
+	}
+	return "", token.ILLEGAL
+}
+
+func (c *Checker) clearTaintForErr(errName string) {
+	for val, e := range c.tainted {
+		if e == errName {
+			delete(c.tainted, val)
+		}
+	}
+}
+
+func cloneTaintMap(src map[string]string) map[string]string {
+	dst := make(map[string]string, len(src))
+	for k, v := range src {
+		dst[k] = v
+	}
+	return dst
 }

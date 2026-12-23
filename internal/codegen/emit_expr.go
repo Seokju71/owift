@@ -185,6 +185,14 @@ func (g *Generator) emitExprExpected(mod *analyzer.ModuleInfo, expr ast.Expr, ex
 		return "nil"
 	case *ast.StringLit:
 		return fmt.Sprintf("@%q", e.Value)
+	case *ast.ByteStringLit:
+		return fmt.Sprintf("%q", e.Value)
+	case *ast.BitcastExpr:
+		idNum := g.deferCounter
+		g.deferCounter++
+		ct := g.cType(mod, e.Type)
+		src := g.emitExpr(mod, e.Expr, localTypes)
+		return fmt.Sprintf("({ __auto_type _ow_bc_src_%d = (%s); %s _ow_bc_dst_%d; _Static_assert(sizeof(_ow_bc_dst_%d) == sizeof(_ow_bc_src_%d), \"bitcast size mismatch\"); memcpy(&_ow_bc_dst_%d, &_ow_bc_src_%d, sizeof(_ow_bc_dst_%d)); _ow_bc_dst_%d; })", idNum, src, ct, idNum, idNum, idNum, idNum, idNum, idNum, idNum)
 	case *ast.InterpStringExpr:
 		return g.emitInterpString(mod, e, localTypes)
 	case *ast.SelfExpr:

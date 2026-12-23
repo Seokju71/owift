@@ -809,6 +809,10 @@ func (c *Checker) inferExprType(mod *ModuleInfo, expr ast.Expr, ss *ScopeStack) 
 		return &ast.NamedType{Name: "bool"}
 	case *ast.StringLit, *ast.InterpStringExpr:
 		return &ast.NamedType{Name: "String"}
+	case *ast.ByteStringLit:
+		return &ast.NamedType{Name: "@cStr"}
+	case *ast.BitcastExpr:
+		return e.Type
 	case *ast.SelectorExpr:
 		return &ast.NamedType{Name: "SEL"}
 	case *ast.CastExpr:

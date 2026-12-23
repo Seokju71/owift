@@ -787,3 +787,72 @@ func main() -> void {
 		t.Fatalf("got output:\n%s\nwant substring:\n%s", string(out), want)
 	}
 }
+
+func TestPortedElseErrByteStringAndBitcastEndToEnd(t *testing.T) {
+	src := `
+@noarc func float_bits*(x: f32) -> ui32 {
+    return bitcast<ui32>(x);
+}
+
+@noarc func dsp_label*() -> @cStr {
+    return b"gain_stage";
+}
+
+func read_or_fallback*(path: String) -> String {
+    let text = readFile(path) else err {
+        let _e = err;
+        return "fallback";
+    }
+    return text;
+}
+
+func main() -> Void {
+    let argv = args();
+    let p = argv[1];
+    let _w = writeFile(p, "ok-data");
+    let okText = read_or_fallback(p);
+    let missText = read_or_fallback("/nonexistent_owift_else_err_999.txt");
+    let bits = float_bits(1.0 as f32);
+    let rt = bitcast<f32>(bits);
+    let lbl = dsp_label();
+    print("ok=${okText}|miss=${missText}|bits=0x${bits:08X}|rt=${rt:.1f}|lbl=${lbl}");
+}
+`
+	bag := diagnostic.NewBag()
+	f := parser.Parse("src/ported_e2e.ow", src, bag)
+	if bag.HasErrors() {
+		t.Fatalf("parse errors: %v", bag.Err())
+	}
+	res := analyzer.NewChecker(bag, nil).CheckFiles([]*ast.File{f})
+	if bag.HasErrors() {
+		t.Fatalf("analyzer errors: %v", bag.Err())
+	}
+
+	sm := diagnostic.NewSourceMap()
+	gen := codegen.NewGenerator(sm, res)
+	mod, _ := res.Modules.Get("ported_e2e")
+	unit := gen.GenerateModule(mod, true)
+
+	tmp := t.TempDir()
+	outBin := filepath.Join(tmp, "ported_e2e_bin")
+	_, err := Build([]*codegen.GeneratedUnit{unit}, Options{
+		BuildDir:  filepath.Join(tmp, ".owift-build"),
+		OutputBin: outBin,
+		Config:    config.Default(),
+		SourceMap: sm,
+		Sources:   map[string]string{"src/ported_e2e.ow": src},
+	}, bag)
+	if err != nil {
+		t.Fatalf("build failed: %v\ndiags:\n%v\nsource:\n%s", err, bag.Err(), unit.Source)
+	}
+
+	testFile := filepath.Join(tmp, "data.txt")
+	out, err := exec.Command(outBin, testFile).CombinedOutput()
+	if err != nil {
+		t.Fatalf("run failed: %v\n%s", err, string(out))
+	}
+	want := "ok=ok-data|miss=fallback|bits=0x3F800000|rt=1.0|lbl=gain_stage"
+	if !strings.Contains(string(out), want) {
+		t.Fatalf("got output:\n%s\nwant substring:\n%s", string(out), want)
+	}
+}

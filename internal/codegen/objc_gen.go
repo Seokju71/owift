@@ -76,6 +76,7 @@ func GenerateTestRunner(tests []TestEntry) *GeneratedUnit {
 	b.WriteString("#include <stdio.h>\n")
 	b.WriteString("#include <stdlib.h>\n\n")
 	b.WriteString("static int _ow_cur_test_failed = 0;\n\n")
+	b.WriteString("#ifdef OWIFT_RT_GUARD\n__thread int _ow_noarc_depth = 0;\n#endif\n\n")
 	b.WriteString("void _ow_test_assert(BOOL cond, const char *file, int line, NSString *msg) {\n")
 	b.WriteString("    if (!cond) {\n")
 	b.WriteString("        _ow_cur_test_failed = 1;\n")
@@ -226,6 +227,7 @@ func (g *Generator) GenerateModule(mod *analyzer.ModuleInfo, isEntry bool) *Gene
 	h.writeln("#include <stdlib.h>")
 	h.writeln("#include <errno.h>")
 	h.writeln("#include <math.h>")
+	h.writeln("#include <string.h>")
 	h.writeln("")
 
 	for _, dep := range mod.Imports {
@@ -309,6 +311,19 @@ func (g *Generator) GenerateModule(mod *analyzer.ModuleInfo, isEntry bool) *Gene
 	m.writeln("static inline int32_t _ow_abs_i32(int32_t v) { return v < 0 ? (v == INT32_MIN ? INT32_MAX : -v) : v; }")
 	m.writeln("static inline int64_t _ow_now_ms(void) { mach_timebase_info_data_t tb; mach_timebase_info(&tb); return (int64_t)(((__uint128_t)mach_absolute_time() * tb.numer) / tb.denom / 1000000ULL); }")
 	m.writeln("static inline void _ow_sleep_ms(int64_t ms) { if (ms <= 0) return; struct timespec ts; ts.tv_sec = (time_t)(ms / 1000); ts.tv_nsec = (long)((ms % 1000) * 1000000LL); while (nanosleep(&ts, &ts) == -1 && errno == EINTR) {} }")
+	m.writeln("#ifdef OWIFT_RT_GUARD")
+	if isEntry {
+		m.writeln("__thread int _ow_noarc_depth = 0;")
+	} else {
+		m.writeln("extern __thread int _ow_noarc_depth;")
+	}
+	m.writeln("static inline void _ow_rt_dec(int *p) { (void)p; if (_ow_noarc_depth > 0) _ow_noarc_depth--; }")
+	m.writeln("static inline void _ow_rt_check(const char *op) { if (_ow_noarc_depth > 0) { fprintf(stderr, \"owift fatal: forbidden '%s' called inside @noarc context\\n\", op); abort(); } }")
+	m.writeln("#define OWIFT_NOARC_ENTER() __attribute__((cleanup(_ow_rt_dec))) int _ow_rt_tok = (++_ow_noarc_depth)")
+	m.writeln("#else")
+	m.writeln("#define OWIFT_NOARC_ENTER() ((void)0)")
+	m.writeln("#define _ow_rt_check(op) ((void)0)")
+	m.writeln("#endif")
 	if g.TestMode {
 		m.writeln("extern void _ow_test_assert(BOOL cond, const char *file, int line, NSString *msg);")
 	}
@@ -320,7 +335,7 @@ func (g *Generator) GenerateModule(mod *analyzer.ModuleInfo, isEntry bool) *Gene
 		m.writeln("")
 	}
 	if g.moduleUsesStrings(mod) {
-		m.writeln("static inline NSString * _ow_str_concat(NSString *a, NSString *b) { return [(a ?: @\"\") stringByAppendingString:(b ?: @\"\")]; }")
+		m.writeln("static inline NSString * _ow_str_concat(NSString *a, NSString *b) { _ow_rt_check(\"string concat\"); return [(a ?: @\"\") stringByAppendingString:(b ?: @\"\")]; }")
 		m.writeln("static inline BOOL _ow_str_eq(NSString *a, NSString *b) { return (a == b) || (a != nil && b != nil && [a isEqualToString:b]); }")
 		m.writeln("static inline NSString * _ow_str_slice(NSString *s, NSInteger start, NSInteger len) { if (!s || len <= 0) return @\"\"; NSInteger n = (NSInteger)[s length]; if (start < 0) { len += start; start = 0; } if (start >= n || len <= 0) return @\"\"; if (start + len > n) len = n - start; return [s substringWithRange:NSMakeRange((NSUInteger)start, (NSUInteger)len)]; }")
 		m.writeln("static inline NSString * _ow_str_sub_from(NSString *s, NSInteger idx) { if (!s) return @\"\"; NSInteger n = (NSInteger)[s length]; if (idx <= 0) return s; if (idx >= n) return @\"\"; return [s substringFromIndex:(NSUInteger)idx]; }")
@@ -340,8 +355,8 @@ func (g *Generator) GenerateModule(mod *analyzer.ModuleInfo, isEntry bool) *Gene
 		m.writeln("static inline void _ow_dict_set(NSMutableDictionary *d, id k, id v) { if (d != nil && k != nil && v != nil) { d[k] = v; } }")
 		m.writeln("static inline BOOL _ow_dict_has(NSDictionary *d, id k) { return (d != nil && k != nil && d[k] != nil); }")
 		m.writeln("static inline void _ow_dict_remove(NSMutableDictionary *d, id k) { if (d != nil && k != nil) { [d removeObjectForKey:k]; } }")
-		m.writeln("static inline _ow_tuple_opt_String_opt_NSError _ow_io_read_file(NSString *path) { if (!path || [path length] == 0) { NSError *e = [NSError errorWithDomain:@\"owift.io\" code:22 userInfo:@{NSLocalizedDescriptionKey: @\"empty or nil path\"}]; return (_ow_tuple_opt_String_opt_NSError){ ._0 = nil, ._1 = e }; } NSError * __autoreleasing err = nil; NSString *s = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:&err]; return (_ow_tuple_opt_String_opt_NSError){ ._0 = s, ._1 = err }; }")
-		m.writeln("static inline _ow_tuple_bool_opt_NSError _ow_io_write_file(NSString *path, NSString *text) { if (!path || [path length] == 0) { NSError *e = [NSError errorWithDomain:@\"owift.io\" code:22 userInfo:@{NSLocalizedDescriptionKey: @\"empty or nil path\"}]; return (_ow_tuple_bool_opt_NSError){ ._0 = NO, ._1 = e }; } NSError * __autoreleasing err = nil; BOOL ok = [(text ?: @\"\") writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:&err]; return (_ow_tuple_bool_opt_NSError){ ._0 = ok, ._1 = err }; }")
+		m.writeln("static inline _ow_tuple_opt_String_opt_NSError _ow_io_read_file(NSString *path) { _ow_rt_check(\"readFile\"); if (!path || [path length] == 0) { NSError *e = [NSError errorWithDomain:@\"owift.io\" code:22 userInfo:@{NSLocalizedDescriptionKey: @\"empty or nil path\"}]; return (_ow_tuple_opt_String_opt_NSError){ ._0 = nil, ._1 = e }; } NSError * __autoreleasing err = nil; NSString *s = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:&err]; return (_ow_tuple_opt_String_opt_NSError){ ._0 = s, ._1 = err }; }")
+		m.writeln("static inline _ow_tuple_bool_opt_NSError _ow_io_write_file(NSString *path, NSString *text) { _ow_rt_check(\"writeFile\"); if (!path || [path length] == 0) { NSError *e = [NSError errorWithDomain:@\"owift.io\" code:22 userInfo:@{NSLocalizedDescriptionKey: @\"empty or nil path\"}]; return (_ow_tuple_bool_opt_NSError){ ._0 = NO, ._1 = e }; } NSError * __autoreleasing err = nil; BOOL ok = [(text ?: @\"\") writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:&err]; return (_ow_tuple_bool_opt_NSError){ ._0 = ok, ._1 = err }; }")
 		m.writeln("static inline BOOL _ow_io_file_exists(NSString *path) { return (path != nil && [path length] > 0 && [[NSFileManager defaultManager] fileExistsAtPath:path]); }")
 		m.writeln("")
 	}
@@ -1172,6 +1187,10 @@ func (g *Generator) inferExprType(mod *analyzer.ModuleInfo, expr ast.Expr, local
 		return &ast.NamedType{Name: "bool"}
 	case *ast.StringLit, *ast.InterpStringExpr:
 		return &ast.NamedType{Name: "String"}
+	case *ast.ByteStringLit:
+		return &ast.NamedType{Name: "@cStr"}
+	case *ast.BitcastExpr:
+		return e.Type
 	case *ast.CastExpr:
 		return e.Type
 	case *ast.UnaryExpr:
@@ -1664,6 +1683,8 @@ func (g *Generator) inferExprCType(mod *analyzer.ModuleInfo, expr ast.Expr, loca
 		return "BOOL"
 	case *ast.StringLit, *ast.InterpStringExpr:
 		return "NSString *"
+	case *ast.ByteStringLit:
+		return "const char *"
 	case *ast.ArrayLit:
 		return "NSArray *"
 	case *ast.DictLit:

@@ -22,6 +22,40 @@ func (g *Generator) emitBlockStmts(w *lineWriter, mod *analyzer.ModuleInfo, blk 
 func (g *Generator) emitStmt(w *lineWriter, mod *analyzer.ModuleInfo, stmt ast.Stmt, indent string, localTypes map[string]ast.TypeExpr) {
 	switch s := stmt.(type) {
 	case *ast.VarDecl:
+		if s.ElseErrBody != nil {
+			tmpRes := fmt.Sprintf("_ow_res_%d", g.deferCounter)
+			g.deferCounter++
+			initT := g.inferExprType(mod, s.Init, localTypes)
+			var valType ast.TypeExpr = s.Type
+			var errType ast.TypeExpr = &ast.NamedType{Name: "NSError"}
+			if valType == nil {
+				if tt, ok := initT.(*ast.TupleType); ok && len(tt.Elems) >= 2 {
+					valType = tt.Elems[0]
+					if opt, isOpt := valType.(*ast.OptionalType); isOpt && !g.isValueType(mod, opt.Inner) {
+						valType = opt.Inner
+					}
+					errType = tt.Elems[1]
+					if opt, isOpt := errType.(*ast.OptionalType); isOpt {
+						errType = opt.Inner
+					}
+				}
+			}
+			localTypes[s.Name] = valType
+			errTypes := cloneLocalTypes(localTypes)
+			errTypes[s.ElseErrName] = errType
+			w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s__auto_type %s = %s;", indent, tmpRes, g.emitExpr(mod, s.Init, localTypes)))
+			w.writeln(fmt.Sprintf("%sif (%s._1 != nil) {", indent, tmpRes))
+			w.writeln(fmt.Sprintf("%s    %s = %s._1;", indent, g.cDecl(mod, errType, SafeLocalIdent(s.ElseErrName)), tmpRes))
+			g.emitBlockStmts(w, mod, s.ElseErrBody, indent+"    ", errTypes)
+			w.writeln(indent + "}")
+			name := SafeLocalIdent(s.Name)
+			valDecl := g.cDecl(mod, valType, name)
+			if !s.IsLet && g.blockVars != nil && g.blockVars[s.Name] {
+				valDecl = "__block " + valDecl
+			}
+			w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s%s = %s._0;", indent, valDecl, tmpRes))
+			return
+		}
 		if tryExpr, isTry := s.Init.(*ast.TryExpr); isTry {
 			tmpName := fmt.Sprintf("_ow_try_%d", g.deferCounter)
 			g.deferCounter++

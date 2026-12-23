@@ -14,6 +14,7 @@ const (
 	INT
 	FLOAT
 	STRING       // plain string literal without interpolation
+	BYTE_STRING  // b"..." static ROM C string (@cStr)
 	STRING_START // opening segment before first ${
 	STRING_PART  // middle segment between } and next ${
 	STRING_END   // closing segment after last }
@@ -70,6 +71,7 @@ const (
 	AT_CFN   // @cFn
 	AT_SEL       // @sel
 	AT_AVAILABLE // @available
+	AT_EFFECT    // @effect
 
 	// Hard keywords (36)
 	FUNC
@@ -122,6 +124,7 @@ var kindNames = map[Kind]string{
 	INT:          "INT",
 	FLOAT:        "FLOAT",
 	STRING:       "STRING",
+	BYTE_STRING:  "BYTE_STRING",
 	STRING_START: "STRING_START",
 	STRING_PART:  "STRING_PART",
 	STRING_END:   "STRING_END",
@@ -173,6 +176,7 @@ var kindNames = map[Kind]string{
 	AT_CFN:       "@cFn",
 	AT_SEL:       "@sel",
 	AT_AVAILABLE: "@available",
+	AT_EFFECT:    "@effect",
 	FUNC:         "func",
 	LET:          "let",
 	VAR:          "var",
@@ -277,6 +281,7 @@ var atKeywords = map[string]Kind{
 	"cFn":   AT_CFN,
 	"sel":       AT_SEL,
 	"available": AT_AVAILABLE,
+	"effect":    AT_EFFECT,
 }
 
 var softTypeNames = map[string]string{

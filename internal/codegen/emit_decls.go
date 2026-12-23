@@ -300,6 +300,9 @@ func (g *Generator) emitImplDecl(m *lineWriter, mod *analyzer.ModuleInfo, d ast.
 		g.curRetCType = g.cType(mod, n.ReturnType)
 		g.curRetType = n.ReturnType
 		m.writelnMapped(n.Pos, diagnostic.OriginInternalBug, g.funcSignature(mod, n, isStatic)+" {")
+		if n.NoARC {
+			m.writeln("    OWIFT_NOARC_ENTER();")
+		}
 		localTypes := make(map[string]ast.TypeExpr)
 		g.inoutVars = make(map[string]bool)
 		for _, p := range n.Params {
