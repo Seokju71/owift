@@ -15,10 +15,10 @@ func TestCodegenManglingTupleInterpDeferBitwiseAndSourceMap(t *testing.T) {
 import audio.dsp as dsp
 
 protocol Renderable* {
-    func render*(frames: i32) -> void;
+    fn render*(frames: i32) -> void;
 }
 
-func load_pair*(a: i64, b: ui64) -> (String?, NSError?) {
+fn load_pair*(a: i64, b: ui64) -> (String?, NSError?) {
     let masked = (a shl 2) bitand 0xFF;
     let msg = "a=${a}, b=${b}";
     defer {
@@ -115,15 +115,15 @@ class Node* : NSObject {
     var val: i64;
 }
 
-func apply*(fn: (i64) -> i64, x: i64) -> i64 {
-    return fn(x);
+fn apply*(cb: (i64) -> i64, x: i64) -> i64 {
+    return cb(x);
 }
 
-func sort_mut*(var arr: [i64]) -> void {
+fn sort_mut*(var arr: [i64]) -> void {
     arr[0] = 99;
 }
 
-func demo*() -> void {
+fn demo*() -> void {
     var nums: [i64] = [3, 1, 2];
     nums.append(4);
     nums[0] = nums[1] + 5;
@@ -155,7 +155,7 @@ func demo*() -> void {
 	unit := gen.GenerateModule(mod, false)
 
 	checks := []string{
-		"int64_t (^fn)(int64_t)",
+		"int64_t (^cb)(int64_t)",
 		"void _ow_col_sort_mut(NSMutableArray * arr)",
 		"NSMutableArray * nums = [(@[@(3), @(1), @(2)]) mutableCopy];",
 		"[nums addObject:_ow_v];",
@@ -184,20 +184,20 @@ func TestCodegenFloat32ContextualLiteralInference(t *testing.T) {
 object FilterState {
     var a0: f32;
     var b1: f32;
-    func step(x: f32) -> f32 {
+    fn step(x: f32) -> f32 {
         return self.a0 * x + 0.125;
     }
 }
 
-func calc(c: f32) -> f32 {
+fn calc(c: f32) -> f32 {
     return 1.0 - c;
 }
 
-func pair() -> (f32, f64) {
+fn pair() -> (f32, f64) {
     return (0.25, 0.25);
 }
 
-func main() -> void {
+fn main() -> void {
     let b1: f32 = calc(0.1);
     let a0: f32 = 1.0 - b1;
     var z: f32 = -0.5;
@@ -250,26 +250,26 @@ func TestCodegenInoutPointerAndForwarding(t *testing.T) {
 object FilterState {
     var a0: f32;
     var z1: f32;
-    mutating func reset() -> void {
+    mutating fn reset() -> void {
         self.z1 = 0.0;
     }
 }
 
-@noarc func bump(acc: inout f32, delta: f32) -> void {
+@noarc fn bump(acc: inout f32, delta: f32) -> void {
     acc += delta;
 }
 
-@noarc func step(state: inout FilterState, x: f32) -> f32 {
+@noarc fn step(state: inout FilterState, x: f32) -> f32 {
     state.z1 = state.a0 * x;
     return state.z1;
 }
 
-@noarc func process(state: inout FilterState, x: f32) -> f32 {
+@noarc fn process(state: inout FilterState, x: f32) -> f32 {
     state.reset();
     return step(&state, x);
 }
 
-func main() -> void {
+fn main() -> void {
     var st = FilterState(a0: 0.5, z1: 0.0);
     var acc: f32 = 1.0;
     bump(&acc, 0.25);
@@ -314,7 +314,7 @@ object FilterState* {
     var z1: f32;
 }
 
-@noarc func process_block*(state: inout FilterState, var buf: @cSlice<f32>) -> void {
+@noarc fn process_block*(state: inout FilterState, var buf: @cSlice<f32>) -> void {
     for i in 0..<buf.count {
         let x: f32 = buf[i];
         buf[i] = x * state.a0 + 0.25;
@@ -322,7 +322,7 @@ object FilterState* {
     }
 }
 
-@noarc func make_view*(raw: @cPtr, n: i64) -> @cSlice<f32> {
+@noarc fn make_view*(raw: @cPtr, n: i64) -> @cSlice<f32> {
     return @cSlice<f32>(ptr: raw, count: n);
 }
 `
@@ -359,9 +359,9 @@ object FilterState* {
 
 func TestCodegenTypedCPtrExternAndIndexing(t *testing.T) {
 	src := `
-extern "C" func vdsp_scale(buf: @cPtr<f32>, n: i64, gain: f32) -> void;
+extern "C" fn vdsp_scale(buf: @cPtr<f32>, n: i64, gain: f32) -> void;
 
-@noarc func scale_raw*(var p: @cPtr<f32>, n: i64) -> @cSlice<f32> {
+@noarc fn scale_raw*(var p: @cPtr<f32>, n: i64) -> @cSlice<f32> {
     vdsp_scale(p, n, 0.5);
     let first: f32 = p[0];
     p[0] = first + 0.25;
@@ -400,11 +400,11 @@ extern "C" func vdsp_scale(buf: @cPtr<f32>, n: i64, gain: f32) -> void;
 
 func TestCodegenSwiftStyleIntLiteralInFloatContext(t *testing.T) {
 	src := `
-func half(x: f64) -> f64 {
+fn half(x: f64) -> f64 {
     return x / 2;
 }
 
-func main() -> void {
+fn main() -> void {
     let b: f64 = 4 / 3;
     let c: f32 = 4 / 3;
     let i = 4 / 3;
@@ -442,11 +442,11 @@ func main() -> void {
 
 func TestCodegenMultipleDiscardBindings(t *testing.T) {
 	src := `
-func sideEffect(x: i64) -> i64 {
+fn sideEffect(x: i64) -> i64 {
     return x + 1;
 }
 
-func main() -> void {
+fn main() -> void {
     let _ = sideEffect(1);
     let _ = sideEffect(2);
     let _ = "ignored";
@@ -481,11 +481,11 @@ func main() -> void {
 
 func TestCodegenTryErrorPropagation(t *testing.T) {
 	src := `
-func loadText(path: String) -> (String?, NSError?) {
+fn loadText(path: String) -> (String?, NSError?) {
     return readFile(path);
 }
 
-func loadDouble(path: String) -> (String?, NSError?) {
+fn loadDouble(path: String) -> (String?, NSError?) {
     let a = try loadText(path);
     let b = try readFile(path);
     let _ = try writeFile(path, a);
@@ -521,7 +521,7 @@ func loadDouble(path: String) -> (String?, NSError?) {
 
 func TestCodegenOptionalCPtr(t *testing.T) {
 	src := `
-@noarc func readFirst(opt: @cPtr<f32>?) -> f32 {
+@noarc fn readFirst(opt: @cPtr<f32>?) -> f32 {
     if let p = opt {
         let a = p[0];
         let b = *p;
@@ -560,7 +560,7 @@ func TestCodegenOptionalCPtr(t *testing.T) {
 
 func TestCodegenArrayHigherOrder(t *testing.T) {
 	src := `
-func main() -> i64 {
+fn main() -> i64 {
     let nums = [1, 2, 3, 4];
     let doubled = nums.map((x: i64) -> i64 { return x * 2; });
     let evens = doubled.filter((x: i64) -> bool { return x > 4; });

@@ -1,6 +1,6 @@
 import audio.dsp as dsp
 
-func main() -> void {
+fn main() -> void {
     let b1: f32 = dsp.calc_coeff(0.1 as f32);
     let a0: f32 = 1.0 as f32 - b1;
     var z1: f32 = 0.0 as f32;

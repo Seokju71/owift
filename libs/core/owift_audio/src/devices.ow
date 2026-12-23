@@ -1,6 +1,6 @@
 // owift_audio.devices — CoreAudio input/output device enumeration (macOS 10.9+)
 
-func _list_devices(wantOutput: bool) -> [String] {
+fn _list_devices(wantOutput: bool) -> [String] {
     var out: [String] = [];
     @objc {
         NSMutableArray<NSString *> *names = [NSMutableArray array];
@@ -47,10 +47,10 @@ func _list_devices(wantOutput: bool) -> [String] {
     return out;
 }
 
-func list_output_devices*() -> [String] {
+fn list_output_devices*() -> [String] {
     return _list_devices(true);
 }
 
-func list_input_devices*() -> [String] {
+fn list_input_devices*() -> [String] {
     return _list_devices(false);
 }

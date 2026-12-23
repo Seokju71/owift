@@ -39,14 +39,14 @@ enum Shape* {
     case rect(f64, f64);
 }
 
-func divide*(a: i64, b: i64) -> Result {
+fn divide*(a: i64, b: i64) -> Result {
     if b == 0 {
         return Result.err("division by zero");
     }
     return Result.ok(a / b);
 }
 
-@noarc func shapeArea*(s: Shape) -> f64 {
+@noarc fn shapeArea*(s: Shape) -> f64 {
     switch s {
     case .point:
         return 0.0;
@@ -58,7 +58,7 @@ func divide*(a: i64, b: i64) -> Result {
 }
 `
 	mainOw := `import types
-func main() -> void {
+fn main() -> void {
     let r = types.divide(10, 2);
     switch r {
     case .ok(let v):
@@ -70,7 +70,7 @@ func main() -> void {
 `
 	testOw := `import types
 
-func test_arc_tagged_enum_result() -> void {
+fn test_arc_tagged_enum_result() -> void {
     let r1 = types.divide(84, 2);
     var out1: i64 = -1;
     switch r1 {
@@ -92,7 +92,7 @@ func test_arc_tagged_enum_result() -> void {
     assertEq(errMsg, "division by zero");
 }
 
-func test_pod_tagged_enum_shape_noarc() -> void {
+fn test_pod_tagged_enum_shape_noarc() -> void {
     let p = types.Shape.point;
     let c = types.Shape.circle(2.0);
     let r = types.Shape.rect(3.0, 4.0);

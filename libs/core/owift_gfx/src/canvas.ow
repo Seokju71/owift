@@ -73,12 +73,12 @@ object Rect* {
     }
 }
 
-extern "C" func _ow_cg_create_bitmap(width: i32, height: i32) -> @cPtr;
-extern "C" func _ow_cg_fill_rect(ctx: @cPtr, x: f64, y: f64, w: f64, h: f64, r: f64, g: f64, b: f64, a: f64) -> void;
-extern "C" func _ow_cg_stroke_rect(ctx: @cPtr, x: f64, y: f64, w: f64, h: f64, lw: f64, r: f64, g: f64, b: f64, a: f64) -> void;
-extern "C" func _ow_cg_save_png(ctx: @cPtr, cpath: @cStr) -> i32;
+extern "C" fn _ow_cg_create_bitmap(width: i32, height: i32) -> @cPtr;
+extern "C" fn _ow_cg_fill_rect(ctx: @cPtr, x: f64, y: f64, w: f64, h: f64, r: f64, g: f64, b: f64, a: f64) -> void;
+extern "C" fn _ow_cg_stroke_rect(ctx: @cPtr, x: f64, y: f64, w: f64, h: f64, lw: f64, r: f64, g: f64, b: f64, a: f64) -> void;
+extern "C" fn _ow_cg_save_png(ctx: @cPtr, cpath: @cStr) -> i32;
 
-func _gfx_err(code: i32, msg: String) -> NSError {
+fn _gfx_err(code: i32, msg: String) -> NSError {
     var outErr: NSError? = nil;
     @objc { outErr = _ow_gfx_err(code, msg); }
     return outErr!;
@@ -93,19 +93,19 @@ class Bitmap* : NSObject {
         self.close();
     }
 
-    func width*() -> i32 {
+    fn width*() -> i32 {
         return self._width;
     }
 
-    func height*() -> i32 {
+    fn height*() -> i32 {
         return self._height;
     }
 
-    func fill_all*(r: f64, g: f64, b: f64, a: f64) -> void {
+    fn fill_all*(r: f64, g: f64, b: f64, a: f64) -> void {
         self.fill_rect(0.0, 0.0, self._width as f64, self._height as f64, r, g, b, a);
     }
 
-    func fill_rect*(x: f64, y: f64, w: f64, h: f64, r: f64, g: f64, b: f64, a: f64) -> void {
+    fn fill_rect*(x: f64, y: f64, w: f64, h: f64, r: f64, g: f64, b: f64, a: f64) -> void {
         if let hnd = self._handle {
             if let ctx = hnd.raw() {
                 _ow_cg_fill_rect(ctx, x, y, w, h, r, g, b, a);
@@ -113,7 +113,7 @@ class Bitmap* : NSObject {
         }
     }
 
-    func stroke_rect*(x: f64, y: f64, w: f64, h: f64, lineWidth: f64, r: f64, g: f64, b: f64, a: f64) -> void {
+    fn stroke_rect*(x: f64, y: f64, w: f64, h: f64, lineWidth: f64, r: f64, g: f64, b: f64, a: f64) -> void {
         if let hnd = self._handle {
             if let ctx = hnd.raw() {
                 _ow_cg_stroke_rect(ctx, x, y, w, h, lineWidth, r, g, b, a);
@@ -121,7 +121,7 @@ class Bitmap* : NSObject {
         }
     }
 
-    func save_png*(path: String) -> (bool, NSError?) {
+    fn save_png*(path: String) -> (bool, NSError?) {
         if let hnd = self._handle {
             if let ctx = hnd.raw() {
                 let rc = _ow_cg_save_png(ctx, path.UTF8String());
@@ -134,7 +134,7 @@ class Bitmap* : NSObject {
         return (false, _gfx_err(-1, "Bitmap is closed"));
     }
 
-    func close*() -> void {
+    fn close*() -> void {
         if let hnd = self._handle {
             hnd.dispose();
             self._handle = nil;
@@ -142,7 +142,7 @@ class Bitmap* : NSObject {
     }
 }
 
-func bitmap*(width: i32, height: i32) -> Bitmap? {
+fn bitmap*(width: i32, height: i32) -> Bitmap? {
     if width <= 0 || height <= 0 {
         return nil;
     }

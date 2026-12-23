@@ -49,12 +49,12 @@ func TestAnalyzerNegativeRules(t *testing.T) {
 import audio.dsp as dsp
 import video.dsp as dsp
 
-func add*(a: i32) -> i32 { return a; }
-func add(a: i32) -> i32 { return a; }
+fn add*(a: i32) -> i32 { return a; }
+fn add(a: i32) -> i32 { return a; }
 
 object BadPOD {
     var title: String;
-    func speak() -> String {
+    fn speak() -> String {
         let s = "hello";
         print(s);
         return s;
@@ -62,14 +62,14 @@ object BadPOD {
 }
 
 protocol Renderable {
-    func render() -> void;
+    fn render() -> void;
 }
 
 class Incomplete : NSObject, Renderable {
-    override func nonexistent() -> void { return; }
+    override fn nonexistent() -> void { return; }
 }
 
-@noarc func bad_dsp() -> void {
+@noarc fn bad_dsp() -> void {
     let dsp = 1;
     let s: String = "nope";
     defer {
@@ -116,7 +116,7 @@ class Incomplete : NSObject, Renderable {
 
 func TestAnalyzerGuardStmt(t *testing.T) {
 	okSrc := `
-func unwrapInt(x: i64?) -> i64 {
+fn unwrapInt(x: i64?) -> i64 {
     guard let v = x else {
         return -1;
     }
@@ -126,14 +126,14 @@ func unwrapInt(x: i64?) -> i64 {
     return v;
 }
 
-func unwrapStr(s: String?) -> String {
+fn unwrapStr(s: String?) -> String {
     guard let text = s else {
         return "empty";
     }
     return text;
 }
 
-func loopGuard(items: [i64?]) -> i64 {
+fn loopGuard(items: [i64?]) -> i64 {
     var sum: i64 = 0;
     for item in items {
         guard let n = item else {
@@ -158,27 +158,27 @@ func loopGuard(items: [i64?]) -> i64 {
 	}
 
 	badSrc := `
-func badFallthrough(x: i64?) -> i64 {
+fn badFallthrough(x: i64?) -> i64 {
     guard let v = x else {
         let _ = 1;
     }
     return v;
 }
 
-func badCond(x: i64) -> void {
+fn badCond(x: i64) -> void {
     guard x else {
         return;
     }
 }
 
-func badNonOptional(x: i64) -> i64 {
+fn badNonOptional(x: i64) -> i64 {
     guard let v = x else {
         return 0;
     }
     return v;
 }
 
-func badUseInElse(x: i64?) -> i64 {
+fn badUseInElse(x: i64?) -> i64 {
     guard let inner = x else {
         return inner;
     }
@@ -210,14 +210,14 @@ func TestAnalyzerModuleVisibilityAndCycle(t *testing.T) {
 	bag := diagnostic.NewBag()
 	fA := parser.Parse("src/a.ow", `
 import b
-func use_b*() -> i32 {
+fn use_b*() -> i32 {
     let x = b.secret();
     return x;
 }
 `, bag)
 	fB := parser.Parse("src/b.ow", `
 import a
-func secret() -> i32 { return 1; }
+fn secret() -> i32 { return 1; }
 `, bag)
 	if bag.HasErrors() {
 		t.Fatalf("unexpected parse errors: %v", bag.Err())
@@ -235,17 +235,17 @@ func secret() -> i32 { return 1; }
 
 func TestAnalyzerCollectionImmutabilityAndVarParam(t *testing.T) {
 	src := `
-func mutate_ok*(var arr: [i64]) -> void {
+fn mutate_ok*(var arr: [i64]) -> void {
     arr[0] = 10;
     arr.append(20);
 }
 
-func mutate_bad*(arr: [i64]) -> void {
+fn mutate_bad*(arr: [i64]) -> void {
     arr[0] = 10;
     arr.append(20);
 }
 
-func caller*() -> void {
+fn caller*() -> void {
     let ro: [i64] = [1, 2, 3];
     ro[0] = 9;
     mutate_ok(ro);
@@ -282,13 +282,13 @@ func TestAnalyzerMutatingObjectMethodOnLet(t *testing.T) {
 object Vec2* {
     var x: f64;
     var y: f64;
-    mutating func translate*(dx: f64, dy: f64) -> void {
+    mutating fn translate*(dx: f64, dy: f64) -> void {
         self.x += dx;
         self.y += dy;
     }
 }
 
-func test*() -> void {
+fn test*() -> void {
     let ro: Vec2 = Vec2(x: 1.0, y: 2.0);
     ro.translate(3.0, 4.0);
     var rw: Vec2 = Vec2(x: 1.0, y: 2.0);
@@ -317,16 +317,16 @@ object FilterState {
     var z1: f32;
 }
 
-@noarc func inner(s: inout FilterState, x: f32) -> f32 {
+@noarc fn inner(s: inout FilterState, x: f32) -> f32 {
     s.z1 = x;
     return s.z1;
 }
 
-@noarc func outer(s: inout FilterState, x: f32) -> f32 {
+@noarc fn outer(s: inout FilterState, x: f32) -> f32 {
     return inner(&s, x);
 }
 
-func main() -> void {
+fn main() -> void {
     var st = FilterState(z1: 0.0);
     let _ = outer(&st, 1.0);
 }
@@ -347,15 +347,15 @@ object FilterState {
     var z1: f32;
 }
 
-func takeInout(s: inout FilterState) -> void {
+fn takeInout(s: inout FilterState) -> void {
     let cb = () -> void {
         s.z1 = 1.0;
     };
 }
 
-func takeVal(x: f32) -> void {}
+fn takeVal(x: f32) -> void {}
 
-func main() -> void {
+fn main() -> void {
     let ro = FilterState(z1: 0.0);
     var rw = FilterState(z1: 0.0);
     var v: f32 = 1.0;
@@ -389,14 +389,14 @@ object FilterState {
     var z1: f32;
 }
 
-@noarc func process_block(state: inout FilterState, var buf: @cSlice<f32>) -> void {
+@noarc fn process_block(state: inout FilterState, var buf: @cSlice<f32>) -> void {
     for i in 0..<buf.count {
         buf[i] = buf[i] * 0.5 + state.z1;
         state.z1 = buf[i];
     }
 }
 
-@noarc func wrap(raw: @cPtr, n: i64) -> @cSlice<f32> {
+@noarc fn wrap(raw: @cPtr, n: i64) -> @cSlice<f32> {
     return @cSlice<f32>(ptr: raw, count: n);
 }
 `
@@ -411,9 +411,9 @@ object FilterState {
 	}
 
 	badSrc := `
-func badArc(buf: @cSlice<String>) -> void {}
+fn badArc(buf: @cSlice<String>) -> void {}
 
-func badCapture(buf: @cSlice<f32>) -> void {
+fn badCapture(buf: @cSlice<f32>) -> void {
     buf[0] = 1.0;
     let cb = () -> void {
         let _ = buf.count;
@@ -440,9 +440,9 @@ func badCapture(buf: @cSlice<f32>) -> void {
 
 func TestAnalyzerTypedCPtrSafetyRules(t *testing.T) {
 	okSrc := `
-extern "C" func c_fill(buf: @cPtr<f32>, n: i64, val: f32) -> void;
+extern "C" fn c_fill(buf: @cPtr<f32>, n: i64, val: f32) -> void;
 
-@noarc func fill_and_wrap(var p: @cPtr<f32>, n: i64) -> @cSlice<f32> {
+@noarc fn fill_and_wrap(var p: @cPtr<f32>, n: i64) -> @cSlice<f32> {
     c_fill(p, n, 0.5);
     p[0] = 1.0;
     return @cSlice<f32>(ptr: p, count: n);
@@ -459,7 +459,7 @@ extern "C" func c_fill(buf: @cPtr<f32>, n: i64, val: f32) -> void;
 	}
 
 	badSrc := `
-func badArcPtr(p: @cPtr<String>) -> void {}
+fn badArcPtr(p: @cPtr<String>) -> void {}
 `
 	badBag := diagnostic.NewBag()
 	badFile := parser.Parse("cptr_bad.ow", badSrc, badBag)
@@ -481,7 +481,7 @@ class Animal {
 }
 
 class Dog : Animal {
-    func bark() -> String {
+    fn bark() -> String {
         return "woof";
     }
 }
@@ -489,23 +489,23 @@ class Dog : Animal {
 object Point {
     var x: f32;
     var y: f32;
-    func sum() -> f32 {
+    fn sum() -> f32 {
         return self.x + self.y;
     }
 }
 
-func add(a: i32, b: i32) -> i32 {
+fn add(a: i32, b: i32) -> i32 {
     return a + b;
 }
 
-func maybeVal(flag: bool) -> i64? {
+fn maybeVal(flag: bool) -> i64? {
     if flag {
         return 42;
     }
     return nil;
 }
 
-func main() -> void {
+fn main() -> void {
     let f: f32 = 4 / 3;
     let d: f64 = 4 / 3;
     let i: i32 = 10;
@@ -540,23 +540,23 @@ func main() -> void {
 
 	// 2. Invalid code covering all 5 Phase 1 rules
 	badSrc := `
-func add(a: i32, b: i32) -> i32 {
+fn add(a: i32, b: i32) -> i32 {
     return a + b;
 }
 
-func voidFn() -> void {
+fn voidFn() -> void {
     return 123;
 }
 
-func missingRetVal() -> i64 {
+fn missingRetVal() -> i64 {
     return;
 }
 
-func wrongRetType() -> i64 {
+fn wrongRetType() -> i64 {
     return "oops";
 }
 
-func testAll() -> void {
+fn testAll() -> void {
     // Rule 1: var/let init and assignment type mismatch
     let badInit: i32 = "hello";
     var num: f32 = 1.0;
@@ -624,7 +624,7 @@ func testAll() -> void {
 func TestAnalyzerPhase2Checks(t *testing.T) {
 	// 1. Valid Phase 2 code (all-branch returns, valid ops, valid identifiers)
 	okSrc := `
-func branchRet(x: i64) -> i64 {
+fn branchRet(x: i64) -> i64 {
     if x > 0 {
         return x;
     } else if x < 0 {
@@ -634,7 +634,7 @@ func branchRet(x: i64) -> i64 {
     }
 }
 
-func main() -> void {
+fn main() -> void {
     let a: i64 = 10;
     let b: i64 = 3;
     let c = (a bitand b) bitor (a xor b);
@@ -661,18 +661,18 @@ func main() -> void {
 
 	// 2. Invalid Phase 2 code covering rules ⑥, ⑦, ⑧
 	badSrc := `
-func noRet() -> i64 {
+fn noRet() -> i64 {
     let x = 1;
     let _ = x;
 }
 
-func partialRet(flag: bool) -> i64 {
+fn partialRet(flag: bool) -> i64 {
     if flag {
         return 1;
     }
 }
 
-func testPhase2() -> void {
+fn testPhase2() -> void {
     // Rule 6: unary and binary operator type checks
     let f1: f32 = 1.0;
     let f2: f32 = 2.0;
@@ -745,7 +745,7 @@ enum Mode {
     case stopped;
 }
 
-func describe(m: Mode) -> String {
+fn describe(m: Mode) -> String {
     switch m {
         case .idle:
             return "idle";
@@ -756,7 +756,7 @@ func describe(m: Mode) -> String {
     }
 }
 
-func main() -> void {
+fn main() -> void {
     let m: Mode = .idle;
     let s = describe(m);
     let n: i64 = 2;
@@ -791,7 +791,7 @@ enum Mode {
     case stopped;
 }
 
-func testBad(m: Mode, n: i64) -> void {
+fn testBad(m: Mode, n: i64) -> void {
     // Missing .stopped without default
     switch m {
         case .idle:
@@ -852,15 +852,15 @@ func TestAnalyzerCollectionMutationTypeCheck(t *testing.T) {
 	src := `
 class Canvas {
     var dirty: bool = false;
-    func clear() -> void {
+    fn clear() -> void {
         self.dirty = true;
     }
-    func append(x: i64) -> void {
+    fn append(x: i64) -> void {
         self.dirty = x > 0;
     }
 }
 
-func main() -> void {
+fn main() -> void {
     let c = Canvas();
     c.clear();
     c.append(1);
@@ -877,7 +877,7 @@ func main() -> void {
 	}
 
 	badSrc := `
-func main() -> void {
+fn main() -> void {
     let arr = [1, 2, 3];
     arr.append(4);
     let dict = Dict<String, i64>{"a": 1};
@@ -920,7 +920,7 @@ func TestAnalyzerOverrideInheritedProtocol(t *testing.T) {
 
 	src := `
 class MyDelegate: NSObject, ChildFieldProto {
-    override func controlTextDidChange(note: NSObject) -> void {
+    override fn controlTextDidChange(note: NSObject) -> void {
         let _ = note;
     }
 }
@@ -938,14 +938,14 @@ class MyDelegate: NSObject, ChildFieldProto {
 
 func TestAnalyzerSelfPackageImport(t *testing.T) {
 	compatSrc := `
-func helper*() -> i64 {
+fn helper*() -> i64 {
     return 42;
 }
 `
 	appSrc := `
 import my_pkg.compat as compat
 
-func main() -> i64 {
+fn main() -> i64 {
     return compat.helper();
 }
 `
@@ -975,20 +975,20 @@ func main() -> i64 {
 
 func TestAnalyzerTryAndOptionalCPtr(t *testing.T) {
 	badSrc := `
-func plain() -> i64 {
+fn plain() -> i64 {
     return 1;
 }
 
-func badTryContext(path: String) -> void {
+fn badTryContext(path: String) -> void {
     let _ = try readFile(path);
 }
 
-func badTryOperand(path: String) -> (String?, NSError?) {
+fn badTryOperand(path: String) -> (String?, NSError?) {
     let _ = try plain();
     return (nil, nil);
 }
 
-@noarc func badOptDeref(opt: @cPtr<f32>?) -> f32 {
+@noarc fn badOptDeref(opt: @cPtr<f32>?) -> f32 {
     return *opt;
 }
 `
@@ -1012,15 +1012,15 @@ func badTryOperand(path: String) -> (String?, NSError?) {
 
 func TestAnalyzerSetReturnTryAndNarrowing(t *testing.T) {
 	src := `
-func inner(x: i64) -> (i64?, NSError?) {
+fn inner(x: i64) -> (i64?, NSError?) {
     return (x, nil);
 }
 
-func forward(x: i64) -> (i64?, NSError?) {
+fn forward(x: i64) -> (i64?, NSError?) {
     return try inner(x);
 }
 
-func main() -> void {
+fn main() -> void {
     var s: Set<String> = Set<String>();
     s.insert("a");
     let _ = s.contains("a");
@@ -1054,26 +1054,26 @@ func main() -> void {
 func TestPortedErrorTaintAndExternEffect(t *testing.T) {
 	src := `
 @effect(none)
-extern "C" func tanhf(x: f32) -> f32;
+extern "C" fn tanhf(x: f32) -> f32;
 
 @effect(alloc)
-extern "C" func malloc(n: usize) -> @cPtr;
+extern "C" fn malloc(n: usize) -> @cPtr;
 
 @effect(io)
-extern "C" func puts(s: @cStr) -> i32;
+extern "C" fn puts(s: @cStr) -> i32;
 
-@noarc func bad_dsp*(x: f32) -> f32 {
+@noarc fn bad_dsp*(x: f32) -> f32 {
     let _p = malloc(16);
     let _r = puts(b"hi");
     return tanhf(x);
 }
 
-func bad_unwrap*() -> String {
+fn bad_unwrap*() -> String {
     let (text, err) = readFile("a.txt");
     return text!;
 }
 
-func good_guard*() -> String {
+fn good_guard*() -> String {
     let (text, err) = readFile("a.txt");
     if err != nil {
         return "";

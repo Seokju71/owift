@@ -6,13 +6,13 @@ class VStack* : NSObject {
     var cursorY: f64 = 0.0;
     var spacing: f64 = 8.0;
 
-    func nextY*(height: f64) -> f64 {
+    fn nextY*(height: f64) -> f64 {
         let y = self.cursorY - height;
         self.cursorY = y - self.spacing;
         return y;
     }
 
-    func skip*(delta: f64) -> void {
+    fn skip*(delta: f64) -> void {
         self.cursorY = self.cursorY - delta;
     }
 }
@@ -23,18 +23,18 @@ class HStack* : NSObject {
     var cursorX: f64 = 0.0;
     var spacing: f64 = 8.0;
 
-    func nextX*(width: f64) -> f64 {
+    fn nextX*(width: f64) -> f64 {
         let x = self.cursorX;
         self.cursorX = x + width + self.spacing;
         return x;
     }
 
-    func skip*(delta: f64) -> void {
+    fn skip*(delta: f64) -> void {
         self.cursorX = self.cursorX + delta;
     }
 }
 
-func vstack*(x: f64, topY: f64, width: f64, spacing: f64) -> VStack {
+fn vstack*(x: f64, topY: f64, width: f64, spacing: f64) -> VStack {
     let s = VStack();
     s.x = x;
     s.cursorY = topY;
@@ -43,7 +43,7 @@ func vstack*(x: f64, topY: f64, width: f64, spacing: f64) -> VStack {
     return s;
 }
 
-func hstack*(startX: f64, y: f64, height: f64, spacing: f64) -> HStack {
+fn hstack*(startX: f64, y: f64, height: f64, spacing: f64) -> HStack {
     let s = HStack();
     s.cursorX = startX;
     s.y = y;

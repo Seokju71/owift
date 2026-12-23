@@ -77,18 +77,18 @@
     }
 }
 
-extern "C" func _ow_sec_set_c(service: @cStr, account: @cStr, value: @cStr) -> i32;
-extern "C" func _ow_sec_get_c(service: @cStr, account: @cStr, buf: @cPtr, cap: i32) -> i32;
-extern "C" func _ow_sec_delete_c(service: @cStr, account: @cStr) -> i32;
-extern "C" func _ow_sec_random_hex_c(numBytes: i32, buf: @cPtr, cap: i32) -> i32;
+extern "C" fn _ow_sec_set_c(service: @cStr, account: @cStr, value: @cStr) -> i32;
+extern "C" fn _ow_sec_get_c(service: @cStr, account: @cStr, buf: @cPtr, cap: i32) -> i32;
+extern "C" fn _ow_sec_delete_c(service: @cStr, account: @cStr) -> i32;
+extern "C" fn _ow_sec_random_hex_c(numBytes: i32, buf: @cPtr, cap: i32) -> i32;
 
-func _make_err(code: i32, msg: String) -> NSError {
+fn _make_err(code: i32, msg: String) -> NSError {
     var outErr: NSError? = nil;
     @objc { outErr = _ow_sec_err(@"owift.sec", code, msg); }
     return outErr!;
 }
 
-func set*(service: String, account: String, value: String) -> (bool, NSError?) {
+fn set*(service: String, account: String, value: String) -> (bool, NSError?) {
     let st = _ow_sec_set_c(service.UTF8String(), account.UTF8String(), value.UTF8String());
     if st == 0 {
         return (true, nil);
@@ -96,7 +96,7 @@ func set*(service: String, account: String, value: String) -> (bool, NSError?) {
     return (false, _make_err(st, "Keychain set failed"));
 }
 
-func get*(service: String, account: String) -> (String?, NSError?) {
+fn get*(service: String, account: String) -> (String?, NSError?) {
     var buf: @cArray<i8, 4096>;
     let st = _ow_sec_get_c(service.UTF8String(), account.UTF8String(), buf.ptr, buf.count as i32);
     if st == 0 {
@@ -105,7 +105,7 @@ func get*(service: String, account: String) -> (String?, NSError?) {
     return (nil, _make_err(st, "Keychain get failed"));
 }
 
-func remove*(service: String, account: String) -> (bool, NSError?) {
+fn remove*(service: String, account: String) -> (bool, NSError?) {
     let st = _ow_sec_delete_c(service.UTF8String(), account.UTF8String());
     if st == 0 {
         return (true, nil);
@@ -113,7 +113,7 @@ func remove*(service: String, account: String) -> (bool, NSError?) {
     return (false, _make_err(st, "Keychain delete failed"));
 }
 
-func random_hex*(numBytes: i32) -> (String?, NSError?) {
+fn random_hex*(numBytes: i32) -> (String?, NSError?) {
     if numBytes <= 0 {
         return (nil, _make_err(-2, "numBytes must be positive"));
     }

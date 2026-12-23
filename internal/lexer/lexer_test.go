@@ -94,13 +94,13 @@ func TestLexerSixStateRawObjC(t *testing.T) {
 }
 
 func TestLexerExportStarAdjacency(t *testing.T) {
-	src := `func add*(a: i32) -> i32; let x = a * b;`
+	src := `fn add*(a: i32) -> i32; let x = a * b;`
 	bag := diagnostic.NewBag()
 	toks := New("star.ow", src, bag).Tokenize()
 	if bag.HasErrors() {
 		t.Fatalf("unexpected errors: %v", bag.Err())
 	}
-	// toks[0]=func, toks[1]=add, toks[2]=* (NoSpaceBefore=true)
+	// toks[0]=fn, toks[1]=add, toks[2]=* (NoSpaceBefore=true)
 	if toks[2].Kind != token.STAR || !toks[2].NoSpaceBefore {
 		t.Fatalf("expected adjacent STAR after add, got %+v", toks[2])
 	}

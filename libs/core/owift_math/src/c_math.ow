@@ -2,80 +2,80 @@
 // Safe to call directly inside @noarc real-time DSP functions.
 
 // --- Single-precision (f32) math.h ---
-extern "C" func sinf*(x: f32) -> f32;
-extern "C" func cosf*(x: f32) -> f32;
-extern "C" func tanf*(x: f32) -> f32;
-extern "C" func asinf*(x: f32) -> f32;
-extern "C" func acosf*(x: f32) -> f32;
-extern "C" func atanf*(x: f32) -> f32;
-extern "C" func atan2f*(y: f32, x: f32) -> f32;
-extern "C" func sinhf*(x: f32) -> f32;
-extern "C" func coshf*(x: f32) -> f32;
-extern "C" func tanhf*(x: f32) -> f32;
-extern "C" func expf*(x: f32) -> f32;
-extern "C" func exp2f*(x: f32) -> f32;
-extern "C" func logf*(x: f32) -> f32;
-extern "C" func log2f*(x: f32) -> f32;
-extern "C" func log10f*(x: f32) -> f32;
-extern "C" func powf*(x: f32, y: f32) -> f32;
-extern "C" func sqrtf*(x: f32) -> f32;
-extern "C" func fabsf*(x: f32) -> f32;
-extern "C" func floorf*(x: f32) -> f32;
-extern "C" func ceilf*(x: f32) -> f32;
-extern "C" func roundf*(x: f32) -> f32;
-extern "C" func fmodf*(x: f32, y: f32) -> f32;
-extern "C" func fminf*(x: f32, y: f32) -> f32;
-extern "C" func fmaxf*(x: f32, y: f32) -> f32;
+extern "C" fn sinf*(x: f32) -> f32;
+extern "C" fn cosf*(x: f32) -> f32;
+extern "C" fn tanf*(x: f32) -> f32;
+extern "C" fn asinf*(x: f32) -> f32;
+extern "C" fn acosf*(x: f32) -> f32;
+extern "C" fn atanf*(x: f32) -> f32;
+extern "C" fn atan2f*(y: f32, x: f32) -> f32;
+extern "C" fn sinhf*(x: f32) -> f32;
+extern "C" fn coshf*(x: f32) -> f32;
+extern "C" fn tanhf*(x: f32) -> f32;
+extern "C" fn expf*(x: f32) -> f32;
+extern "C" fn exp2f*(x: f32) -> f32;
+extern "C" fn logf*(x: f32) -> f32;
+extern "C" fn log2f*(x: f32) -> f32;
+extern "C" fn log10f*(x: f32) -> f32;
+extern "C" fn powf*(x: f32, y: f32) -> f32;
+extern "C" fn sqrtf*(x: f32) -> f32;
+extern "C" fn fabsf*(x: f32) -> f32;
+extern "C" fn floorf*(x: f32) -> f32;
+extern "C" fn ceilf*(x: f32) -> f32;
+extern "C" fn roundf*(x: f32) -> f32;
+extern "C" fn fmodf*(x: f32, y: f32) -> f32;
+extern "C" fn fminf*(x: f32, y: f32) -> f32;
+extern "C" fn fmaxf*(x: f32, y: f32) -> f32;
 
 // --- Double-precision (f64) math.h ---
-extern "C" func sin*(x: f64) -> f64;
-extern "C" func cos*(x: f64) -> f64;
-extern "C" func tan*(x: f64) -> f64;
-extern "C" func asin*(x: f64) -> f64;
-extern "C" func acos*(x: f64) -> f64;
-extern "C" func atan*(x: f64) -> f64;
-extern "C" func atan2*(y: f64, x: f64) -> f64;
-extern "C" func sinh*(x: f64) -> f64;
-extern "C" func cosh*(x: f64) -> f64;
-extern "C" func tanh*(x: f64) -> f64;
-extern "C" func exp*(x: f64) -> f64;
-extern "C" func exp2*(x: f64) -> f64;
-extern "C" func log*(x: f64) -> f64;
-extern "C" func log2*(x: f64) -> f64;
-extern "C" func log10*(x: f64) -> f64;
-extern "C" func pow*(x: f64, y: f64) -> f64;
-extern "C" func sqrt*(x: f64) -> f64;
-extern "C" func fabs*(x: f64) -> f64;
-extern "C" func floor*(x: f64) -> f64;
-extern "C" func ceil*(x: f64) -> f64;
-extern "C" func round*(x: f64) -> f64;
-extern "C" func fmod*(x: f64, y: f64) -> f64;
-extern "C" func fmin*(x: f64, y: f64) -> f64;
-extern "C" func fmax*(x: f64, y: f64) -> f64;
+extern "C" fn sin*(x: f64) -> f64;
+extern "C" fn cos*(x: f64) -> f64;
+extern "C" fn tan*(x: f64) -> f64;
+extern "C" fn asin*(x: f64) -> f64;
+extern "C" fn acos*(x: f64) -> f64;
+extern "C" fn atan*(x: f64) -> f64;
+extern "C" fn atan2*(y: f64, x: f64) -> f64;
+extern "C" fn sinh*(x: f64) -> f64;
+extern "C" fn cosh*(x: f64) -> f64;
+extern "C" fn tanh*(x: f64) -> f64;
+extern "C" fn exp*(x: f64) -> f64;
+extern "C" fn exp2*(x: f64) -> f64;
+extern "C" fn log*(x: f64) -> f64;
+extern "C" fn log2*(x: f64) -> f64;
+extern "C" fn log10*(x: f64) -> f64;
+extern "C" fn pow*(x: f64, y: f64) -> f64;
+extern "C" fn sqrt*(x: f64) -> f64;
+extern "C" fn fabs*(x: f64) -> f64;
+extern "C" fn floor*(x: f64) -> f64;
+extern "C" fn ceil*(x: f64) -> f64;
+extern "C" fn round*(x: f64) -> f64;
+extern "C" fn fmod*(x: f64, y: f64) -> f64;
+extern "C" fn fmin*(x: f64, y: f64) -> f64;
+extern "C" fn fmax*(x: f64, y: f64) -> f64;
 
 // --- Accelerate vDSP (f32 vector operations) ---
 // Note: vDSP functions taking `const float *` (e.g. vDSP_vsmul, vDSP_vadd, vDSP_maxmgv)
 // require const-pointer support in extern "C" declarations to avoid conflicting with
 // <Accelerate/Accelerate.h>. Non-const vDSP_vclr works directly.
-extern "C" func vDSP_vclr*(
+extern "C" fn vDSP_vclr*(
     c: @cPtr<f32>,
     ic: isize,
     n: usize
 ) -> void;
 
 // --- Inline @noarc constants & scalar helpers ---
-@noarc func pi_f32*() -> f32 {
+@noarc fn pi_f32*() -> f32 {
     return 3.14159265 as f32;
 }
 
-@noarc func pi_f64*() -> f64 {
+@noarc fn pi_f64*() -> f64 {
     return 3.141592653589793;
 }
 
-@noarc func clamp_f32*(x: f32, lo: f32, hi: f32) -> f32 {
+@noarc fn clamp_f32*(x: f32, lo: f32, hi: f32) -> f32 {
     return fminf(fmaxf(x, lo), hi);
 }
 
-@noarc func clamp_f64*(x: f64, lo: f64, hi: f64) -> f64 {
+@noarc fn clamp_f64*(x: f64, lo: f64, hi: f64) -> f64 {
     return fmin(fmax(x, lo), hi);
 }

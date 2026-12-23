@@ -489,7 +489,7 @@ func needSpaceBetween(toks []fmtTok, prevIdx, curIdx int, prev, cur fmtTok, genA
 				if kw == "class" || kw == "protocol" || kw == "enum" {
 					return true
 				}
-				if kw == "func" || kw == "let" || kw == "var" || kw == "(" || kw == "," || kw == "case" {
+				if kw == "fn" || kw == "let" || kw == "var" || kw == "(" || kw == "," || kw == "case" {
 					break
 				}
 			}
@@ -520,7 +520,7 @@ func needSpaceBetween(toks []fmtTok, prevIdx, curIdx int, prev, cur fmtTok, genA
 				if toks[k].text == "Dict" {
 					return false
 				}
-				if toks[k].text == "object" || toks[k].text == "func" {
+				if toks[k].text == "object" || toks[k].text == "fn" {
 					break
 				}
 			}
@@ -599,7 +599,7 @@ func needSpaceBetween(toks []fmtTok, prevIdx, curIdx int, prev, cur fmtTok, genA
 				if toks[k].text == "Dict" {
 					return false
 				}
-				if toks[k].text == "object" || toks[k].text == "func" {
+				if toks[k].text == "object" || toks[k].text == "fn" {
 					break
 				}
 			}

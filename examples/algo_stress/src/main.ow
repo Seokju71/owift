@@ -8,14 +8,14 @@ class Node* : NSObject {
     var next: Node?;
 }
 
-func fib*(n: i64) -> i64 {
+fn fib*(n: i64) -> i64 {
     if n <= 1 {
         return n;
     }
     return fib(n - 1) + fib(n - 2);
 }
 
-func gcd*(a: i64, b: i64) -> i64 {
+fn gcd*(a: i64, b: i64) -> i64 {
     var x: i64 = a;
     var y: i64 = b;
     while y != 0 {
@@ -26,7 +26,7 @@ func gcd*(a: i64, b: i64) -> i64 {
     return x;
 }
 
-func popcount*(n: ui64) -> i64 {
+fn popcount*(n: ui64) -> i64 {
     var x: ui64 = n;
     var c: i64 = 0;
     while x != 0 {
@@ -36,23 +36,23 @@ func popcount*(n: ui64) -> i64 {
     return c;
 }
 
-func divmod*(a: i64, b: i64) -> (i64, i64) {
+fn divmod*(a: i64, b: i64) -> (i64, i64) {
     return (a / b, a % b);
 }
 
-func apply_twice*(fn: (i64) -> i64, x: i64) -> i64 {
-    return fn(fn(x));
+fn apply_twice*(cb: (i64) -> i64, x: i64) -> i64 {
+    return cb(cb(x));
 }
 
-func map_sum*(arr: [i64], fn: (i64) -> i64) -> i64 {
+fn map_sum*(arr: [i64], cb: (i64) -> i64) -> i64 {
     var total: i64 = 0;
     for v in arr {
-        total += fn(v);
+        total += cb(v);
     }
     return total;
 }
 
-func bubble_sort*(var arr: [i64]) -> void {
+fn bubble_sort*(var arr: [i64]) -> void {
     let n: i64 = arr.count as i64;
     for i in 0..<n {
         for j in 0..<(n - 1 - i) {
@@ -65,12 +65,12 @@ func bubble_sort*(var arr: [i64]) -> void {
     }
 }
 
-func next_key*(var counter: [i64]) -> String {
+fn next_key*(var counter: [i64]) -> String {
     counter[0] += 1;
     return "owift";
 }
 
-func binary_search*(arr: [i64], target: i64) -> i64 {
+fn binary_search*(arr: [i64], target: i64) -> i64 {
     var lo: i64 = 0;
     var hi: i64 = (arr.count as i64) - 1;
     while lo <= hi {
@@ -88,7 +88,7 @@ func binary_search*(arr: [i64], target: i64) -> i64 {
     return -1;
 }
 
-func main() -> void {
+fn main() -> void {
     defer {
         print("defer: all stress tests completed cleanly");
     }

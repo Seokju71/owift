@@ -2,16 +2,16 @@
   "Owift Main": {
     "prefix": "main",
     "body": [
-      "func main() -> void {",
+      "fn main() -> void {",
       "    $0",
       "}"
     ],
     "description": "Owift entry point main()"
   },
   "Exported Function": {
-    "prefix": "func*",
+    "prefix": "fn*",
     "body": [
-      "func ${1:name}*(${2:params}) -> ${3:void} {",
+      "fn ${1:name}*(${2:params}) -> ${3:void} {",
       "    $0",
       "}"
     ],
@@ -20,7 +20,7 @@
   "@noarc DSP Function": {
     "prefix": "noarc",
     "body": [
-      "@noarc func ${1:process}*(${2:x: f32}) -> ${3:f32} {",
+      "@noarc fn ${1:process}*(${2:x: f32}) -> ${3:f32} {",
       "    return ${0:x};",
       "}"
     ],
@@ -74,7 +74,7 @@
   "Unit Test Function": {
     "prefix": "test",
     "body": [
-      "func test_${1:name}() -> void {",
+      "fn test_${1:name}() -> void {",
       "    $0",
       "}"
     ],

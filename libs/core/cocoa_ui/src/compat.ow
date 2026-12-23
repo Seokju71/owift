@@ -1,6 +1,6 @@
 // macOS version-safe AppKit constants and baseline helpers (10.9+ compatible)
 
-func window_style*(resizable: bool) -> usize {
+fn window_style*(resizable: bool) -> usize {
     let base: usize = NSWindowStyleMaskTitled bitor NSWindowStyleMaskClosable bitor NSWindowStyleMaskMiniaturizable;
     if resizable {
         return base bitor NSWindowStyleMaskResizable;
@@ -8,11 +8,11 @@ func window_style*(resizable: bool) -> usize {
     return base;
 }
 
-func default_window_style*() -> usize {
+fn default_window_style*() -> usize {
     return window_style(false);
 }
 
-func make_safe_window_with_style*(title: String, w: f64, h: f64, resizable: bool) -> NSWindow {
+fn make_safe_window_with_style*(title: String, w: f64, h: f64, resizable: bool) -> NSWindow {
     let win = NSWindow(
         contentRect: NSMakeRect(0.0, 0.0, w, h),
         styleMask: window_style(resizable),
@@ -26,11 +26,11 @@ func make_safe_window_with_style*(title: String, w: f64, h: f64, resizable: bool
     return win;
 }
 
-func make_safe_window*(title: String, w: f64, h: f64) -> NSWindow {
+fn make_safe_window*(title: String, w: f64, h: f64) -> NSWindow {
     return make_safe_window_with_style(title, w, h, false);
 }
 
-func macos_at_least*(major: i64, minor: i64) -> bool {
+fn macos_at_least*(major: i64, minor: i64) -> bool {
     var ok: bool = false;
     @objc {
         if (@available(macOS 10.10, *)) {
@@ -46,7 +46,7 @@ func macos_at_least*(major: i64, minor: i64) -> bool {
     return ok;
 }
 
-func is_dark_mode*() -> bool {
+fn is_dark_mode*() -> bool {
     var dark: bool = false;
     @objc {
         if (@available(macOS 10.14, *)) {
@@ -63,7 +63,7 @@ func is_dark_mode*() -> bool {
     return dark;
 }
 
-func apply_window_appearance*(win: NSWindow, dark: bool) -> bool {
+fn apply_window_appearance*(win: NSWindow, dark: bool) -> bool {
     var applied: bool = false;
     @objc {
         if (@available(macOS 10.14, *)) {
@@ -78,7 +78,7 @@ func apply_window_appearance*(win: NSWindow, dark: bool) -> bool {
     return applied;
 }
 
-func system_symbol_image*(name: String) -> NSImage? {
+fn system_symbol_image*(name: String) -> NSImage? {
     var outImg: NSImage? = nil;
     @objc {
         if (@available(macOS 11.0, *)) {

@@ -1,8 +1,8 @@
 import owift_net.tcp as net
 
-extern "C" func usleep(usec: ui32) -> i32;
+extern "C" fn usleep(usec: ui32) -> i32;
 
-func main() -> void {
+fn main() -> void {
     let port: i32 = 18080;
 
     let (srvOpt, srvErr) = net.listen(port, (peer: net.TcpClient) -> void {

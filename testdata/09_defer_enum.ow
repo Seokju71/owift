@@ -4,7 +4,7 @@ enum Mode* : i32 {
     case stopped = 2;
 }
 
-func test_defer*() -> i32 {
+fn test_defer*() -> i32 {
     let x = 1;
     defer {
         let cleanup = x + 1;

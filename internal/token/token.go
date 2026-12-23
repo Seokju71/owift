@@ -177,7 +177,7 @@ var kindNames = map[Kind]string{
 	AT_SEL:       "@sel",
 	AT_AVAILABLE: "@available",
 	AT_EFFECT:    "@effect",
-	FUNC:         "func",
+	FUNC:         "fn",
 	LET:          "let",
 	VAR:          "var",
 	CLASS:        "class",
@@ -228,7 +228,7 @@ func (k Kind) String() string {
 }
 
 var keywords = map[string]Kind{
-	"func":     FUNC,
+	"fn":       FUNC,
 	"let":      LET,
 	"var":      VAR,
 	"class":    CLASS,

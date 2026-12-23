@@ -1,6 +1,6 @@
 import owift_gfx.canvas as gfx
 
-func main() -> void {
+fn main() -> void {
     let optBmp = gfx.bitmap(256, 256);
     guard let bmp = optBmp else {
         print("Failed to create bitmap");

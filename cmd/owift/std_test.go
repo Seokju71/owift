@@ -30,7 +30,7 @@ import std.regex as regex;
 import std.process as proc
 import std.http as http
 
-func test_std_path() -> void {
+fn test_std_path() -> void {
     let joined = path.join("/tmp/owift", "demo.txt");
     assertEq(path.base(joined), "demo.txt");
     assertEq(path.ext(joined), "txt");
@@ -39,7 +39,7 @@ func test_std_path() -> void {
     assert(path.isAbs(joined));
 }
 
-func test_std_fs() -> void {
+fn test_std_fs() -> void {
     let dir = path.join(fs.cwd(), "owift_std_fs_tmp");
     assert(fs.mkdir(dir));
     assert(fs.isDir(dir));
@@ -67,7 +67,7 @@ func test_std_fs() -> void {
     assert(fs.env("PATH") != nil);
 }
 
-func test_std_json() -> void {
+fn test_std_json() -> void {
     let raw = "{\"name\":\"owift\",\"version\":3,\"ok\":true,\"items\":[10,20]}";
     guard let root = json.parse(raw) else {
         assert(false, "json.parse failed");
@@ -116,7 +116,7 @@ func test_std_json() -> void {
     assertEq(reparsed.get("count")?.asInt() ?? 0, 42);
 }
 
-func test_std_regex() -> void {
+fn test_std_regex() -> void {
     assert(regex.isMatch("[0-9]+", "abc123xyz"));
     assertEq(regex.find("[0-9]+", "abc123xyz") ?? "", "123");
     let all = regex.findAll("[a-z]+", "12abc34def56");
@@ -126,7 +126,7 @@ func test_std_regex() -> void {
     assertEq(regex.replaceAll("[0-9]+", "a1b22", "#") ?? "", "a#b#");
 }
 
-func test_std_process() -> void {
+fn test_std_process() -> void {
     assert(proc.pid() > 0);
     guard let res = proc.run("/bin/echo", ["owift-std"]) else {
         assert(false, "proc.run failed");
@@ -144,7 +144,7 @@ func test_std_process() -> void {
     assertEq(sh.exitCode, 7);
 }
 
-func test_std_http_types() -> void {
+fn test_std_http_types() -> void {
     let bad = http.get("://not a valid url");
     assert(!bad.ok());
     assert(bad.error != nil);
@@ -181,7 +181,7 @@ func test_std_http_types() -> void {
 	singleSrc := `import std.json as json
 import std.path as path;
 
-func main() -> void {
+fn main() -> void {
     let d = Dict<String, String>{"hello": "world"};
     let s = json.stringifyDict(d, false) ?? "{}";
     let p = path.join("/usr", "local");

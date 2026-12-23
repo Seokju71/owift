@@ -21,7 +21,7 @@ It is designed for writing native macOS CLI tools, AppKit GUI apps, and lock-fre
 
 - **Clean & Predictable Syntax:** Explicit semicolons (`;`), keyword bitwise operators (`bitand`, `bitor`, `xor`, `bitnot`, `shl`, `shr`), 10-level Pratt parser, and no ambiguous trailing closures or ternary operators.
 - **POD `object` vs ARC `class` & `protocol`:**
-  - `object`: 100% pure Plain Old Data C `struct` value types with `Vec2()`, `Vec2(x: 1.0, y: 2.0)`, `Vec2(1.0, 2.0)` constructors and `mutating func` support.
+  - `object`: 100% pure Plain Old Data C `struct` value types with `Vec2()`, `Vec2(x: 1.0, y: 2.0)`, `Vec2(1.0, 2.0)` constructors and `mutating fn` support.
   - `class` & `protocol`: Single inheritance (`override`, `super.init()`, `deinit`), explicit protocol conformance, and Cocoa delegates (`NSApplicationDelegate`).
 - **Real-Time `@noarc` Boundaries:** Compile-time enforcement banning ARC allocations, `String`, collections, `@objc`, and `defer` inside `@noarc` functions and `object` methods — guaranteeing zero `objc_retain`/`objc_release`/`objc_msgSend` symbols in DSP object files.
 - **Built-in Safe Standard Primitives (no `@objc` needed):**
@@ -34,7 +34,7 @@ It is designed for writing native macOS CLI tools, AppKit GUI apps, and lock-fre
 - **Modern Control Flow, Generics & Tagged Enums:**
   - `guard let` / `guard cond` early exits.
   - `switch` with compile-time `enum` exhaustiveness checking (including `String` switches and associated-value tagged-union `enum`s).
-  - User-defined generics (`object<T>`, `func<T>`, `@noarc func<T>`) with 0-overhead C monomorphization.
+  - User-defined generics (`object<T>`, `fn<T>`, `@noarc fn<T>`) with 0-overhead C monomorphization.
 - **Built-in Developer Tooling:** `owift test` runner, `owift fmt` canonical 4-space formatter (`--check` / `--stdout`), and `owift lsp` (LSP 3.17 stdio server wired into VS Code).
 - **Tuple Returns & Value Optionals:** Native C `struct` tuple returns (`_ow_tuple_*`) even when containing ARC objects, plus stack-allocated tagged optionals (`_ow_opt_*`) usable with `if let`, `??`, and `!`.
 - **Cocoa Bridge, Availability Guards & `.app` Bundling:** `.bridgesupport` XML + `builtins.go` Cocoa mapping, compile-time `IntroducedIn` version-guard diagnostics, `if @available(macOS X.Y)` (and `(macOS X.Y, *)`) runtime checks, `@objc { ... }` raw blocks with `${val}` substitution, `owift build --app` macOS bundle packager with built-in Owl icon, and in-memory Source Map diagnostics (`^~~~`) without `#line` directives.
@@ -74,7 +74,7 @@ Other useful CLI commands:
 owift new my_tool                  # create a standalone .ow file
 owift check src/main.ow            # fast frontend type/safety check (no Clang)
 owift run -- arg1 arg2             # pass CLI arguments to args()
-owift test                         # discover and run func test...() -> void
+owift test                         # discover and run fn test...() -> void
 owift fmt [--check | --stdout]     # format .ow files (4-space canonical style)
 owift lsp                          # start LSP 3.17 server over stdio
 owift build --release              # emit binary to ./<name>
@@ -92,21 +92,21 @@ object Vec2* {
     var x: f64;
     var y: f64;
 
-    func lengthSq*() -> f64 {
+    fn lengthSq*() -> f64 {
         return self.x * self.x + self.y * self.y;
     }
 
-    mutating func translate*(dx: f64, dy: f64) -> void {
+    mutating fn translate*(dx: f64, dy: f64) -> void {
         self.x += dx;
         self.y += dy;
     }
 }
 
-@noarc func gain_stage*(sample: f32) -> f32 {
+@noarc fn gain_stage*(sample: f32) -> f32 {
     return clamp(sample * (1.5 as f32), -1.0 as f32, 1.0 as f32);
 }
 
-func main() -> void {
+fn main() -> void {
     var v = Vec2(x: 3.0, y: 4.0);
     v.translate(1.0, 2.0);
 

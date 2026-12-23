@@ -1,6 +1,6 @@
 import keychain as kc
 
-func test_random_hex_length() -> void {
+fn test_random_hex_length() -> void {
     let (h, err) = kc.random_hex(16);
     assert(err == nil, "random_hex should succeed");
     guard let hex = h else {
@@ -10,7 +10,7 @@ func test_random_hex_length() -> void {
     assertEq(hex.length, 32, "16 random bytes should produce 32 hex chars");
 }
 
-func test_random_hex_invalid() -> void {
+fn test_random_hex_invalid() -> void {
     let (h, err) = kc.random_hex(0);
     assert(h == nil, "random_hex(0) should return nil");
     assert(err != nil, "random_hex(0) should return an error");

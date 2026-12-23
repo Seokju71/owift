@@ -1,13 +1,13 @@
 import iokit as io
 
-func test_list_services_non_empty() -> void {
+fn test_list_services_non_empty() -> void {
     let ports = io.list_serial_ports();
     assert(ports.count >= 0, "list_serial_ports should return an array");
     let svcs = io.list_services("IOPMrootDomain");
     assert(svcs.count >= 0, "list_services should return an array");
 }
 
-func test_usb_and_battery_api() -> void {
+fn test_usb_and_battery_api() -> void {
     let usb = io.list_usb_devices();
     assert(usb.count >= 0, "list_usb_devices should return an array");
     let bat = io.battery_info();

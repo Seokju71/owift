@@ -193,15 +193,15 @@ owift_io    = "core/owift_io"
 ## 4. `owift_math` — 수학 & `vDSP` (`@noarc`)
 
 ### 4.1 `owift_math.c_math`
-- `@noarc func pi_f32*() -> f32`, `pi_f64*() -> f64`
-- `@noarc func clamp_f32*(x: f32, lo: f32, hi: f32) -> f32`, `clamp_f64*(x: f64, lo: f64, hi: f64) -> f64`
+- `@noarc fn pi_f32*() -> f32`, `pi_f64*() -> f64`
+- `@noarc fn clamp_f32*(x: f32, lo: f32, hi: f32) -> f32`, `clamp_f64*(x: f64, lo: f64, hi: f64) -> f64`
 
 ### 4.2 `owift_math.vdsp`
-- `@noarc func vsmul*(a: @cPtr<f32>, ia: isize, b: @cPtr<f32>, c: @cPtr<f32>, ic: isize, n: usize) -> void`
-- `@noarc func vadd*(a: @cPtr<f32>, ia: isize, b: @cPtr<f32>, ib: isize, c: @cPtr<f32>, ic: isize, n: usize) -> void`
-- `@noarc func maxmgv*(a: @cPtr<f32>, ia: isize, c: @cPtr<f32>, n: usize) -> void`
-- `@noarc func dotpr*(a: @cPtr<f32>, ia: isize, b: @cPtr<f32>, ib: isize, c: @cPtr<f32>, n: usize) -> void`
-- `@noarc func vclr*(c: @cPtr<f32>, ic: isize, n: usize) -> void`
+- `@noarc fn vsmul*(a: @cPtr<f32>, ia: isize, b: @cPtr<f32>, c: @cPtr<f32>, ic: isize, n: usize) -> void`
+- `@noarc fn vadd*(a: @cPtr<f32>, ia: isize, b: @cPtr<f32>, ib: isize, c: @cPtr<f32>, ic: isize, n: usize) -> void`
+- `@noarc fn maxmgv*(a: @cPtr<f32>, ia: isize, c: @cPtr<f32>, n: usize) -> void`
+- `@noarc fn dotpr*(a: @cPtr<f32>, ia: isize, b: @cPtr<f32>, ib: isize, c: @cPtr<f32>, n: usize) -> void`
+- `@noarc fn vclr*(c: @cPtr<f32>, ic: isize, n: usize) -> void`
 
 ---
 

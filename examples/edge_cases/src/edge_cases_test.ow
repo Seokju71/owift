@@ -6,7 +6,7 @@ enum TestState : i32 {
     case done = 2;
 }
 
-func state_code(s: TestState) -> i64 {
+fn state_code(s: TestState) -> i64 {
     switch s {
         case .ready:
             return 10;
@@ -15,7 +15,7 @@ func state_code(s: TestState) -> i64 {
     }
 }
 
-func test_dsp_accum_and_inout() -> void {
+fn test_dsp_accum_and_inout() -> void {
     var acc = dsp.Accum(sum: 0.0, scale: 2.0, count: 0);
     let v = dsp.add_twice(&acc, 1.5);
     assert(dsp.f32_near(v, 6.0, 0.0001), "add_twice should yield 6.0");
@@ -26,7 +26,7 @@ func test_dsp_accum_and_inout() -> void {
     assert(dsp.f32_near(acc.sum, 0.0, 0.0001));
 }
 
-func test_switch_and_contextual_float() -> void {
+fn test_switch_and_contextual_float() -> void {
     let f: f32 = 4 / 3;
     let d: f64 = 4 / 3;
     assert(dsp.f32_near(f, 1.333333, 0.001));

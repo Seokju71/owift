@@ -120,7 +120,7 @@ func TestCLINewCheckAndVersion(t *testing.T) {
 		t.Fatalf("cmdNew --lib failed: %v", err)
 	}
 	libData, err := os.ReadFile(filepath.Join(dir, "sub", "util.ow"))
-	if err != nil || !strings.Contains(string(libData), "func add*") {
+	if err != nil || !strings.Contains(string(libData), "fn add*") {
 		t.Fatalf("unexpected lib content: %v", err)
 	}
 
@@ -129,7 +129,7 @@ func TestCLINewCheckAndVersion(t *testing.T) {
 		t.Fatalf("cmdCheck hello.ow failed: %v", err)
 	}
 	badPath := filepath.Join(dir, "bad.ow")
-	_ = os.WriteFile(badPath, []byte("func bad() -> void { let x = 1 }\n"), 0o644)
+	_ = os.WriteFile(badPath, []byte("fn bad() -> void { let x = 1 }\n"), 0o644)
 	if err := cmdCheck(dir, badPath); err == nil {
 		t.Fatalf("expected cmdCheck to fail on missing semicolon")
 	}
@@ -147,7 +147,7 @@ func TestCLIInstallToCustomDir(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(libFile), 0o755); err != nil {
 		t.Fatalf("mkdir libs failed: %v", err)
 	}
-	if err := os.WriteFile(libFile, []byte("func ping*() -> i64 { return 1; }\n"), 0o644); err != nil {
+	if err := os.WriteFile(libFile, []byte("fn ping*() -> i64 { return 1; }\n"), 0o644); err != nil {
 		t.Fatalf("write lib file failed: %v", err)
 	}
 

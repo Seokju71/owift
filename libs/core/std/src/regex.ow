@@ -10,7 +10,7 @@ class RegexMatch* : NSObject {
 class Regex* : NSObject {
     var _rx: NSObject?;
 
-    func isMatch*(text: String) -> bool {
+    fn isMatch*(text: String) -> bool {
         var out: bool = false;
         @objc {
             if ([self._rx isKindOfClass:[NSRegularExpression class]]) {
@@ -22,7 +22,7 @@ class Regex* : NSObject {
         return out;
     }
 
-    func find*(text: String) -> RegexMatch? {
+    fn find*(text: String) -> RegexMatch? {
         let m = RegexMatch();
         var ok: bool = false;
         @objc {
@@ -55,7 +55,7 @@ class Regex* : NSObject {
         return nil;
     }
 
-    func findAll*(text: String) -> [RegexMatch] {
+    fn findAll*(text: String) -> [RegexMatch] {
         var out: [RegexMatch] = [];
         var matchedTexts: [String] = [];
         var starts: [i64] = [];
@@ -98,7 +98,7 @@ class Regex* : NSObject {
         return out;
     }
 
-    func replaceAll*(text: String, template: String) -> String {
+    fn replaceAll*(text: String, template: String) -> String {
         var out: String = text;
         @objc {
             if ([self._rx isKindOfClass:[NSRegularExpression class]]) {
@@ -111,7 +111,7 @@ class Regex* : NSObject {
     }
 }
 
-func compile*(pattern: String) -> Regex? {
+fn compile*(pattern: String) -> Regex? {
     let re = Regex();
     var ok: bool = false;
     @objc {
@@ -128,14 +128,14 @@ func compile*(pattern: String) -> Regex? {
     return nil;
 }
 
-func isMatch*(pattern: String, text: String) -> bool {
+fn isMatch*(pattern: String, text: String) -> bool {
     guard let re = compile(pattern) else {
         return false;
     }
     return re.isMatch(text);
 }
 
-func find*(pattern: String, text: String) -> String? {
+fn find*(pattern: String, text: String) -> String? {
     guard let re = compile(pattern) else {
         return nil;
     }
@@ -145,7 +145,7 @@ func find*(pattern: String, text: String) -> String? {
     return m.matched;
 }
 
-func findAll*(pattern: String, text: String) -> [String] {
+fn findAll*(pattern: String, text: String) -> [String] {
     var out: [String] = [];
     guard let re = compile(pattern) else {
         return out;
@@ -157,7 +157,7 @@ func findAll*(pattern: String, text: String) -> [String] {
     return out;
 }
 
-func replaceAll*(pattern: String, text: String, template: String) -> String? {
+fn replaceAll*(pattern: String, text: String, template: String) -> String? {
     guard let re = compile(pattern) else {
         return nil;
     }

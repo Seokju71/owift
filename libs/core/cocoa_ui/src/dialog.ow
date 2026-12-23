@@ -1,6 +1,6 @@
 // cocoa_ui.dialog — macOS 10.9+ compatible file panels and alerts
 
-func _dialog_err(code: i64, msg: String) -> NSError {
+fn _dialog_err(code: i64, msg: String) -> NSError {
     var outErr: NSError? = nil;
     @objc {
         outErr = [NSError errorWithDomain:@"owift.cocoa_ui.dialog"
@@ -10,7 +10,7 @@ func _dialog_err(code: i64, msg: String) -> NSError {
     return outErr!;
 }
 
-func open_file*(title: String) -> (String?, NSError?) {
+fn open_file*(title: String) -> (String?, NSError?) {
     let panel = NSOpenPanel.openPanel();
     panel.setTitle(title);
     panel.setCanChooseFiles(true);
@@ -27,7 +27,7 @@ func open_file*(title: String) -> (String?, NSError?) {
     return (nil, _dialog_err(1, "User cancelled open panel"));
 }
 
-func open_directory*(title: String) -> (String?, NSError?) {
+fn open_directory*(title: String) -> (String?, NSError?) {
     let panel = NSOpenPanel.openPanel();
     panel.setTitle(title);
     panel.setCanChooseFiles(false);
@@ -44,7 +44,7 @@ func open_directory*(title: String) -> (String?, NSError?) {
     return (nil, _dialog_err(1, "User cancelled directory panel"));
 }
 
-func save_file*(title: String, defaultName: String) -> (String?, NSError?) {
+fn save_file*(title: String, defaultName: String) -> (String?, NSError?) {
     let panel = NSSavePanel.savePanel();
     panel.setTitle(title);
     if !defaultName.isEmpty() {
@@ -61,7 +61,7 @@ func save_file*(title: String, defaultName: String) -> (String?, NSError?) {
     return (nil, _dialog_err(1, "User cancelled save panel"));
 }
 
-func alert*(title: String, message: String) -> void {
+fn alert*(title: String, message: String) -> void {
     let a = NSAlert();
     a.setMessageText(title);
     a.setInformativeText(message);
@@ -69,7 +69,7 @@ func alert*(title: String, message: String) -> void {
     a.runModal();
 }
 
-func confirm*(title: String, message: String, okLabel: String, cancelLabel: String) -> bool {
+fn confirm*(title: String, message: String, okLabel: String, cancelLabel: String) -> bool {
     let a = NSAlert();
     a.setMessageText(title);
     a.setInformativeText(message);

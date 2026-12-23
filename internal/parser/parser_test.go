@@ -79,7 +79,7 @@ func TestParseNegativeErrorFixture(t *testing.T) {
 }
 
 func TestPrattPrecedenceAndAssociativity(t *testing.T) {
-	src := `func p() -> void {
+	src := `fn p() -> void {
 		let r1 = a as i32 + b;
 		let r2 = a shl 2 bitand 0xFF;
 		let r3 = a ?? b ?? c;

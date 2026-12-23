@@ -1,6 +1,6 @@
 import compute as mtl
 
-func test_metal_device_api() -> void {
+fn test_metal_device_api() -> void {
     let optDev = mtl.default_device();
     guard let dev = optDev else {
         // Headless CI or VM environments may not expose a Metal GPU.

@@ -1,7 +1,7 @@
 import owift_math.c_math as cm
 import owift_audio.out as audio
 
-extern "C" func sleep(seconds: ui32) -> ui32;
+extern "C" fn sleep(seconds: ui32) -> ui32;
 
 object SynthState {
     var phase: f32;
@@ -10,7 +10,7 @@ object SynthState {
     var gain: f32;
 }
 
-@noarc func render_sine(userData: @cPtr, outBuf: @cPtr, frames: i32, ch: i32) -> void {
+@noarc fn render_sine(userData: @cPtr, outBuf: @cPtr, frames: i32, ch: i32) -> void {
     if userData == nil || outBuf == nil || frames <= 0 || ch <= 0 {
         return;
     }
@@ -38,7 +38,7 @@ object SynthState {
     (*st).phase = phase;
 }
 
-func main() -> void {
+fn main() -> void {
     var state = SynthState(0.0 as f32, 440.0 as f32, 48000.0 as f32, 0.2 as f32);
     let statePtr: @cPtr = &state;
 

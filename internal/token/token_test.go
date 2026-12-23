@@ -3,8 +3,11 @@ package token
 import "testing"
 
 func TestLookupIdent(t *testing.T) {
-	if got := LookupIdent("func"); got != FUNC {
-		t.Fatalf("LookupIdent(func) = %v, want FUNC", got)
+	if got := LookupIdent("fn"); got != FUNC {
+		t.Fatalf("LookupIdent(fn) = %v, want FUNC", got)
+	}
+	if got := LookupIdent("func"); got != IDENT {
+		t.Fatalf("LookupIdent(func) = %v, want IDENT", got)
 	}
 	if got := LookupIdent("bitand"); got != BITAND {
 		t.Fatalf("LookupIdent(bitand) = %v, want BITAND", got)

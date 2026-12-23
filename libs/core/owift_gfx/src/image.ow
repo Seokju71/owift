@@ -62,37 +62,37 @@
 class FilterImage* : NSObject {
     var _img: NSObject?;
 
-    func _apply_filter(name: String, key: String, val: f64) -> FilterImage {
+    fn _apply_filter(name: String, key: String, val: f64) -> FilterImage {
         let out = FilterImage();
         @objc { out._img = _ow_ci_apply(self._img, name, key, val); }
         return out;
     }
 
-    func gaussian_blur*(radius: f64) -> FilterImage {
+    fn gaussian_blur*(radius: f64) -> FilterImage {
         return self._apply_filter("CIGaussianBlur", "inputRadius", radius);
     }
 
-    func exposure*(ev: f64) -> FilterImage {
+    fn exposure*(ev: f64) -> FilterImage {
         return self._apply_filter("CIExposureAdjust", "inputEV", ev);
     }
 
-    func grayscale*() -> FilterImage {
+    fn grayscale*() -> FilterImage {
         return self._apply_filter("CIPhotoEffectMono", "", 0.0);
     }
 
-    func width*() -> f64 {
+    fn width*() -> f64 {
         var w: f64 = 0.0;
         @objc { w = _ow_ci_width(self._img); }
         return w;
     }
 
-    func height*() -> f64 {
+    fn height*() -> f64 {
         var h: f64 = 0.0;
         @objc { h = _ow_ci_height(self._img); }
         return h;
     }
 
-    func save_png*(path: String) -> (bool, NSError?) {
+    fn save_png*(path: String) -> (bool, NSError?) {
         var err: NSError? = nil;
         @objc { err = _ow_ci_save_png(self._img, path); }
         if err != nil {
@@ -102,7 +102,7 @@ class FilterImage* : NSObject {
     }
 }
 
-func load_image*(path: String) -> FilterImage? {
+fn load_image*(path: String) -> FilterImage? {
     var raw: NSObject? = nil;
     @objc { raw = _ow_ci_load(path); }
     if raw == nil {

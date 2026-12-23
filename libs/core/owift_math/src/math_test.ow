@@ -1,14 +1,14 @@
 import c_math as cm
 import vdsp as vd
 
-extern "C" func calloc(count: usize, size: usize) -> @cPtr;
-extern "C" func free(p: @cPtr) -> void;
+extern "C" fn calloc(count: usize, size: usize) -> @cPtr;
+extern "C" fn free(p: @cPtr) -> void;
 
-@noarc func dsp_sin_zero() -> f32 {
+@noarc fn dsp_sin_zero() -> f32 {
     return cm.sinf(0.0 as f32);
 }
 
-func test_f32_math() -> void {
+fn test_f32_math() -> void {
     let s = dsp_sin_zero();
     assert(cm.fabsf(s) < (0.0001 as f32), "sinf(0) should be 0");
     let c = cm.cosf(0.0 as f32);
@@ -19,14 +19,14 @@ func test_f32_math() -> void {
     assert(cm.fabsf(cl - (1.0 as f32)) < (0.0001 as f32), "clamp_f32 should clamp to hi");
 }
 
-func test_f64_math() -> void {
+fn test_f64_math() -> void {
     let p = cm.pow(2.0, 10.0);
     assert(cm.fabs(p - 1024.0) < 0.0001, "pow(2, 10) should be 1024");
     let l = cm.log2(8.0);
     assert(cm.fabs(l - 3.0) < 0.0001, "log2(8) should be 3");
 }
 
-func test_vdsp_ops() -> void {
+fn test_vdsp_ops() -> void {
     let rawA = calloc(4 as usize, 4 as usize);
     let rawB = calloc(4 as usize, 4 as usize);
     let rawC = calloc(4 as usize, 4 as usize);

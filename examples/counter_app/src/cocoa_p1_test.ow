@@ -2,7 +2,7 @@ import cocoa_ui.app as app
 import cocoa_ui.controls as ui
 import cocoa_ui.layout as lay
 
-func test_window_lifecycle_options() -> void {
+fn test_window_lifecycle_options() -> void {
     let win = app.window_resizable("Initial", 400.0, 300.0);
     assert(win.title() == "Initial", "window title should match initial");
     win.setTitle("Renamed");
@@ -15,7 +15,7 @@ func test_window_lifecycle_options() -> void {
     win.close();
 }
 
-func test_image_view_and_layout() -> void {
+fn test_image_view_and_layout() -> void {
     let win = app.window("Layout", 320.0, 240.0);
     let iv = ui.image_view(win, 10.0, 10.0, 100.0, 100.0);
     assert(iv.loadFile("/nonexistent/path/image.png") == false, "missing image should return false");

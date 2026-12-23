@@ -3,35 +3,35 @@ import cocoa_ui.app as app
 class Label* : NSObject {
     var raw: NSTextField?;
 
-    func setText*(text: String) -> void {
+    fn setText*(text: String) -> void {
         self.raw.setStringValue(text);
     }
 
-    func text*() -> String {
+    fn text*() -> String {
         return self.raw.stringValue();
     }
 
-    func setFontSize*(size: f64) -> void {
+    fn setFontSize*(size: f64) -> void {
         self.raw.setFont(NSFont.systemFontOfSize(size));
     }
 
-    func setAlignment*(align: i64) -> void {
+    fn setAlignment*(align: i64) -> void {
         self.raw.setAlignment(align);
     }
 
-    func alignLeft*() -> void {
+    fn alignLeft*() -> void {
         self.raw.setAlignment(NSTextAlignmentLeft);
     }
 
-    func alignCenter*() -> void {
+    fn alignCenter*() -> void {
         self.raw.setAlignment(NSTextAlignmentCenter);
     }
 
-    func alignRight*() -> void {
+    fn alignRight*() -> void {
         self.raw.setAlignment(NSTextAlignmentRight);
     }
 
-    func setColor*(r: f64, g: f64, b: f64, a: f64) -> void {
+    fn setColor*(r: f64, g: f64, b: f64, a: f64) -> void {
         let c = NSColor.colorWithCalibratedRed(r, green: g, blue: b, alpha: a);
         self.raw.setTextColor(c);
     }
@@ -41,19 +41,19 @@ class Button* : NSObject {
     var raw: NSButton?;
     var onTap: (() -> void)?;
 
-    func setTitle*(title: String) -> void {
+    fn setTitle*(title: String) -> void {
         self.raw.setTitle(title);
     }
 
-    func title*() -> String {
+    fn title*() -> String {
         return self.raw.title();
     }
 
-    func setEnabled*(enabled: bool) -> void {
+    fn setEnabled*(enabled: bool) -> void {
         self.raw.setEnabled(enabled);
     }
 
-    func _handleTap*(sender: NSObject?) -> void {
+    fn _handleTap*(sender: NSObject?) -> void {
         if self.onTap != nil {
             self.onTap();
         }
@@ -65,15 +65,15 @@ class TextField* : NSObject, NSTextFieldDelegate {
     var onChangeCb: ((String) -> void)?;
     var onSubmitCb: ((String) -> void)?;
 
-    func setText*(text: String) -> void {
+    fn setText*(text: String) -> void {
         self.raw.setStringValue(text);
     }
 
-    func text*() -> String {
+    fn text*() -> String {
         return self.raw.stringValue();
     }
 
-    func setPlaceholder*(placeholder: String) -> void {
+    fn setPlaceholder*(placeholder: String) -> void {
         if @available(macOS 10.10) {
             self.raw.setPlaceholderString(placeholder);
         } else {
@@ -83,25 +83,25 @@ class TextField* : NSObject, NSTextFieldDelegate {
         }
     }
 
-    func setEnabled*(enabled: bool) -> void {
+    fn setEnabled*(enabled: bool) -> void {
         self.raw.setEnabled(enabled);
     }
 
-    func onChange*(cb: (String) -> void) -> void {
+    fn onChange*(cb: (String) -> void) -> void {
         self.onChangeCb = cb;
     }
 
-    func onSubmit*(cb: (String) -> void) -> void {
+    fn onSubmit*(cb: (String) -> void) -> void {
         self.onSubmitCb = cb;
     }
 
-    func _handleSubmit*(sender: NSObject?) -> void {
+    fn _handleSubmit*(sender: NSObject?) -> void {
         if self.onSubmitCb != nil {
             self.onSubmitCb(self.raw.stringValue());
         }
     }
 
-    func controlTextDidChange(notification: NSNotification) -> void {
+    fn controlTextDidChange(notification: NSNotification) -> void {
         if self.onChangeCb != nil {
             self.onChangeCb(self.raw.stringValue());
         }
@@ -112,19 +112,19 @@ class Checkbox* : NSObject {
     var raw: NSButton?;
     var onToggleCb: ((bool) -> void)?;
 
-    func setTitle*(title: String) -> void {
+    fn setTitle*(title: String) -> void {
         self.raw.setTitle(title);
     }
 
-    func title*() -> String {
+    fn title*() -> String {
         return self.raw.title();
     }
 
-    func isChecked*() -> bool {
+    fn isChecked*() -> bool {
         return self.raw.state() == 1;
     }
 
-    func setChecked*(checked: bool) -> void {
+    fn setChecked*(checked: bool) -> void {
         if checked {
             self.raw.setState(1);
         } else {
@@ -132,11 +132,11 @@ class Checkbox* : NSObject {
         }
     }
 
-    func onToggle*(cb: (bool) -> void) -> void {
+    fn onToggle*(cb: (bool) -> void) -> void {
         self.onToggleCb = cb;
     }
 
-    func _handleToggle*(sender: NSObject?) -> void {
+    fn _handleToggle*(sender: NSObject?) -> void {
         if self.onToggleCb != nil {
             self.onToggleCb(self.isChecked());
         }
@@ -147,24 +147,24 @@ class Slider* : NSObject {
     var raw: NSSlider?;
     var onChangeCb: ((f64) -> void)?;
 
-    func value*() -> f64 {
+    fn value*() -> f64 {
         return self.raw.doubleValue();
     }
 
-    func setValue*(v: f64) -> void {
+    fn setValue*(v: f64) -> void {
         self.raw.setDoubleValue(v);
     }
 
-    func setRange*(minVal: f64, maxVal: f64) -> void {
+    fn setRange*(minVal: f64, maxVal: f64) -> void {
         self.raw.setMinValue(minVal);
         self.raw.setMaxValue(maxVal);
     }
 
-    func onChange*(cb: (f64) -> void) -> void {
+    fn onChange*(cb: (f64) -> void) -> void {
         self.onChangeCb = cb;
     }
 
-    func _handleChange*(sender: NSObject?) -> void {
+    fn _handleChange*(sender: NSObject?) -> void {
         if self.onChangeCb != nil {
             self.onChangeCb(self.value());
         }
@@ -174,7 +174,7 @@ class Slider* : NSObject {
 class ImageView* : NSObject {
     var raw: NSImageView?;
 
-    func loadFile*(path: String) -> bool {
+    fn loadFile*(path: String) -> bool {
         var ok: bool = false;
         @objc {
             if (path != nil && [path length] > 0) {
@@ -188,12 +188,12 @@ class ImageView* : NSObject {
         return ok;
     }
 
-    func clearImage*() -> void {
+    fn clearImage*() -> void {
         self.raw.setImage(nil);
     }
 }
 
-func label*(win: app.AppWindow, text: String, x: f64, y: f64, w: f64, h: f64) -> Label {
+fn label*(win: app.AppWindow, text: String, x: f64, y: f64, w: f64, h: f64) -> Label {
     let tf = NSTextField(frame: NSMakeRect(x, y, w, h));
     tf.setStringValue(text);
     tf.setAlignment(NSTextAlignmentCenter);
@@ -209,7 +209,7 @@ func label*(win: app.AppWindow, text: String, x: f64, y: f64, w: f64, h: f64) ->
     return lbl;
 }
 
-func button*(win: app.AppWindow, title: String, x: f64, y: f64, w: f64, h: f64, onClick: () -> void) -> Button {
+fn button*(win: app.AppWindow, title: String, x: f64, y: f64, w: f64, h: f64, onClick: () -> void) -> Button {
     let btn = Button();
     btn.onTap = onClick;
 
@@ -225,7 +225,7 @@ func button*(win: app.AppWindow, title: String, x: f64, y: f64, w: f64, h: f64, 
     return btn;
 }
 
-func text_field*(win: app.AppWindow, placeholder: String, x: f64, y: f64, w: f64, h: f64) -> TextField {
+fn text_field*(win: app.AppWindow, placeholder: String, x: f64, y: f64, w: f64, h: f64) -> TextField {
     let field = TextField();
     let tf = NSTextField(frame: NSMakeRect(x, y, w, h));
     if @available(macOS 10.10) {
@@ -249,7 +249,7 @@ func text_field*(win: app.AppWindow, placeholder: String, x: f64, y: f64, w: f64
     return field;
 }
 
-func checkbox*(win: app.AppWindow, title: String, checked: bool, x: f64, y: f64, w: f64, h: f64) -> Checkbox {
+fn checkbox*(win: app.AppWindow, title: String, checked: bool, x: f64, y: f64, w: f64, h: f64) -> Checkbox {
     let cb = Checkbox();
     let rawBtn = NSButton(frame: NSMakeRect(x, y, w, h));
     @objc {
@@ -266,7 +266,7 @@ func checkbox*(win: app.AppWindow, title: String, checked: bool, x: f64, y: f64,
     return cb;
 }
 
-func slider*(win: app.AppWindow, minVal: f64, maxVal: f64, value: f64, x: f64, y: f64, w: f64, h: f64) -> Slider {
+fn slider*(win: app.AppWindow, minVal: f64, maxVal: f64, value: f64, x: f64, y: f64, w: f64, h: f64) -> Slider {
     let sl = Slider();
     let rawSl = NSSlider(frame: NSMakeRect(x, y, w, h));
     rawSl.setMinValue(minVal);
@@ -281,7 +281,7 @@ func slider*(win: app.AppWindow, minVal: f64, maxVal: f64, value: f64, x: f64, y
     return sl;
 }
 
-func image_view*(win: app.AppWindow, x: f64, y: f64, w: f64, h: f64) -> ImageView {
+fn image_view*(win: app.AppWindow, x: f64, y: f64, w: f64, h: f64) -> ImageView {
     let iv = ImageView();
     let rawIv = NSImageView(frame: NSMakeRect(x, y, w, h));
     rawIv.setImageScaling(NSImageScaleProportionallyUpOrDown);

@@ -1,8 +1,8 @@
-func greet*(name: String) -> String {
+fn greet*(name: String) -> String {
     return "Hello from Owift, ${name}!";
 }
 
-func main() -> void {
+fn main() -> void {
     let msg = greet("macOS");
     print(msg);
 }

@@ -1,6 +1,6 @@
 import owift_metal.compute as mtl
 
-func main() -> void {
+fn main() -> void {
     let optDev = mtl.default_device();
     guard let dev = optDev else {
         print("No Metal-compatible GPU available on this system.");

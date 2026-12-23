@@ -1,4 +1,4 @@
-func test_if_available_syntax() -> void {
+fn test_if_available_syntax() -> void {
     var ran1010: bool = false;
     if @available(macOS 10.10) {
         ran1010 = true;

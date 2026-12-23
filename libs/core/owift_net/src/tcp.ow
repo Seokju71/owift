@@ -10,7 +10,7 @@ class TcpClient* : NSObject {
         self.close();
     }
 
-    func start*() -> void {
+    fn start*() -> void {
         if self._closed || self._conn == nil {
             return;
         }
@@ -24,7 +24,7 @@ class TcpClient* : NSObject {
         }
     }
 
-    func on_state*(handler: (i32) -> void) -> void {
+    fn on_state*(handler: (i32) -> void) -> void {
         if self._closed || self._conn == nil {
             return;
         }
@@ -39,7 +39,7 @@ class TcpClient* : NSObject {
         }
     }
 
-    func on_receive*(handler: (String) -> void) -> void {
+    fn on_receive*(handler: (String) -> void) -> void {
         if self._closed || self._conn == nil {
             return;
         }
@@ -81,7 +81,7 @@ class TcpClient* : NSObject {
         }
     }
 
-    func send*(data: String) -> void {
+    fn send*(data: String) -> void {
         if self._closed || self._conn == nil {
             return;
         }
@@ -98,7 +98,7 @@ class TcpClient* : NSObject {
         }
     }
 
-    func close*() -> void {
+    fn close*() -> void {
         if self._closed {
             return;
         }
@@ -123,7 +123,7 @@ class TcpListener* : NSObject {
         self.close();
     }
 
-    func start*() -> void {
+    fn start*() -> void {
         if self._closed || self._listener == nil {
             return;
         }
@@ -137,7 +137,7 @@ class TcpListener* : NSObject {
         }
     }
 
-    func close*() -> void {
+    fn close*() -> void {
         if self._closed {
             return;
         }
@@ -153,7 +153,7 @@ class TcpListener* : NSObject {
     }
 }
 
-func connect*(host: String, port: i32) -> (TcpClient?, NSError?) {
+fn connect*(host: String, port: i32) -> (TcpClient?, NSError?) {
     if port <= 0 || port > 65535 {
         var badErr: NSError? = nil;
         @objc {
@@ -192,7 +192,7 @@ func connect*(host: String, port: i32) -> (TcpClient?, NSError?) {
     return (client, nil);
 }
 
-func listen*(port: i32, onClient: (TcpClient) -> void) -> (TcpListener?, NSError?) {
+fn listen*(port: i32, onClient: (TcpClient) -> void) -> (TcpListener?, NSError?) {
     if port <= 0 || port > 65535 {
         var badErr: NSError? = nil;
         @objc {

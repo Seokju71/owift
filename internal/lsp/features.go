@@ -74,7 +74,7 @@ func (s *Server) handleCodeAction(params CodeActionParams) []CodeAction {
 		// 3. Add missing 'override' modifier on method
 		if strings.Contains(msg, "must be marked 'override'") && diag.Range.Start.Line < len(lines) {
 			ln := lines[diag.Range.Start.Line]
-			if idx := strings.Index(ln, "func "); idx >= 0 {
+			if idx := strings.Index(ln, "fn "); idx >= 0 {
 				insPos := Position{Line: diag.Range.Start.Line, Character: idx}
 				actions = append(actions, CodeAction{
 					Title:       "Add 'override' modifier",
@@ -160,7 +160,7 @@ func (s *Server) handleHover(params TextDocumentPositionParams) *Hover {
 				for _, m := range cls.Methods {
 					base := selectorBaseName(m.Selector)
 					if base == word || m.Selector == word {
-						return markdownHover(fmt.Sprintf("```owift\nfunc %s.%s(...) -> %s\n```\nCocoa bridge method (`%s`)", qualifier, base, m.ReturnType, m.Selector))
+						return markdownHover(fmt.Sprintf("```owift\nfn %s.%s(...) -> %s\n```\nCocoa bridge method (`%s`)", qualifier, base, m.ReturnType, m.Selector))
 					}
 				}
 			}
@@ -196,7 +196,7 @@ func (s *Server) handleHover(params TextDocumentPositionParams) *Hover {
 			return markdownHover(fmt.Sprintf("```owift\nobject %s\n```\nCocoa C struct", word))
 		}
 		if fn, ok := snap.reg.Functions[word]; ok {
-			return markdownHover(fmt.Sprintf("```owift\nfunc %s(...) -> %s\n```\nCocoa C function", word, fn.ReturnType))
+			return markdownHover(fmt.Sprintf("```owift\nfn %s(...) -> %s\n```\nCocoa C function", word, fn.ReturnType))
 		}
 	}
 
@@ -928,7 +928,7 @@ func formatSymbolSignature(sym *analyzer.Symbol, modName string) string {
 		}
 		return fmt.Sprintf("```owift\n%s %s: %s\n```", kw, decl.Name, analyzer.FormatType(decl.Type))
 	case *ast.ExternFuncDecl:
-		return fmt.Sprintf("```owift\nextern \"%s\" func %s(...) -> %s\n```", decl.ABI, decl.Name, analyzer.FormatType(decl.ReturnType))
+		return fmt.Sprintf("```owift\nextern \"%s\" fn %s(...) -> %s\n```", decl.ABI, decl.Name, analyzer.FormatType(decl.ReturnType))
 	}
 	return fmt.Sprintf("```owift\n%s\n```", sym.Name)
 }
@@ -945,7 +945,7 @@ func formatFuncOneLine(fn *ast.FuncDecl, subst map[string]ast.TypeExpr) string {
 	if fn.Mutating {
 		b.WriteString("mutating ")
 	}
-	b.WriteString("func ")
+	b.WriteString("fn ")
 	b.WriteString(fn.Name)
 	if len(fn.TypeParams) > 0 {
 		b.WriteString("<" + strings.Join(fn.TypeParams, ", ") + ">")
@@ -1017,16 +1017,16 @@ func sortCompletionItems(items []CompletionItem) {
 }
 
 var builtinDocs = map[string]string{
-	"print":      "```owift\nfunc print(value: String) -> void\n```\nPrints a line to stdout.",
-	"nslog":      "```owift\nfunc nslog(value: String) -> void\n```\nLogs a formatted message via NSLog.",
-	"assert":     "```owift\nfunc assert(cond: bool, msg: String = \"\") -> void\n```\nAsserts that `cond` is true.",
-	"assertEq":   "```owift\nfunc assertEq(a: T, b: T, msg: String = \"\") -> void\n```\nAsserts that `a == b`.",
-	"readFile":   "```owift\nfunc readFile(path: String) -> (String?, NSError?)\n```\nReads UTF-8 file contents.",
-	"writeFile":  "```owift\nfunc writeFile(path: String, text: String) -> (bool, NSError?)\n```\nWrites UTF-8 text atomically.",
-	"fileExists": "```owift\nfunc fileExists(path: String) -> bool\n```\nChecks if a path exists on disk.",
-	"args":       "```owift\nfunc args() -> [String]\n```\nReturns command-line arguments.",
-	"nowMs":      "```owift\nfunc nowMs() -> i64\n```\nMonotonic timestamp in milliseconds.",
-	"sleepMs":    "```owift\nfunc sleepMs(ms: i64) -> void\n```\nSleeps for `ms` milliseconds.",
+	"print":      "```owift\nfn print(value: String) -> void\n```\nPrints a line to stdout.",
+	"nslog":      "```owift\nfn nslog(value: String) -> void\n```\nLogs a formatted message via NSLog.",
+	"assert":     "```owift\nfn assert(cond: bool, msg: String = \"\") -> void\n```\nAsserts that `cond` is true.",
+	"assertEq":   "```owift\nfn assertEq(a: T, b: T, msg: String = \"\") -> void\n```\nAsserts that `a == b`.",
+	"readFile":   "```owift\nfn readFile(path: String) -> (String?, NSError?)\n```\nReads UTF-8 file contents.",
+	"writeFile":  "```owift\nfn writeFile(path: String, text: String) -> (bool, NSError?)\n```\nWrites UTF-8 text atomically.",
+	"fileExists": "```owift\nfn fileExists(path: String) -> bool\n```\nChecks if a path exists on disk.",
+	"args":       "```owift\nfn args() -> [String]\n```\nReturns command-line arguments.",
+	"nowMs":      "```owift\nfn nowMs() -> i64\n```\nMonotonic timestamp in milliseconds.",
+	"sleepMs":    "```owift\nfn sleepMs(ms: i64) -> void\n```\nSleeps for `ms` milliseconds.",
 	"i64":        "```owift\ni64 (int64_t)\n```\n64-bit signed integer.",
 	"f32":        "```owift\nf32 (float)\n```\n32-bit IEEE 754 floating-point number.",
 	"f64":        "```owift\nf64 (double)\n```\n64-bit IEEE 754 floating-point number.",
@@ -1054,7 +1054,7 @@ var builtinCompletionDetails = map[string]string{
 }
 
 var owiftKeywordsAndTypes = []string{
-	"func", "let", "var", "object", "class", "protocol", "enum", "case",
+	"fn", "let", "var", "object", "class", "protocol", "enum", "case",
 	"switch", "default", "guard", "if", "else", "for", "while", "in",
 	"return", "break", "continue", "defer", "mutating", "inout", "override",
 	"import", "as", "nil", "true", "false", "self", "super", "weak", "unowned",

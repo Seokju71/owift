@@ -1,6 +1,6 @@
 import owift_sec.keychain as kc
 
-func main() -> void {
+fn main() -> void {
     let (tokOpt, tokErr) = kc.random_hex(16);
     if let err = tokErr {
         print("random_hex failed: ${err.localizedDescription}");

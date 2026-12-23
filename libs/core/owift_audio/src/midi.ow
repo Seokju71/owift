@@ -47,14 +47,14 @@ import std.cf as cf
     }
 }
 
-extern "C" func _ow_midi_dispose(ref: ui32) -> void;
-extern "C" func _ow_midi_create_client_c(cname: @cStr, outStatus: @cPtr<i32>) -> ui32;
-extern "C" func _ow_midi_source_count() -> i32;
-extern "C" func _ow_midi_dest_count() -> i32;
-extern "C" func _ow_midi_source_name_cf(idx: i32) -> @cPtr;
-extern "C" func _ow_midi_dest_name_cf(idx: i32) -> @cPtr;
+extern "C" fn _ow_midi_dispose(ref: ui32) -> void;
+extern "C" fn _ow_midi_create_client_c(cname: @cStr, outStatus: @cPtr<i32>) -> ui32;
+extern "C" fn _ow_midi_source_count() -> i32;
+extern "C" fn _ow_midi_dest_count() -> i32;
+extern "C" fn _ow_midi_source_name_cf(idx: i32) -> @cPtr;
+extern "C" fn _ow_midi_dest_name_cf(idx: i32) -> @cPtr;
 
-func _midi_err(code: i32, msg: String) -> NSError {
+fn _midi_err(code: i32, msg: String) -> NSError {
     var outErr: NSError? = nil;
     @objc { outErr = _ow_midi_err(code, msg); }
     return outErr!;
@@ -68,7 +68,7 @@ class MidiClient* : NSObject {
         self.close();
     }
 
-    func close*() -> void {
+    fn close*() -> void {
         if self._closed {
             return;
         }
@@ -80,7 +80,7 @@ class MidiClient* : NSObject {
     }
 }
 
-func create_client*(name: String) -> (MidiClient?, NSError?) {
+fn create_client*(name: String) -> (MidiClient?, NSError?) {
     var status: i32 = 0;
     let ref = _ow_midi_create_client_c(name.UTF8String(), &status);
     if ref == 0 || status != 0 {
@@ -92,7 +92,7 @@ func create_client*(name: String) -> (MidiClient?, NSError?) {
     return (mc, nil);
 }
 
-func list_sources*() -> [String] {
+fn list_sources*() -> [String] {
     var out: [String] = [];
     let n = _ow_midi_source_count();
     var i: i32 = 0;
@@ -105,7 +105,7 @@ func list_sources*() -> [String] {
     return out;
 }
 
-func list_destinations*() -> [String] {
+fn list_destinations*() -> [String] {
     var out: [String] = [];
     let n = _ow_midi_dest_count();
     var i: i32 = 0;

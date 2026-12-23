@@ -1,7 +1,7 @@
 # Owift Language Specification & AI Programming Reference (`owift-SPEC.md`)
 
 > **Target Audience:** AI coding agents and developers writing production Owift (`.ow`) programs.  
-> **Scope:** Complete, implementation-verified specification of Owift (v0.3.0 with `try`/`return try` error propagation, flow-sensitive optional narrowing, `@cPtr<T>?`, `Set<T>`, collection higher-order methods, pure Owift `std.json`, `if @available(macOS X.Y)` version guards, `f32` contextual literal inference, `inout`/`&`, `@cSlice<T>`, `switch`/`enum` exhaustiveness, associated-value `enum` tagged unions, `guard let`/`guard cond`, user-defined POD `object<T>` & `func<T>` monomorphization, auto-resolved `std.*` library, frontend static type checker, `owift test`, `owift fmt`, and `owift lsp`).  
+> **Scope:** Complete, implementation-verified specification of Owift (v0.3.0 with `try`/`return try` error propagation, flow-sensitive optional narrowing, `@cPtr<T>?`, `Set<T>`, collection higher-order methods, pure Owift `std.json`, `if @available(macOS X.Y)` version guards, `f32` contextual literal inference, `inout`/`&`, `@cSlice<T>`, `switch`/`enum` exhaustiveness, associated-value `enum` tagged unions, `guard let`/`guard cond`, user-defined POD `object<T>` & `fn<T>` monomorphization, auto-resolved `std.*` library, frontend static type checker, `owift test`, `owift fmt`, and `owift lsp`).  
 > **Compilation Target:** Objective-C (`.h`/`.m`) + C hybrid compiled with Apple Clang (`/usr/bin/clang`, `-fobjc-arc`, `macos_min = "10.9"`+).
 
 ---
@@ -15,7 +15,7 @@ Violating any rule below causes an immediate compile error. Never assume Swift, 
 | `let x = 1` | `let x = 1;` | Every non-block statement requires `;` (except `import`, where `;` is optional). |
 | `if a { ... };`, `defer { ... };`, `@objc { ... };` | No `;` after block statements; no empty `;;` | Trailing `;` after block statements and empty `;` are syntax errors. |
 | `a & b`, `a \| b`, `a ^ b`, `~a`, `a << 2`, `a >> 1` | `a bitand b`, `a bitor b`, `a xor b`, `bitnot a`, `a shl 2`, `a shr 1` | C bitwise operators are banned outside `@objc { ... }`. Unary `&var` is ONLY for `inout` arguments. |
-| `let x*: i32 = 0;`, `foo*()` | `func foo*() -> i32 { ... }` | Export suffix `*` is only allowed immediately (no space) after top-level or direct type-member declaration names. |
+| `let x*: i32 = 0;`, `foo*()` | `fn foo*() -> i32 { ... }` | Export suffix `*` is only allowed immediately (no space) after top-level or direct type-member declaration names. |
 | `t.0`, `pair().1` | `t._0`, `pair()._1`, or `let (a, b) = pair();` | Tuple fields are named `_0`, `_1`, ... |
 | `cond ? a : b` | `if cond { ... } else { ... }` | Ternary operator does not exist. |
 | `a < b < c`, `a = b = c`, `if a = b` | `a < b && b < c`; separate statements | Chained comparisons and assignment expressions are forbidden. |
@@ -49,7 +49,7 @@ owift version                             # Print version, Clang path, macOS SDK
 owift --rebuild-cache                     # Rebuild Cocoa .bridgesupport cache
 ```
 - **Single-file mode:** Pass a `.ow` file directly (`owift run hello.ow`, `owift check hello.ow`, `owift test foo_test.ow`) without needing `owift.toml`.
-- **Project mode:** Run from a directory containing `owift.toml`. All non-test `.ow` files under `src/` and `[dependencies]` are compiled together. `owift test` additionally discovers `*_test.ow` files and executes all zero-arg `func test...() -> void` functions.
+- **Project mode:** Run from a directory containing `owift.toml`. All non-test `.ow` files under `src/` and `[dependencies]` are compiled together. `owift test` additionally discovers `*_test.ow` files and executes all zero-arg `fn test...() -> void` functions.
 - **Compiler:** Prefers Apple Clang (`/usr/bin/clang`); override via `OWIFT_CLANG`.
 - **Build outputs:** `owift run` builds inside `.owift-build/`; `owift build` places the final binary at `./<package.name>`; `owift build --app` creates `./<bundle.name>.app`.
 
@@ -92,7 +92,7 @@ identifier = "com.owift.myapp"
 - Booleans & nil: `true`, `false`, `nil`.
 
 ### 3.2 Hard Keywords
-`func`, `let`, `var`, `class`, `object`, `protocol`, `enum`, `case`, `switch`, `default`, `guard`, `mutating`, `inout`, `override`, `defer`, `extern`, `as`, `in`, `if`, `else`, `for`, `while`, `return`, `break`, `continue`, `nil`, `true`, `false`, `self`, `Self`, `super`, `weak`, `unowned`, `import`, `bitand`, `bitor`, `xor`, `bitnot`, `shl`, `shr`.
+`fn`, `let`, `var`, `class`, `object`, `protocol`, `enum`, `case`, `switch`, `default`, `guard`, `mutating`, `inout`, `override`, `defer`, `extern`, `as`, `in`, `if`, `else`, `for`, `while`, `return`, `break`, `continue`, `nil`, `true`, `false`, `self`, `Self`, `super`, `weak`, `unowned`, `import`, `bitand`, `bitor`, `xor`, `bitnot`, `shl`, `shr`.
 
 ### 3.3 `@` Directives
 - `@objc { ... }`: Raw Objective-C/C block (6-state scanner safely ignores braces inside comments/strings/chars; supports `${var}` substitution).
@@ -110,7 +110,7 @@ identifier = "com.owift.myapp"
 
 - **Module naming:** Relative path under `src/` with `/`, `-`, `.` replaced by `_` (leading digit gets `m_` prefix). E.g. `src/audio/dsp-core.ow` → module `audio_dsp_core`.
 - **Symbol mangling:** Top-level symbols compile to `_ow_<module>_<Symbol>`.
-- **Export visibility (`*`):** Append `*` directly to a top-level or direct member declaration name (`func foo*`, `object Vec2*`, `var rate*`) to export it in the `.h` header. Non-exported symbols are `static` / module-private.
+- **Export visibility (`*`):** Append `*` directly to a top-level or direct member declaration name (`fn foo*`, `object Vec2*`, `var rate*`) to export it in the `.h` header. Non-exported symbols are `static` / module-private.
 - **Imports & Aliases:**
   ```owift
   import math_util
@@ -182,7 +182,7 @@ Highest (1) to lowest (10):
 
 ### 7.1 Functions & Tuple Returns
 ```owift
-func divide*(a: i64, b: i64) -> (i64, bool) {
+fn divide*(a: i64, b: i64) -> (i64, bool) {
     if b == 0 {
         return (0, false);
     }
@@ -193,20 +193,20 @@ let (q, ok) = divide(10, 2);
 let first = divide(10, 2)._0;
 ```
 - Tuples compile to native C `struct`s (`_ow_tuple_*`), even when containing ARC objects (`__strong` fields).
-- External parameter labels are supported (`func resize*(withWidth w: i32, height h: i32) -> void`).
+- External parameter labels are supported (`fn resize*(withWidth w: i32, height h: i32) -> void`).
 
 ### 7.2 `inout` Parameters & `&` Pass-by-Pointer
 ```owift
-@noarc func bump*(acc: inout f32, delta: f32) -> void {
+@noarc fn bump*(acc: inout f32, delta: f32) -> void {
     acc += delta;
 }
 
-@noarc func step*(state: inout FilterState, x: f32) -> f32 {
+@noarc fn step*(state: inout FilterState, x: f32) -> f32 {
     state.z1 = state.a0 * x + state.z1 * state.b1;
     return state.z1;
 }
 
-@noarc func process*(state: inout FilterState, x: f32) -> f32 {
+@noarc fn process*(state: inout FilterState, x: f32) -> f32 {
     state.reset();              // mutating method passes `state` pointer directly
     return step(&state, x);     // forwarding inout -> inout passes `state` without &&
 }
@@ -273,7 +273,7 @@ defer {
   - Emits native Clang `if (@available(macOS X.Y, *)) { ... }` and raises the analyzer's effective minimum macOS version inside the `then` branch.
 - **`guard` early exit (`guard let` / `guard cond`):**
   ```owift
-  func unwrapPositive(x: i64?) -> i64 {
+  fn unwrapPositive(x: i64?) -> i64 {
       guard let v = x else {
           return -1;
       }
@@ -301,11 +301,11 @@ object Vec2* {
     var x: f64;
     var y: f64;
 
-    func lengthSq*() -> f64 {
+    fn lengthSq*() -> f64 {
         return self.x * self.x + self.y * self.y;
     }
 
-    mutating func translate*(dx: f64, dy: f64) -> void {
+    mutating fn translate*(dx: f64, dy: f64) -> void {
         self.x += dx;
         self.y += dy;
     }
@@ -313,22 +313,22 @@ object Vec2* {
 ```
 - Compiles to a plain C `struct` + C functions (`_ow_<mod>_Vec2_<method>`).
 - Constructors: `Vec2()` (zero-init), `Vec2(x: 3.0, y: 4.0)` (labeled; omitted fields zero-initialized), `Vec2(3.0, 4.0)` (positional).
-- `mutating func` requires a mutable `var` or `inout` receiver (calling on `let` is a compile error).
+- `mutating fn` requires a mutable `var` or `inout` receiver (calling on `let` is a compile error).
 - Strictly POD: ARC fields (`String`, `[T]`, `Dict`, `class`) and ARC calls are rejected at compile time by the analyzer; no inheritance, no protocol conformance.
 - **Copy semantics:** Nested pure POD `object` fields are copied by value (full struct copy). However, if an `object` contains raw pointer/view fields (`@cPtr`, `@cPtr<T>`, `@cSlice<T>`), copying the `object` copies only the pointer address (the backing memory is shared).
 
-### 8.1.1 User-Defined Generics (`object<T>` & `func<T>` Monomorphization)
+### 8.1.1 User-Defined Generics (`object<T>` & `fn<T>` Monomorphization)
 ```owift
 object Pair*<T, U> {
     var first*: T;
     var second*: U;
 
-    func getFirst*() -> T {
+    fn getFirst*() -> T {
         return self.first;
     }
 }
 
-@noarc func swap*<T>(a: inout T, b: inout T) -> void {
+@noarc fn swap*<T>(a: inout T, b: inout T) -> void {
     let tmp: T = a;
     a = b;
     b = tmp;
@@ -343,9 +343,9 @@ let nested: Box<Pair<i64, f32>> = Box<Pair<i64, f32>>(value: p);
 ```
 - **Monomorphization:** Concrete instantiations compile to zero-overhead C structs and `static inline` functions (`_ow_<mod>_Pair_i64_f32`, `_ow_<mod>_swap_i64`) with `#ifndef _OW_MONO_...` header guards.
 - **Constraints:**
-  - Generic `class<T>` is **not supported** (use POD `object<T>` or generic `func<T>`).
-  - Type arguments to POD `object<T>` and `@noarc func<T>` must be non-ARC POD types (`Box<String>` is a compile error; regular non-`@noarc` `func identity<T>(v: T) -> T` accepts ARC types such as `String`).
-  - Export `*` attaches directly to the name before `<T>` (`object Box*<T>`, `func swap*<T>`).
+  - Generic `class<T>` is **not supported** (use POD `object<T>` or generic `fn<T>`).
+  - Type arguments to POD `object<T>` and `@noarc fn<T>` must be non-ARC POD types (`Box<String>` is a compile error; regular non-`@noarc` `fn identity<T>(v: T) -> T` accepts ARC types such as `String`).
+  - Export `*` attaches directly to the name before `<T>` (`object Box*<T>`, `fn swap*<T>`).
 
 ### 8.2 `class`, `protocol` & `enum` (Including Associated-Value Tagged Unions)
 ```owift
@@ -380,10 +380,10 @@ enum Shape* {
 
 ### 9.1 `@noarc` Functions
 ```owift
-extern "C" func expf(x: f32) -> f32;
-extern "C" func tanhf(x: f32) -> f32;
+extern "C" fn expf(x: f32) -> f32;
+extern "C" fn tanhf(x: f32) -> f32;
 
-@noarc func calc_coeff*(cutoff_norm: f32) -> f32 {
+@noarc fn calc_coeff*(cutoff_norm: f32) -> f32 {
     return expf(-6.2831853 * cutoff_norm);
 }
 ```
@@ -392,7 +392,7 @@ extern "C" func tanhf(x: f32) -> f32;
 
 ### 9.2 `@cSlice<T>` (Zero-Overhead C Buffer View)
 ```owift
-@noarc func process_block*(state: inout FilterState, var buf: @cSlice<f32>) -> void {
+@noarc fn process_block*(state: inout FilterState, var buf: @cSlice<f32>) -> void {
     for i in 0..<buf.count {
         let x: f32 = buf[i];
         buf[i] = x * state.a0 + 0.25;
@@ -400,7 +400,7 @@ extern "C" func tanhf(x: f32) -> f32;
     }
 }
 
-@noarc func wrap_buffer*(raw: @cPtr, n: i64) -> @cSlice<f32> {
+@noarc fn wrap_buffer*(raw: @cPtr, n: i64) -> @cSlice<f32> {
     return @cSlice<f32>(ptr: raw, count: n);
 }
 ```
@@ -418,7 +418,7 @@ extern "C" func tanhf(x: f32) -> f32;
 
 ### 9.3 `@objc { ... }` Raw Escape Hatch
 ```owift
-func dispatch_audio(raw: @cPtr, n: i64) -> void {
+fn dispatch_audio(raw: @cPtr, n: i64) -> void {
     @objc {
         // Native C/Obj-C syntax (including &, |, <<, Cocoa selectors)
         NSLog(@"frames=%lld", (long long)${n});

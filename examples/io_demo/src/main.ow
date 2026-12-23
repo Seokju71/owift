@@ -1,6 +1,6 @@
 import owift_io.iokit as io
 
-func main() -> void {
+fn main() -> void {
     let ports = io.list_serial_ports();
     print("Serial ports (${ports.count}):");
     for p in ports {

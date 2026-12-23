@@ -12,7 +12,7 @@ import (
 
 func TestVersionGuardUnguardedErrorAndAvailablePass(t *testing.T) {
 	srcUnguarded := `
-func f() -> void {
+fn f() -> void {
     let b = NSButton.buttonWithTitle("OK", target: nil, action: @sel(copy:));
 }
 `
@@ -39,7 +39,7 @@ func f() -> void {
 	}
 
 	srcGuarded := `
-func f() -> void {
+fn f() -> void {
     if @available(macOS 10.12) {
         let _ = NSButton.buttonWithTitle("OK", target: nil, action: @sel(copy:));
     }

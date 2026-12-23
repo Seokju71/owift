@@ -181,7 +181,7 @@ func (p *Parser) parseTopLevelDecl() ast.Decl {
 		if p.cur().Kind == token.FUNC {
 			return p.parseFuncDecl(true, true, false, false, false)
 		}
-		p.diags.Errorf(p.cur().Pos, "@noarc is only allowed on func or init declarations")
+		p.diags.Errorf(p.cur().Pos, "@noarc is only allowed on fn or init declarations")
 		return nil
 	case token.FUNC:
 		return p.parseFuncDecl(true, false, false, false, false)
@@ -202,7 +202,7 @@ func (p *Parser) parseTopLevelDecl() ast.Decl {
 			}
 			return ext
 		}
-		p.diags.ErrorWithHintCode(diagnostic.CodeParseError, p.cur().Pos, "@effect is only allowed on extern declarations", "place @effect(none|alloc|io) directly before extern \"C\" func ...")
+		p.diags.ErrorWithHintCode(diagnostic.CodeParseError, p.cur().Pos, "@effect is only allowed on extern declarations", "place @effect(none|alloc|io) directly before extern \"C\" fn ...")
 		return nil
 	case token.EXTERN:
 		return p.parseExternFuncDecl()
@@ -211,7 +211,16 @@ func (p *Parser) parseTopLevelDecl() ast.Decl {
 	case token.LET, token.VAR, token.WEAK, token.UNOWNED:
 		return p.parseVarOrTupleDecl(true)
 	default:
-		p.diags.Errorf(p.cur().Pos, "unexpected token %s (%q) at top level", p.cur().Kind, p.cur().Literal)
+		if p.cur().Kind == token.IDENT && p.cur().Literal == "func" {
+			p.diags.ErrorWithHintCode(
+				diagnostic.CodeParseError,
+				p.cur().Pos,
+				"'func' is not a valid keyword at top level",
+				"use 'fn' to declare functions in Owift",
+			)
+		} else {
+			p.diags.Errorf(p.cur().Pos, "unexpected token %s (%q) at top level", p.cur().Kind, p.cur().Literal)
+		}
 		p.advance()
 		return nil
 	}
@@ -435,7 +444,7 @@ func (p *Parser) parseFuncDecl(allowExport, noARC, mutating, override, inProtoco
 
 	if p.cur().Kind == token.LBRACE {
 		decl.Body = p.parseBlock(false)
-		p.forbidTrailingSemicolonAfterBlock("func")
+		p.forbidTrailingSemicolonAfterBlock("fn")
 	} else {
 		p.expectSemicolon()
 	}

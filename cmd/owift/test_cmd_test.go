@@ -29,27 +29,27 @@ entry = "src/main.ow"
 [build]
 macos_min = "11.0"
 `
-	mathOw := `func add*(a: i64, b: i64) -> i64 {
+	mathOw := `fn add*(a: i64, b: i64) -> i64 {
     return a + b;
 }
 
-func greet*(name: String) -> String {
+fn greet*(name: String) -> String {
     return "Hello, " + name;
 }
 `
 	mainOw := `import math
-func main() -> void {
+fn main() -> void {
     print(math.greet("World"));
 }
 `
 	mathTestOw := `import math
 
-func test_add() -> void {
+fn test_add() -> void {
     assert(math.add(2, 3) == 5);
     assertEq(math.add(-1, 1), 0, "sum should be zero");
 }
 
-func test_greet() -> void {
+fn test_greet() -> void {
     assertEq(math.greet("Owift"), "Hello, Owift");
 }
 `
@@ -91,11 +91,11 @@ func test_greet() -> void {
 	// 2. Single-file failing test must report failure location and exit non-zero
 	failFile := filepath.Join(t.TempDir(), "fail_test.ow")
 	failSrc := `
-func test_ok() -> void {
+fn test_ok() -> void {
     assert(true);
 }
 
-func test_broken() -> void {
+fn test_broken() -> void {
     assertEq(1 + 1, 3, "math broke");
 }
 `

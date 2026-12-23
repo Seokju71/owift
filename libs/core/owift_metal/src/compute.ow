@@ -66,23 +66,23 @@ class MetalBuffer* : NSObject {
     var _buf: NSObject?;
     var _length: i64;
 
-    func length*() -> i64 {
+    fn length*() -> i64 {
         return self._length;
     }
 
-    func contents*() -> @cPtr {
+    fn contents*() -> @cPtr {
         var ptr: @cPtr = nil;
         @objc { ptr = _ow_mtl_buf_contents(self._buf); }
         return ptr;
     }
 
-    func write_bytes*(src: @cPtr, size: i64, offset: i64) -> bool {
+    fn write_bytes*(src: @cPtr, size: i64, offset: i64) -> bool {
         var ok: bool = false;
         @objc { ok = _ow_mtl_buf_write(self._buf, src, size, offset, self._length); }
         return ok;
     }
 
-    func read_bytes*(dst: @cPtr, size: i64, offset: i64) -> bool {
+    fn read_bytes*(dst: @cPtr, size: i64, offset: i64) -> bool {
         var ok: bool = false;
         @objc { ok = _ow_mtl_buf_read(self._buf, dst, size, offset, self._length); }
         return ok;
@@ -93,7 +93,7 @@ class MetalDevice* : NSObject {
     var _dev: NSObject?;
     var _queue: NSObject?;
 
-    func name*() -> String {
+    fn name*() -> String {
         var out: String = "";
         @objc {
             if (self._dev != nil) out = [(id<MTLDevice>)self._dev name];
@@ -101,7 +101,7 @@ class MetalDevice* : NSObject {
         return out;
     }
 
-    func alloc_bytes*(size: i64) -> MetalBuffer? {
+    fn alloc_bytes*(size: i64) -> MetalBuffer? {
         if size <= 0 || self._dev == nil {
             return nil;
         }
@@ -121,7 +121,7 @@ class MetalDevice* : NSObject {
         return mb;
     }
 
-    func run_compute_buffers*(source: String, fnName: String, buffers: [MetalBuffer], gx: i64, gy: i64, gz: i64) -> (bool, NSError?) {
+    fn run_compute_buffers*(source: String, fnName: String, buffers: [MetalBuffer], gx: i64, gy: i64, gz: i64) -> (bool, NSError?) {
         var outErr: NSError? = nil;
         @objc { outErr = _ow_mtl_run(self._dev, self._queue, source, fnName, buffers, gx, gy, gz); }
         if outErr != nil {
@@ -130,18 +130,18 @@ class MetalDevice* : NSObject {
         return (true, nil);
     }
 
-    func run_compute_2d*(source: String, fnName: String, buf: MetalBuffer, width: i64, height: i64) -> (bool, NSError?) {
+    fn run_compute_2d*(source: String, fnName: String, buf: MetalBuffer, width: i64, height: i64) -> (bool, NSError?) {
         let bufs: [MetalBuffer] = [buf];
         return self.run_compute_buffers(source, fnName, bufs, width, height, 1);
     }
 
-    func run_compute_1d*(source: String, fnName: String, buf: MetalBuffer, count: i64) -> (bool, NSError?) {
+    fn run_compute_1d*(source: String, fnName: String, buf: MetalBuffer, count: i64) -> (bool, NSError?) {
         let bufs: [MetalBuffer] = [buf];
         return self.run_compute_buffers(source, fnName, bufs, count, 1, 1);
     }
 }
 
-func default_device*() -> MetalDevice? {
+fn default_device*() -> MetalDevice? {
     let md = MetalDevice();
     var ok: bool = false;
     @objc {

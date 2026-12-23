@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>content</key>
-	<string>@noarc func ${1:process}*(${2:x: f32}) -&gt; ${3:f32} {
+	<string>@noarc fn ${1:process}*(${2:x: f32}) -&gt; ${3:f32} {
 	return ${0:x};
 }</string>
 	<key>name</key>

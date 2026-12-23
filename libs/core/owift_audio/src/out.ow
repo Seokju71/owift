@@ -46,7 +46,7 @@ class AudioOut* : NSObject {
         self.close();
     }
 
-    func start*() -> (bool, NSError?) {
+    fn start*() -> (bool, NSError?) {
         var ok: bool = false;
         var outErr: NSError? = nil;
         if self._closed || self._unit == nil {
@@ -75,7 +75,7 @@ class AudioOut* : NSObject {
         return (ok, outErr);
     }
 
-    func stop*() -> (bool, NSError?) {
+    fn stop*() -> (bool, NSError?) {
         var ok: bool = false;
         var outErr: NSError? = nil;
         if self._closed || self._unit == nil || !self._running {
@@ -96,7 +96,7 @@ class AudioOut* : NSObject {
         return (ok, outErr);
     }
 
-    func close*() -> void {
+    fn close*() -> void {
         if self._closed {
             return;
         }
@@ -119,20 +119,20 @@ class AudioOut* : NSObject {
         }
     }
 
-    func isRunning*() -> bool {
+    fn isRunning*() -> bool {
         return self._running;
     }
 
-    func sampleRate*() -> f64 {
+    fn sampleRate*() -> f64 {
         return self._sampleRate;
     }
 
-    func channels*() -> i32 {
+    fn channels*() -> i32 {
         return self._channels;
     }
 }
 
-func open_output*(
+fn open_output*(
     sampleRate: f64,
     channels: i32,
     callback: @cFn(@cPtr, @cPtr, i32, i32) -> void,

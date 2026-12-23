@@ -14,11 +14,11 @@ func TestAnalyzerGenericsValidAndNegative(t *testing.T) {
 object Box*<T> {
     var value*: T;
 
-    func get*() -> T {
+    fn get*() -> T {
         return self.value;
     }
 
-    mutating func set*(v: T) -> void {
+    mutating fn set*(v: T) -> void {
         self.value = v;
     }
 }
@@ -28,13 +28,13 @@ object Pair*<T, U> {
     var second*: U;
 }
 
-@noarc func swap*<T>(a: inout T, b: inout T) -> void {
+@noarc fn swap*<T>(a: inout T, b: inout T) -> void {
     let tmp: T = a;
     a = b;
     b = tmp;
 }
 
-@noarc func clampVal*<T>(x: T, lo: T, hi: T) -> T {
+@noarc fn clampVal*<T>(x: T, lo: T, hi: T) -> T {
     if x < lo {
         return lo;
     }
@@ -44,7 +44,7 @@ object Pair*<T, U> {
     return x;
 }
 
-func demo() -> i64 {
+fn demo() -> i64 {
     var a: i64 = 10;
     var b: i64 = 20;
     swap<i64>(&a, &b);
@@ -87,11 +87,11 @@ object Box<T> {
     var value: T;
 }
 
-@noarc func noarcId<T>(v: T) -> T {
+@noarc fn noarcId<T>(v: T) -> T {
     return v;
 }
 
-func testErrors() -> void {
+fn testErrors() -> void {
     var s: Box<String> = Box<String>(value: "hi");
     var wrongArity: Box<i64, f32> = Box<i64>(value: 1);
     let badNoarc: String = noarcId<String>("hi");

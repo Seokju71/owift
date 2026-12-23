@@ -16,11 +16,11 @@ import (
 
 func TestBuildIncrementalAndRunEndToEnd(t *testing.T) {
 	src := `
-func add*(a: i64, b: i64) -> i64 {
+fn add*(a: i64, b: i64) -> i64 {
     return a + b;
 }
 
-func main() -> void {
+fn main() -> void {
     let sum = add(20, 22);
     let pi: f64 = 3.1315;
     let msg = "sum=${sum}, pi=${pi:.2f}, pad=${sum:04d}, hex=${sum:02X}";
@@ -118,7 +118,7 @@ Undefined symbols for architecture x86_64: "_missing_sym"`
 
 func TestBuiltinStringOperatorsAndMethodsEndToEnd(t *testing.T) {
 	src := `
-func main() -> void {
+fn main() -> void {
     let joined = "  Hello, " + "Owift World!  ";
     let trimmed = joined.trim();
     let sliced = trimmed.slice(7, 5);
@@ -183,7 +183,7 @@ func main() -> void {
 
 func TestBuiltinCollectionsMethodsAndEdgeCasesEndToEnd(t *testing.T) {
 	src := `
-func main() -> void {
+fn main() -> void {
     var nums: [i64] = [10, 20, 30];
     nums.insert(1, 15);
     nums.insert(-5, 5);
@@ -257,7 +257,7 @@ func main() -> void {
 
 func TestStringParsingToIntToFloatEdgeCases(t *testing.T) {
 	src := `
-func main() -> void {
+fn main() -> void {
     let a = "42".toInt() ?? -1;
     let b = "  -123  ".toInt() ?? -1;
     let zero = "0".toInt() ?? -1;
@@ -328,24 +328,24 @@ object Vec2* {
     var x: f64;
     var y: f64;
 
-    func lengthSq*() -> f64 {
+    fn lengthSq*() -> f64 {
         return self.x * self.x + self.y * self.y;
     }
 
-    mutating func translate*(dx: f64, dy: f64) -> f64 {
+    mutating fn translate*(dx: f64, dy: f64) -> f64 {
         self.x += dx;
         self.y += dy;
         return self.lengthSq();
     }
 }
 
-@noarc func move_in_noarc*(dx: f64, dy: f64) -> Vec2 {
+@noarc fn move_in_noarc*(dx: f64, dy: f64) -> Vec2 {
     var v = Vec2(x: 1.0, y: 2.0);
     v.translate(dx, dy);
     return v;
 }
 
-func main() -> void {
+fn main() -> void {
     let z = Vec2();
     let partial = Vec2(y: 5.0);
     var v = Vec2(3.0, 4.0);
@@ -395,7 +395,7 @@ func main() -> void {
 
 func TestBuiltinArgsAndFileIOEdgeCases(t *testing.T) {
 	src := `
-func main() -> void {
+fn main() -> void {
     let argv = args();
     let argc = argv.count;
     let a1 = argv[1];
@@ -471,16 +471,16 @@ func TestBuiltinMathAndTimeEdgeCases(t *testing.T) {
 	src := `
 var evalCount: i64 = 0;
 
-func bump(v: i64) -> i64 {
+fn bump(v: i64) -> i64 {
     evalCount += 1;
     return v;
 }
 
-@noarc func dsp_clamp_abs*(x: f32) -> f32 {
+@noarc fn dsp_clamp_abs*(x: f32) -> f32 {
     return clamp(abs(x), 0.0 as f32, 1.0 as f32);
 }
 
-func main() -> void {
+fn main() -> void {
     let m1 = min(10, 3);
     let m2 = max(-5, 7);
     let mf = min(1.5, 2.5);
@@ -554,7 +554,7 @@ func main() -> void {
 
 func TestDeferMutatesOuterVarEndToEnd(t *testing.T) {
 	src := `
-func work() -> i64 {
+fn work() -> i64 {
     var cleaned: i64 = 0;
     var label: String? = "held";
     {
@@ -570,7 +570,7 @@ func work() -> i64 {
     return cleaned;
 }
 
-func main() -> void {
+fn main() -> void {
     var mainFlag: bool = false;
     {
         defer {
@@ -627,7 +627,7 @@ enum Mode {
     case stopped;
 }
 
-func modeLabel(m: Mode) -> String {
+fn modeLabel(m: Mode) -> String {
     switch m {
         case .idle:
             return "IDLE";
@@ -638,7 +638,7 @@ func modeLabel(m: Mode) -> String {
     }
 }
 
-func intBucket(n: i64) -> String {
+fn intBucket(n: i64) -> String {
     var out = "";
     switch n {
         case 0:
@@ -651,7 +651,7 @@ func intBucket(n: i64) -> String {
     return out;
 }
 
-func greetLang(code: String) -> String {
+fn greetLang(code: String) -> String {
     switch code {
         case "ko", "kr":
             return "안녕";
@@ -662,7 +662,7 @@ func greetLang(code: String) -> String {
     }
 }
 
-func main() -> void {
+fn main() -> void {
     let m1: Mode = .idle;
     let m2 = Mode.paused;
     let m3: Mode = .stopped;
@@ -709,7 +709,7 @@ func main() -> void {
 
 func TestGuardLetAndCondEndToEnd(t *testing.T) {
 	src := `
-func parsePositive(x: i64?) -> i64 {
+fn parsePositive(x: i64?) -> i64 {
     guard let v = x else {
         return -1;
     }
@@ -719,14 +719,14 @@ func parsePositive(x: i64?) -> i64 {
     return v * 2;
 }
 
-func greetOpt(name: String?) -> String {
+fn greetOpt(name: String?) -> String {
     guard let n = name else {
         return "anon";
     }
     return "hi," + n;
 }
 
-func sumUntilNeg(vals: [i64]) -> i64 {
+fn sumUntilNeg(vals: [i64]) -> i64 {
     var total: i64 = 0;
     for v in vals {
         guard v != 0 else {
@@ -740,7 +740,7 @@ func sumUntilNeg(vals: [i64]) -> i64 {
     return total;
 }
 
-func main() -> void {
+fn main() -> void {
     let a = parsePositive("bad".toInt());
     let b = parsePositive("-5".toInt());
     let c = parsePositive("7".toInt());
@@ -790,15 +790,15 @@ func main() -> void {
 
 func TestPortedElseErrByteStringAndBitcastEndToEnd(t *testing.T) {
 	src := `
-@noarc func float_bits*(x: f32) -> ui32 {
+@noarc fn float_bits*(x: f32) -> ui32 {
     return bitcast<ui32>(x);
 }
 
-@noarc func dsp_label*() -> @cStr {
+@noarc fn dsp_label*() -> @cStr {
     return b"gain_stage";
 }
 
-func read_or_fallback*(path: String) -> String {
+fn read_or_fallback*(path: String) -> String {
     let text = readFile(path) else err {
         let _e = err;
         return "fallback";
@@ -806,7 +806,7 @@ func read_or_fallback*(path: String) -> String {
     return text;
 }
 
-func main() -> Void {
+fn main() -> Void {
     let argv = args();
     let p = argv[1];
     let _w = writeFile(p, "ok-data");

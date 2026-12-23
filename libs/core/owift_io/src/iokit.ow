@@ -102,16 +102,16 @@ class BatteryInfo* : NSObject {
     }
 }
 
-extern "C" func _ow_io_open_matching(cls: @cStr) -> ui32;
-extern "C" func _ow_io_first_service(cls: @cStr) -> ui32;
-extern "C" func _ow_io_next(iter: ui32) -> ui32;
-extern "C" func _ow_io_release(obj: ui32) -> void;
-extern "C" func _ow_io_entry_name(svc: ui32, buf: @cPtr, cap: i32) -> bool;
-extern "C" func _ow_io_entry_str_prop(svc: ui32, key: @cStr, buf: @cPtr, cap: i32) -> bool;
-extern "C" func _ow_io_entry_i32_prop(svc: ui32, key: @cStr) -> i32;
-extern "C" func _ow_io_entry_bool_prop(svc: ui32, key: @cStr) -> bool;
+extern "C" fn _ow_io_open_matching(cls: @cStr) -> ui32;
+extern "C" fn _ow_io_first_service(cls: @cStr) -> ui32;
+extern "C" fn _ow_io_next(iter: ui32) -> ui32;
+extern "C" fn _ow_io_release(obj: ui32) -> void;
+extern "C" fn _ow_io_entry_name(svc: ui32, buf: @cPtr, cap: i32) -> bool;
+extern "C" fn _ow_io_entry_str_prop(svc: ui32, key: @cStr, buf: @cPtr, cap: i32) -> bool;
+extern "C" fn _ow_io_entry_i32_prop(svc: ui32, key: @cStr) -> i32;
+extern "C" fn _ow_io_entry_bool_prop(svc: ui32, key: @cStr) -> bool;
 
-func _entry_name(svc: ui32) -> String {
+fn _entry_name(svc: ui32) -> String {
     var buf: @cArray<i8, 256>;
     if _ow_io_entry_name(svc, buf.ptr, buf.count as i32) {
         return NSString.stringWithUTF8String(buf.asCStr()) ?? "";
@@ -119,7 +119,7 @@ func _entry_name(svc: ui32) -> String {
     return "";
 }
 
-func _entry_str_prop(svc: ui32, key: String) -> String? {
+fn _entry_str_prop(svc: ui32, key: String) -> String? {
     var buf: @cArray<i8, 1024>;
     if _ow_io_entry_str_prop(svc, key.UTF8String(), buf.ptr, buf.count as i32) {
         return NSString.stringWithUTF8String(buf.asCStr());
@@ -127,15 +127,15 @@ func _entry_str_prop(svc: ui32, key: String) -> String? {
     return nil;
 }
 
-func _entry_i32_prop(svc: ui32, key: String) -> i32 {
+fn _entry_i32_prop(svc: ui32, key: String) -> i32 {
     return _ow_io_entry_i32_prop(svc, key.UTF8String());
 }
 
-func _entry_bool_prop(svc: ui32, key: String) -> bool {
+fn _entry_bool_prop(svc: ui32, key: String) -> bool {
     return _ow_io_entry_bool_prop(svc, key.UTF8String());
 }
 
-func list_serial_ports*() -> [String] {
+fn list_serial_ports*() -> [String] {
     var out: [String] = [];
     let iter = _ow_io_open_matching("IOSerialBSDClient".UTF8String());
     if iter == 0 {
@@ -153,7 +153,7 @@ func list_serial_ports*() -> [String] {
     return out;
 }
 
-func list_services*(className: String) -> [String] {
+fn list_services*(className: String) -> [String] {
     var out: [String] = [];
     let iter = _ow_io_open_matching(className.UTF8String());
     if iter == 0 {
@@ -172,7 +172,7 @@ func list_services*(className: String) -> [String] {
     return out;
 }
 
-func list_usb_devices*() -> [UsbDeviceInfo] {
+fn list_usb_devices*() -> [UsbDeviceInfo] {
     var out: [UsbDeviceInfo] = [];
     var iter = _ow_io_open_matching("IOUSBHostDevice".UTF8String());
     if iter == 0 {
@@ -195,7 +195,7 @@ func list_usb_devices*() -> [UsbDeviceInfo] {
     return out;
 }
 
-func battery_info*() -> BatteryInfo {
+fn battery_info*() -> BatteryInfo {
     let info = BatteryInfo();
     let svc = _ow_io_first_service("AppleSmartBattery".UTF8String());
     if svc == 0 {

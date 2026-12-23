@@ -22,7 +22,7 @@ enum Shape {
     case rect(f64, f64);
 }
 
-@noarc func area(s: Shape) -> f64 {
+@noarc fn area(s: Shape) -> f64 {
     switch s {
     case .point:
         return 0.0;
@@ -33,7 +33,7 @@ enum Shape {
     }
 }
 
-func describe(r: Result) -> String {
+fn describe(r: Result) -> String {
     switch r {
     case .ok(let v):
         return "ok:${v}";
@@ -66,7 +66,7 @@ object PodHolder {
     var r: Result;
 }
 
-func badUses() -> void {
+fn badUses() -> void {
     let r1 = Result.ok("wrong");
     let r2 = Result.ok(1, 2);
     switch r1 {

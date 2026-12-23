@@ -154,7 +154,7 @@
 						</dict>
 					</dict>
 					<key>match</key>
-					<string>\b(func)\s+([A-Za-z_][A-Za-z0-9_]*)(\*?)</string>
+					<string>\b(fn)\s+([A-Za-z_][A-Za-z0-9_]*)(\*?)</string>
 				</dict>
 				<dict>
 					<key>captures</key>
@@ -198,7 +198,7 @@
 				</dict>
 				<dict>
 					<key>match</key>
-					<string>\b(func|let|var|class|object|protocol|enum|case|mutating|inout|override|weak|unowned)\b</string>
+					<string>\b(fn|let|var|class|object|protocol|enum|case|mutating|inout|override|weak|unowned)\b</string>
 					<key>name</key>
 					<string>keyword.declaration.owift</string>
 				</dict>

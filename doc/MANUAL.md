@@ -15,7 +15,7 @@ Swift/C/Objective-C 습관으로 코드를 작성하면 컴파일 에러가 발�
 | `let x = 1` (세미콜론 생략) | `let x = 1;` | 비블록 문장은 `;` 필수 (`import` 문만 `;` 생략 허용) |
 | `defer { ... };` / `@objc { ... };` / `if a { ... };` | `defer { ... }` / `@objc { ... }` | 블록 문장 뒤에 `;` 금지, 빈 문장 `;;` 금지 |
 | `a & b`, `a \| b`, `a ^ b`, `~a`, `a << 2`, `a >> 1` | `a bitand b`, `a bitor b`, `a xor b`, `bitnot a`, `a shl 2`, `a shr 1` | 일반 `.ow` 모드에서 C 비트 기호 금지 (단항 `&var`는 `inout` 전달 전용) |
-| `let z = foo*;` / `let y*: i32 = 0;` | `func foo*() -> i32 { ... }` | `*`는 최상위/타입 멤버 선언 직후(공백 없이)에만 허용 |
+| `let z = foo*;` / `let y*: i32 = 0;` | `fn foo*() -> i32 { ... }` | `*`는 최상위/타입 멤버 선언 직후(공백 없이)에만 허용 |
 | `t.0`, `load().1` | `t._0`, `load()._1` 또는 `let (a, b) = load();` | 숫자 점 접근(`.0`) 금지, `_0` 인덱스만 허용 |
 | `cond ? a : b` | `if cond { ... } else { ... }` | 삼항 연산자 제거됨 |
 | `a < b < c` / `a = b = c` / `if a = b` | `a < b && b < c` / 문장 분리 | 연쇄 비교·표현식 대입 금지 |
@@ -49,7 +49,7 @@ owift --rebuild-cache                     # Cocoa .bridgesupport gob 캐시 재�
 ```
 - **`owift init` 실행 스크립트(`run.sh`):** 생성 시 현재 디렉토리 이름으로 `[package].name`과 `[bundle].name`을 자동 설정하고, `./run.sh`로 바로 실행하거나 `./run.sh --app`으로 `<디렉토리명>.app`을 빌드·실행할 수 있는 `run.sh`를 함께 생성합니다.
 - 기본 컴파일러는 macOS **Apple Clang (`/usr/bin/clang`)**을 우선 사용합니다(`OWIFT_CLANG` 환경 변수로 재정의 가능).
-- **`owift test` 내장 테스트 러너:** 프로젝트 내 `*_test.ow` 파일(또는 지정한 단일 `.ow` 파일)에서 파라미터 없는 `func test...() -> void` 함수를 자동 수집해 실행합니다. 일반 `build`/`run`/`check`에서는 `*_test.ow`가 자동 제외됩니다.
+- **`owift test` 내장 테스트 러너:** 프로젝트 내 `*_test.ow` 파일(또는 지정한 단일 `.ow` 파일)에서 파라미터 없는 `fn test...() -> void` 함수를 자동 수집해 실행합니다. 일반 `build`/`run`/`check`에서는 `*_test.ow`가 자동 제외됩니다.
 - **`owift fmt` 코드 포매터:** `owift fmt`(재귀 포매팅), `owift fmt --check`(CI 포맷 검사), `owift fmt --stdout file.ow`(표준 출력 미리보기)를 지원합니다. 주석과 `@objc { ... }` 블록을 보존하며 멱등성을 보장합니다.
 - **`owift lsp` 언어 서버:** 표준 LSP 3.17 JSON-RPC 2.0(stdio) 서버로 실시간 진단, Quick Fix, 호버, 정의 이동, 자동완성, 문서 포매팅을 제공합니다. `editors/vscode-owift/` 확장이 `owift.enableLSP`(기본값 `true`) 설정으로 자동 연동합니다.
 - **출력 위치 분리:**
@@ -98,11 +98,11 @@ cocoa_ui = "core/cocoa_ui"
 
 ### 2.2 외부 노출 접미사 `*`
 - **허용 위치:**
-  1. 최상위 선언 식별자 직후(공백 없이): `func add*`, `class Player*`, `object Vec2*`, `protocol Renderable*`, `enum Mode*`, 전역 `let`/`var`
-  2. 타입 본문 직속 멤버 선언 식별자 직후: `func render*`, `var rate*`
+  1. 최상위 선언 식별자 직후(공백 없이): `fn add*`, `class Player*`, `object Vec2*`, `protocol Renderable*`, `enum Mode*`, 전역 `let`/`var`
+  2. 타입 본문 직속 멤버 선언 식별자 직후: `fn render*`, `var rate*`
 - **규칙:**
   - `*`가 붙은 심볼만 `.h`에 공개되며, 나머지는 `.m` 내부 `static`으로 은닉됩니다.
-  - 같은 스코프에서 `func add*`와 `func add`처럼 `*` 유무만 다른 중복 선언은 에러입니다.
+  - 같은 스코프에서 `fn add*`와 `fn add`처럼 `*` 유무만 다른 중복 선언은 에러입니다.
   - 로컬 선언(`let x*`)이나 표현식/호출부(`foo*`)의 `*`는 문법 에러입니다.
 
 ### 2.3 모듈 `import` 및 별칭 (`as`)
@@ -208,7 +208,7 @@ if let s = opt {
 - 원시 타입(`i8`~`f64`, `bool`) 요소는 컬렉션 저장 시 `@(...)`(`NSNumber *`)로 자동 박싱되고, 인덱스 조회·`for v in arr` 순회 시 자동 언박싱됩니다.
 - **내장 배열 메서드 (`[T]`):** `count`, `isEmpty()`, `contains(v)`, `first()`, `last()`, `append(v)`, `pop()`, `removeAt(i)`, `insert(i, v)`, `clear()`, `join(sep)`(`[String]`). 인덱스 읽기/쓰기·`removeAt`·`insert`·`pop`은 범위 초과/빈 배열 시 크래시 없이 안전하게 기본값(`0`/`nil`) 또는 클램핑으로 처리됩니다.
 - **내장 딕셔너리 메서드 (`Dict<K, V>`):** `count`, `isEmpty()`, `has(k)`, `remove(k)`, `keys()`, `values()`, `clear()` (`nil` 키/값 방어 포함).
-- 함수 파라미터에 `var`를 붙이면(`func sort*(var arr: [i64]) -> void`) 가변 컬렉션(`NSMutableArray *` / `NSMutableDictionary *`)으로 전달받아 인플레이스 수정이 가능합니다. 불변(`let`/일반 파라미터) 컬렉션에 대입·`append`/`pop`/`removeAt`/`insert`/`remove`/`clear`를 호출하거나 `var` 파라미터에 `let` 컬렉션을 넘기면 `analyzer`가 컴파일 에러로 차단합니다.
+- 함수 파라미터에 `var`를 붙이면(`fn sort*(var arr: [i64]) -> void`) 가변 컬렉션(`NSMutableArray *` / `NSMutableDictionary *`)으로 전달받아 인플레이스 수정이 가능합니다. 불변(`let`/일반 파라미터) 컬렉션에 대입·`append`/`pop`/`removeAt`/`insert`/`remove`/`clear`를 호출하거나 `var` 파라미터에 `let` 컬렉션을 넘기면 `analyzer`가 컴파일 에러로 차단합니다.
 - `??` 연산자는 Clang 블록 표현식(`({ ... })`)으로 생성되므로 좌변 표현식(`dict[nextKey()] ?? 0` 등)이 부수 효과와 무관하게 **정확히 1회만 평가**됩니다.
 - 값 타입 옵셔널(`i64?`, `Point?`)은 태그드 구조체 `_ow_opt_<Type>`로, 참조 타입 옵셔널은 `nil`로 매핑됩니다.
 
@@ -249,7 +249,7 @@ let elapsed = nowMs() - t0;
 // src/math_test.ow
 import math
 
-func test_add() -> void {
+fn test_add() -> void {
     assert(math.add(2, 3) == 5);
     assertEq(math.add(-1, 1), 0, "합이 0이어야 함");
 }
@@ -283,11 +283,11 @@ func test_add() -> void {
 
 ### 5.1 함수 & 튜플 반환 (ARC 안전 C `struct`)
 ```owift
-func load_pair*(id: i64) -> (String?, NSError?) {
+fn load_pair*(id: i64) -> (String?, NSError?) {
     return ("ok", nil);
 }
 
-func use_pair*() -> void {
+fn use_pair*() -> void {
     let (text, err) = load_pair(1);   // 구조 분해
     let onlyText = load_pair(2)._0;   // ._0 인덱스 접근
 }
@@ -324,7 +324,7 @@ enum Result* {
     case err(String);
 }
 
-func unwrapPositive*(x: i64?) -> i64 {
+fn unwrapPositive*(x: i64?) -> i64 {
     guard let v = x else {
         return -1;
     }
@@ -334,7 +334,7 @@ func unwrapPositive*(x: i64?) -> i64 {
     return v;
 }
 
-func describe*(r: Result) -> String {
+fn describe*(r: Result) -> String {
     switch r {
     case .ok(let v):
         return "ok:${v}";
@@ -343,7 +343,7 @@ func describe*(r: Result) -> String {
     }
 }
 
-func run*() -> void {
+fn run*() -> void {
     defer {
         print("cleanup in LIFO order");
     }
@@ -375,11 +375,11 @@ object Vec2* {
     var x: f64;
     var y: f64;
 
-    func lengthSq*() -> f64 {
+    fn lengthSq*() -> f64 {
         return self.x * self.x + self.y * self.y;
     }
 
-    mutating func translate*(dx: f64, dy: f64) -> void {
+    mutating fn translate*(dx: f64, dy: f64) -> void {
         self.x += dx;
         self.y += dy;
     }
@@ -387,22 +387,22 @@ object Vec2* {
 ```
 - C `struct` + 외부 C 함수 메서드로 생성됩니다.
 - 생성자 문법: `Vec2()`(0 초기화), `Vec2(x: 3.0, y: 4.0)`(레이블 초기화, 생략 필드는 0), `Vec2(3.0, 4.0)`(위치 초기화) 모두 `@noarc` 내부 포함 순수 Owift에서 직접 지원됩니다.
-- `mutating func`는 `var` 인스턴스에서만 호출 가능하며(`let` 인스턴스 호출 시 `analyzer`가 차단), 메서드 내부의 `self.x`는 자동으로 `self->x`로 생성됩니다.
+- `mutating fn`는 `var` 인스턴스에서만 호출 가능하며(`let` 인스턴스 호출 시 `analyzer`가 차단), 메서드 내부의 `self.x`는 자동으로 `self->x`로 생성됩니다.
 - 필드와 메서드 모두 ARC 객체(`String`, `class`, `[T]`, `Dict`, `print`, `@objc`) 사용이 전면 금지됩니다.
 - 상속 및 프로토콜 채택 불가.
 
-### 6.1.1 사용자 정의 제네릭 (`object<T>`, `func<T>` C 단형화)
+### 6.1.1 사용자 정의 제네릭 (`object<T>`, `fn<T>` C 단형화)
 ```owift
 object Pair*<T, U> {
     var first*: T;
     var second*: U;
 
-    func getFirst*() -> T {
+    fn getFirst*() -> T {
         return self.first;
     }
 }
 
-@noarc func swap*<T>(a: inout T, b: inout T) -> void {
+@noarc fn swap*<T>(a: inout T, b: inout T) -> void {
     let tmp: T = a;
     a = b;
     b = tmp;
@@ -415,22 +415,22 @@ swap(&a, &b);          // 인자 타입으로부터 자동 추론
 let p = Pair<i64, f32>(first: a, second: 1.5);
 ```
 - 인스턴스화 시점에 구체 타입별 C 구조체와 `static inline` 함수(`_ow_<mod>_Pair_i64_f32`, `_ow_<mod>_swap_i64`)로 단형화(Monomorphization)되어 런타임 오버헤드가 0입니다.
-- **제약:** `class<T>` 제네릭은 지원하지 않습니다. POD `object<T>`와 `@noarc func<T>`에는 비-ARC POD 타입 인자만 허용되며(`Box<String>` 컴파일 에러), 일반 `func<T>`는 `String` 등 ARC 타입도 허용합니다. 외부 노출 `*`는 타입 파라미터 앞에 붙입니다(`object Box*<T>`, `func swap*<T>`).
+- **제약:** `class<T>` 제네릭은 지원하지 않습니다. POD `object<T>`와 `@noarc fn<T>`에는 비-ARC POD 타입 인자만 허용되며(`Box<String>` 컴파일 에러), 일반 `fn<T>`는 `String` 등 ARC 타입도 허용합니다. 외부 노출 `*`는 타입 파라미터 앞에 붙입니다(`object Box*<T>`, `fn swap*<T>`).
 
 ### 6.2 `protocol` & `class` (ARC 참조 타입)
 ```owift
 protocol AudioRenderable* : NSObject {
-    func render*(frames: i32) -> void;
+    fn render*(frames: i32) -> void;
 }
 
 class AppDelegate* : NSObject, NSApplicationDelegate, AudioRenderable {
     weak var owner: NSObject?;
 
-    override func applicationDidFinishLaunching(notification: NSNotification) -> void {
+    override fn applicationDidFinishLaunching(notification: NSNotification) -> void {
         // ...
     }
 
-    func render*(frames: i32) -> void {
+    fn render*(frames: i32) -> void {
         // ...
     }
 
@@ -449,9 +449,9 @@ class AppDelegate* : NSObject, NSApplicationDelegate, AudioRenderable {
 
 ### 7.1 `@noarc` 실시간 DSP 함수
 ```owift
-extern "C" func tanhf(x: f32) -> f32;
+extern "C" fn tanhf(x: f32) -> f32;
 
-@noarc func soft_clip*(x: f32) -> f32 {
+@noarc fn soft_clip*(x: f32) -> f32 {
     return tanhf(x);
 }
 ```
@@ -461,12 +461,12 @@ extern "C" func tanhf(x: f32) -> f32;
 
 ### 7.2 `inout` 파라미터와 `&` 주소 전달
 ```owift
-@noarc func step*(state: inout FilterState, x: f32) -> f32 {
+@noarc fn step*(state: inout FilterState, x: f32) -> f32 {
     state.z1 = state.a0 * x + state.z1 * state.b1;
     return state.z1;
 }
 
-@noarc func process*(state: inout FilterState, x: f32) -> f32 {
+@noarc fn process*(state: inout FilterState, x: f32) -> f32 {
     state.reset();              // mutating 메서드는 state 포인터 직접 전달
     return step(&state, x);     // inout -> inout 포워딩 (&& 중복 없음)
 }
@@ -479,7 +479,7 @@ let out = process(&st, 1.0);
 
 ### 7.3 `@cSlice<T>` 비소유 C 버퍼 뷰
 ```owift
-@noarc func process_block*(state: inout FilterState, var buf: @cSlice<f32>) -> void {
+@noarc fn process_block*(state: inout FilterState, var buf: @cSlice<f32>) -> void {
     for i in 0..<buf.count {
         let x: f32 = buf[i];
         buf[i] = x * state.a0 + 0.25;
@@ -487,7 +487,7 @@ let out = process(&st, 1.0);
     }
 }
 
-@noarc func wrap*(raw: @cPtr, n: i64) -> @cSlice<f32> {
+@noarc fn wrap*(raw: @cPtr, n: i64) -> @cSlice<f32> {
     return @cSlice<f32>(ptr: raw, count: n);
 }
 ```
@@ -498,7 +498,7 @@ let out = process(&st, 1.0);
 
 ### 7.4 `@objc { ... }` 원시 블록
 ```owift
-func log_value(x: i64) -> void {
+fn log_value(x: i64) -> void {
     @objc {
         // 6상태 스캐너가 주석/문자열/문자 리터럴 내 중괄호를 안전하게 무시함
         NSLog(@"value = %lld", (long long)${x});

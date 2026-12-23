@@ -6,12 +6,12 @@ class HttpResponse* : NSObject {
     var headers*: Dict<String, String> = Dict<String, String>{};
     var error*: String?;
 
-    func ok*() -> bool {
+    fn ok*() -> bool {
         return self.error == nil && self.statusCode >= 200 && self.statusCode < 300;
     }
 }
 
-func request*(method: String, url: String, headers: Dict<String, String>, body: String?) -> HttpResponse {
+fn request*(method: String, url: String, headers: Dict<String, String>, body: String?) -> HttpResponse {
     let resp = HttpResponse();
     @objc {
         NSURL *nsurl = [NSURL URLWithString:url];
@@ -64,12 +64,12 @@ func request*(method: String, url: String, headers: Dict<String, String>, body: 
     return resp;
 }
 
-func get*(url: String) -> HttpResponse {
+fn get*(url: String) -> HttpResponse {
     let emptyHeaders: Dict<String, String> = Dict<String, String>{};
     return request("GET", url, emptyHeaders, nil);
 }
 
-func post*(url: String, body: String, contentType: String) -> HttpResponse {
+fn post*(url: String, body: String, contentType: String) -> HttpResponse {
     var hdrs: Dict<String, String> = Dict<String, String>{};
     hdrs["Content-Type"] = contentType;
     return request("POST", url, hdrs, body);

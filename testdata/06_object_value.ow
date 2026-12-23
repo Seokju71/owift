@@ -2,20 +2,20 @@ object Vec2* {
     var x: f64;
     var y: f64;
 
-    func lengthSq*() -> f64 {
+    fn lengthSq*() -> f64 {
         return self.x * self.x + self.y * self.y;
     }
 
-    mutating func translate*(dx: f64, dy: f64) -> void {
+    mutating fn translate*(dx: f64, dy: f64) -> void {
         self.x += dx;
         self.y += dy;
     }
 }
 
-@noarc func process_dsp*(buf: @cPtr, frames: i32, cb: @cFn(f32) -> f32) -> void {
+@noarc fn process_dsp*(buf: @cPtr, frames: i32, cb: @cFn(f32) -> f32) -> void {
     for i in 0..<frames {
         let _ = i;
     }
 }
 
-extern "C" func tanhf(x: f32) -> f32;
+extern "C" fn tanhf(x: f32) -> f32;

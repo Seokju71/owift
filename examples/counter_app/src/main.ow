@@ -1,7 +1,7 @@
 import cocoa_ui.app as app
 import cocoa_ui.controls as ui
 
-func main() -> void {
+fn main() -> void {
     let win = app.window("Owift Counter", 320.0, 180.0);
     let label = ui.label(win, "Count: 0", 20.0, 105.0, 280.0, 40.0);
     var count: i32 = 0;

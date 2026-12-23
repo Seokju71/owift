@@ -2,7 +2,7 @@ import canvas as gfx
 import image as ci
 import std.fs as fs
 
-func test_bitmap_create_and_export_png() -> void {
+fn test_bitmap_create_and_export_png() -> void {
     let optBmp = gfx.bitmap(64, 64);
     guard let bmp = optBmp else {
         assert(false, "bitmap(64, 64) should succeed");
@@ -23,12 +23,12 @@ func test_bitmap_create_and_export_png() -> void {
     bmp.close();
 }
 
-func test_bitmap_invalid_size() -> void {
+fn test_bitmap_invalid_size() -> void {
     assert(gfx.bitmap(0, 64) == nil, "0 width should return nil");
     assert(gfx.bitmap(64, -1) == nil, "negative height should return nil");
 }
 
-func test_coreimage_filter_chain() -> void {
+fn test_coreimage_filter_chain() -> void {
     let optBmp = gfx.bitmap(32, 32);
     guard let bmp = optBmp else {
         assert(false, "bitmap(32, 32) should succeed");

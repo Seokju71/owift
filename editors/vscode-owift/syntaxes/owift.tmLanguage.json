@@ -63,7 +63,7 @@
     "declarations": {
       "patterns": [
         {
-          "match": "\\b(func)\\s+([A-Za-z_][A-Za-z0-9_]*)(\\*?)",
+          "match": "\\b(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)(\\*?)",
           "captures": {
             "1": { "name": "keyword.declaration.function.owift" },
             "2": { "name": "entity.name.function.owift" },
@@ -92,7 +92,7 @@
         },
         {
           "name": "keyword.declaration.owift",
-          "match": "\\b(func|let|var|class|object|protocol|enum|case|mutating|inout|override|weak|unowned)\\b"
+          "match": "\\b(fn|let|var|class|object|protocol|enum|case|mutating|inout|override|weak|unowned)\\b"
         },
         {
           "name": "keyword.operator.word.owift",

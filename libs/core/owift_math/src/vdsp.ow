@@ -20,28 +20,28 @@ void _ow_c_vdsp_vclr(float *c, long ic, unsigned long n) {
 }
 }
 
-extern "C" func _ow_c_vdsp_vsmul(a: @cPtr<f32>, ia: isize, b: @cPtr<f32>, c: @cPtr<f32>, ic: isize, n: usize) -> void;
-extern "C" func _ow_c_vdsp_vadd(a: @cPtr<f32>, ia: isize, b: @cPtr<f32>, ib: isize, c: @cPtr<f32>, ic: isize, n: usize) -> void;
-extern "C" func _ow_c_vdsp_maxmgv(a: @cPtr<f32>, ia: isize, c: @cPtr<f32>, n: usize) -> void;
-extern "C" func _ow_c_vdsp_dotpr(a: @cPtr<f32>, ia: isize, b: @cPtr<f32>, ib: isize, c: @cPtr<f32>, n: usize) -> void;
-extern "C" func _ow_c_vdsp_vclr(c: @cPtr<f32>, ic: isize, n: usize) -> void;
+extern "C" fn _ow_c_vdsp_vsmul(a: @cPtr<f32>, ia: isize, b: @cPtr<f32>, c: @cPtr<f32>, ic: isize, n: usize) -> void;
+extern "C" fn _ow_c_vdsp_vadd(a: @cPtr<f32>, ia: isize, b: @cPtr<f32>, ib: isize, c: @cPtr<f32>, ic: isize, n: usize) -> void;
+extern "C" fn _ow_c_vdsp_maxmgv(a: @cPtr<f32>, ia: isize, c: @cPtr<f32>, n: usize) -> void;
+extern "C" fn _ow_c_vdsp_dotpr(a: @cPtr<f32>, ia: isize, b: @cPtr<f32>, ib: isize, c: @cPtr<f32>, n: usize) -> void;
+extern "C" fn _ow_c_vdsp_vclr(c: @cPtr<f32>, ic: isize, n: usize) -> void;
 
-@noarc func vsmul*(a: @cPtr<f32>, ia: isize, b: @cPtr<f32>, c: @cPtr<f32>, ic: isize, n: usize) -> void {
+@noarc fn vsmul*(a: @cPtr<f32>, ia: isize, b: @cPtr<f32>, c: @cPtr<f32>, ic: isize, n: usize) -> void {
     _ow_c_vdsp_vsmul(a, ia, b, c, ic, n);
 }
 
-@noarc func vadd*(a: @cPtr<f32>, ia: isize, b: @cPtr<f32>, ib: isize, c: @cPtr<f32>, ic: isize, n: usize) -> void {
+@noarc fn vadd*(a: @cPtr<f32>, ia: isize, b: @cPtr<f32>, ib: isize, c: @cPtr<f32>, ic: isize, n: usize) -> void {
     _ow_c_vdsp_vadd(a, ia, b, ib, c, ic, n);
 }
 
-@noarc func maxmgv*(a: @cPtr<f32>, ia: isize, c: @cPtr<f32>, n: usize) -> void {
+@noarc fn maxmgv*(a: @cPtr<f32>, ia: isize, c: @cPtr<f32>, n: usize) -> void {
     _ow_c_vdsp_maxmgv(a, ia, c, n);
 }
 
-@noarc func dotpr*(a: @cPtr<f32>, ia: isize, b: @cPtr<f32>, ib: isize, c: @cPtr<f32>, n: usize) -> void {
+@noarc fn dotpr*(a: @cPtr<f32>, ia: isize, b: @cPtr<f32>, ib: isize, c: @cPtr<f32>, n: usize) -> void {
     _ow_c_vdsp_dotpr(a, ia, b, ib, c, n);
 }
 
-@noarc func vclr*(c: @cPtr<f32>, ic: isize, n: usize) -> void {
+@noarc fn vclr*(c: @cPtr<f32>, ic: isize, n: usize) -> void {
     _ow_c_vdsp_vclr(c, ic, n);
 }

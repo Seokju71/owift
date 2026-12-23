@@ -24,7 +24,7 @@
 - **구현 내역:**
   - `owift test [--verbose] [path]` CLI 명령 추가 (`cmd/owift/test_cmd.go`)
   - 프로젝트 모드(`*_test.ow` 자동 수집 + `src/` 모듈 및 `[dependencies]` 링크, 일반 빌드에서는 `*_test.ow` 자동 제외) 및 단일 파일 모드(`owift test foo_test.ow`) 지원
-  - 파라미터 없는 `void` 함수(`func test...() -> void`, `Void` 별칭 허용) 자동 수집 및 테스트 하네스(`codegen.GenerateTestRunner`) 생성
+  - 파라미터 없는 `void` 함수(`fn test...() -> void`, `Void` 별칭 허용) 자동 수집 및 테스트 하네스(`codegen.GenerateTestRunner`) 생성
   - 내장 `assert(cond [, msg])`, `assertEq(a, b [, msg])` 정적 타입 검사 및 코드 생성 지원 (테스트 실패 시 파일·라인·메시지 출력 및 non-zero 종료 코드 반환)
   - Clang 헤더 검색을 `-iquote`로 개선해 `math.ow` 등 C 표준 헤더 동명 모듈 충돌 방지
   - E2E 테스트(`TestOwiftTestRunnerPassAndFail`) 통과 확인.
@@ -33,10 +33,10 @@
 
 ## P1 — 언어 표현력 및 표준 라이브러리 확장
 
-### 4. 사용자 정의 제네릭 (`object`, `func`) — ✅ 완료
+### 4. 사용자 정의 제네릭 (`object`, `fn`) — ✅ 완료
 - **구현 내역:**
-  - `internal/ast/ast.go`, `internal/parser/parser.go`, `internal/lexer/lexer.go`: `object Name*<T, U>`, `func name*<T>(...)` / `@noarc func name*<T>(...)`, `Type<A, B>` 타입 인자, `callee<A, B>(...)` 제네릭 호출 파싱 및 중첩 제네릭(`Box<Pair<i64, f32>>`) `>>` 토큰 처리, `class Foo<T>` 명시적 차단
-  - `internal/analyzer/generics.go`, `internal/analyzer/checker.go`, `internal/analyzer/types.go`: 제네릭 타입 파라미터 스코프, 타입 치환(`SubstituteType`), 호출부 타입 인자 추론(`swap(&a, &b)`), POD `object<T>` / `@noarc func<T>`의 ARC 타입 인자 차단, 전이적 인스턴스화 수집(`expandTransitiveGenerics`)
+  - `internal/ast/ast.go`, `internal/parser/parser.go`, `internal/lexer/lexer.go`: `object Name*<T, U>`, `fn name*<T>(...)` / `@noarc fn name*<T>(...)`, `Type<A, B>` 타입 인자, `callee<A, B>(...)` 제네릭 호출 파싱 및 중첩 제네릭(`Box<Pair<i64, f32>>`) `>>` 토큰 처리, `class Foo<T>` 명시적 차단
+  - `internal/analyzer/generics.go`, `internal/analyzer/checker.go`, `internal/analyzer/types.go`: 제네릭 타입 파라미터 스코프, 타입 치환(`SubstituteType`), 호출부 타입 인자 추론(`swap(&a, &b)`), POD `object<T>` / `@noarc fn<T>`의 ARC 타입 인자 차단, 전이적 인스턴스화 수집(`expandTransitiveGenerics`)
   - `internal/codegen/generics.go`, `internal/codegen/objc_gen.go`: 구체 타입별 0-overhead C 단형화(`_ow_<mod>_<Name>_<T1>_<T2>`, `#ifndef _OW_MONO_...` 가드, `static inline` 메서드/함수), 크로스 모듈 및 호출자 로컬 타입 인자(`util.Box<Point>`) 지원
   - 단위 테스트(`TestAnalyzerGenericsValidAndNegative`) 및 멀티모듈 E2E 테스트(`TestGenericsMonomorphizationEndToEnd`) 통과 확인.
 
@@ -105,7 +105,7 @@
 | **3** | **P0-3. `owift test` 내장 테스트 러너** | ✅ 완료 — Owift 자체 라이브러리(`libs/`)의 자동 회귀 테스트 기반 확보 |
 | **4** | **P1-5 (1단계). `guard let` / `guard cond`** | ✅ 완료 — 옵셔널/조건 조기 탈출로 코드 중첩 대폭 감소 |
 | **5** | **P1-7 + P1-6 (`import` 규칙 반영 + `libs/std` 자동 해석)** | ✅ 완료 — `@objc` 없이 `std.json`, `std.fs`, `std.path`, `std.regex`, `std.process`, `std.http` 활용 |
-| **6** | **P1-4. 사용자 정의 제네릭 (POD `object`, `@noarc func` 단형화)** | ✅ 완료 — 0-overhead 자료구조/DSP 제네릭 지원 (P1 완료!) |
+| **6** | **P1-4. 사용자 정의 제네릭 (POD `object`, `@noarc fn` 단형화)** | ✅ 완료 — 0-overhead 자료구조/DSP 제네릭 지원 (P1 완료!) |
 | **7** | **P2-8. `owift lsp`** | ✅ 완료 — 실시간 진단·Quick Fix·Hover·Definition·Completion + VS Code 연동 |
 | **8** | **P2-10. 연관값 `enum` (Tagged Union)** | ✅ 완료 — POD `struct`+`union` / ARC 안전 `struct` + `switch` 패턴 바인딩 |
 | **9** | **P2-9. 코드 포매터 (`owift fmt`)** | ✅ 완료 — 4칸 표준 포매팅(`--check`/`--stdout`) + LSP/VS Code 문서 포매팅 연동 |

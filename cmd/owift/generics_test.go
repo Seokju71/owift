@@ -31,11 +31,11 @@ macos_min = "11.0"
 	utilOw := `object Box*<T> {
     var value*: T;
 
-    func get*() -> T {
+    fn get*() -> T {
         return self.value;
     }
 
-    mutating func set*(v: T) -> void {
+    mutating fn set*(v: T) -> void {
         self.value = v;
     }
 }
@@ -44,22 +44,22 @@ object Pair*<T, U> {
     var first*: T;
     var second*: U;
 
-    func getFirst*() -> T {
+    fn getFirst*() -> T {
         return self.first;
     }
 
-    mutating func setSecond*(v: U) -> void {
+    mutating fn setSecond*(v: U) -> void {
         self.second = v;
     }
 }
 
-@noarc func swap*<T>(a: inout T, b: inout T) -> void {
+@noarc fn swap*<T>(a: inout T, b: inout T) -> void {
     let tmp: T = a;
     a = b;
     b = tmp;
 }
 
-@noarc func clampVal*<T>(x: T, lo: T, hi: T) -> T {
+@noarc fn clampVal*<T>(x: T, lo: T, hi: T) -> T {
     if x < lo {
         return lo;
     }
@@ -69,12 +69,12 @@ object Pair*<T, U> {
     return x;
 }
 
-func identity*<T>(v: T) -> T {
+fn identity*<T>(v: T) -> T {
     return v;
 }
 `
 	mainOw := `import util
-func main() -> void {
+fn main() -> void {
     var a: i64 = 1;
     var b: i64 = 2;
     util.swap(&a, &b);
@@ -88,7 +88,7 @@ object Point {
     var y: i64;
 }
 
-func test_generic_swap_and_clamp() -> void {
+fn test_generic_swap_and_clamp() -> void {
     var a: i64 = 10;
     var b: i64 = 42;
     util.swap<i64>(&a, &b);
@@ -111,7 +111,7 @@ func test_generic_swap_and_clamp() -> void {
     assert(cf > 0.99 && cf < 1.01);
 }
 
-func test_generic_object_and_nested() -> void {
+fn test_generic_object_and_nested() -> void {
     var p: util.Pair<i64, f32> = util.Pair<i64, f32>(first: 7, second: 2.5);
     assertEq(p.getFirst(), 7);
     p.setSecond(9.5);
@@ -128,7 +128,7 @@ func test_generic_object_and_nested() -> void {
     assertEq(ptBox.get().x, 10);
 }
 
-func test_generic_arc_func() -> void {
+fn test_generic_arc_func() -> void {
     let s: String = util.identity<String>("owift-generics");
     assertEq(s, "owift-generics");
     let s2: String = util.identity("inferred");

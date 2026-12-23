@@ -5,12 +5,12 @@ class ProcessResult* : NSObject {
     var stdout*: String = "";
     var stderr*: String = "";
 
-    func ok*() -> bool {
+    fn ok*() -> bool {
         return self.exitCode == 0;
     }
 }
 
-func run*(executable: String, argv: [String]) -> ProcessResult? {
+fn run*(executable: String, argv: [String]) -> ProcessResult? {
     let res = ProcessResult();
     var launched: bool = false;
     @objc {
@@ -45,14 +45,14 @@ func run*(executable: String, argv: [String]) -> ProcessResult? {
     return nil;
 }
 
-func runShell*(command: String) -> ProcessResult? {
+fn runShell*(command: String) -> ProcessResult? {
     return run("/bin/sh", ["-c", command]);
 }
 
-func pid*() -> i64 {
+fn pid*() -> i64 {
     return NSProcessInfo.processInfo().processIdentifier() as i64;
 }
 
-func processArgs*() -> [String] {
+fn processArgs*() -> [String] {
     return NSProcessInfo.processInfo().arguments();
 }

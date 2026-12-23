@@ -62,12 +62,12 @@
     }
 }
 
-extern "C" func _ow_posix_connect(host: @cStr, port: i32) -> i32;
-extern "C" func _ow_posix_send_cstr(fd: i32, data: @cStr) -> i32;
-extern "C" func _ow_posix_recv(fd: i32, buf: @cPtr, maxBytes: i32) -> i32;
-extern "C" func _ow_posix_close(fd: i32) -> void;
+extern "C" fn _ow_posix_connect(host: @cStr, port: i32) -> i32;
+extern "C" fn _ow_posix_send_cstr(fd: i32, data: @cStr) -> i32;
+extern "C" fn _ow_posix_recv(fd: i32, buf: @cPtr, maxBytes: i32) -> i32;
+extern "C" fn _ow_posix_close(fd: i32) -> void;
 
-func _posix_err(code: i32, msg: String) -> NSError {
+fn _posix_err(code: i32, msg: String) -> NSError {
     var outErr: NSError? = nil;
     @objc { outErr = _ow_posix_err(code, msg); }
     return outErr!;
@@ -81,7 +81,7 @@ class PosixTcpClient* : NSObject {
         self.close();
     }
 
-    func send*(data: String) -> (bool, NSError?) {
+    fn send*(data: String) -> (bool, NSError?) {
         if self._closed || self._fd < 0 {
             return (false, _posix_err(-1, "Socket is closed"));
         }
@@ -91,7 +91,7 @@ class PosixTcpClient* : NSObject {
         return (false, _posix_err(-1, "send() failed"));
     }
 
-    func recv*(maxBytes: i32) -> (String?, NSError?) {
+    fn recv*(maxBytes: i32) -> (String?, NSError?) {
         if self._closed || self._fd < 0 || maxBytes <= 0 {
             return (nil, _posix_err(-1, "Invalid socket or maxBytes"));
         }
@@ -110,7 +110,7 @@ class PosixTcpClient* : NSObject {
         return (nil, _posix_err(-2, "Received bytes are not valid UTF-8"));
     }
 
-    func close*() -> void {
+    fn close*() -> void {
         if self._closed {
             return;
         }
@@ -122,7 +122,7 @@ class PosixTcpClient* : NSObject {
     }
 }
 
-func connect_posix*(host: String, port: i32) -> (PosixTcpClient?, NSError?) {
+fn connect_posix*(host: String, port: i32) -> (PosixTcpClient?, NSError?) {
     if port <= 0 || port > 65535 {
         return (nil, _posix_err(-1, "Invalid TCP port"));
     }

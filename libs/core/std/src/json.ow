@@ -19,42 +19,42 @@ class JsonValue* : NSObject {
     var _arr: [JsonValue] = [];
     var _obj: Dict<String, JsonValue> = Dict<String, JsonValue>{};
 
-    func kind*() -> JsonKind {
+    fn kind*() -> JsonKind {
         return self._kind;
     }
 
-    func isNull*() -> bool {
+    fn isNull*() -> bool {
         return self._kind == JsonKind.null;
     }
 
-    func isBool*() -> bool {
+    fn isBool*() -> bool {
         return self._kind == JsonKind.bool;
     }
 
-    func isNumber*() -> bool {
+    fn isNumber*() -> bool {
         return self._kind == JsonKind.int || self._kind == JsonKind.float;
     }
 
-    func isString*() -> bool {
+    fn isString*() -> bool {
         return self._kind == JsonKind.string;
     }
 
-    func isArray*() -> bool {
+    fn isArray*() -> bool {
         return self._kind == JsonKind.array;
     }
 
-    func isObject*() -> bool {
+    fn isObject*() -> bool {
         return self._kind == JsonKind.map;
     }
 
-    func asBool*() -> bool? {
+    fn asBool*() -> bool? {
         if self._kind == JsonKind.bool {
             return self._bool;
         }
         return nil;
     }
 
-    func asInt*() -> i64? {
+    fn asInt*() -> i64? {
         if self._kind == JsonKind.int {
             return self._int;
         }
@@ -64,7 +64,7 @@ class JsonValue* : NSObject {
         return nil;
     }
 
-    func asFloat*() -> f64? {
+    fn asFloat*() -> f64? {
         if self._kind == JsonKind.float {
             return self._float;
         }
@@ -74,14 +74,14 @@ class JsonValue* : NSObject {
         return nil;
     }
 
-    func asString*() -> String? {
+    fn asString*() -> String? {
         if self._kind == JsonKind.string {
             return self._str;
         }
         return nil;
     }
 
-    func len*() -> i64 {
+    fn len*() -> i64 {
         if self._kind == JsonKind.array {
             return self._arr.count as i64;
         }
@@ -91,14 +91,14 @@ class JsonValue* : NSObject {
         return 0;
     }
 
-    func get*(key: String) -> JsonValue? {
+    fn get*(key: String) -> JsonValue? {
         if self._kind != JsonKind.map {
             return nil;
         }
         return self._obj[key];
     }
 
-    func at*(index: i64) -> JsonValue? {
+    fn at*(index: i64) -> JsonValue? {
         if self._kind != JsonKind.array {
             return nil;
         }
@@ -108,19 +108,19 @@ class JsonValue* : NSObject {
         return self._arr[index];
     }
 
-    func keys*() -> [String] {
+    fn keys*() -> [String] {
         if self._kind != JsonKind.map {
             return [];
         }
         return self._obj.keys();
     }
 
-    func stringify*(pretty: bool) -> String? {
+    fn stringify*(pretty: bool) -> String? {
         return _stringifyValue(self, pretty, 0);
     }
 }
 
-func _escapeString(s: String) -> String {
+fn _escapeString(s: String) -> String {
     var out: String = "\"";
     let n: i64 = s.length() as i64;
     var i: i64 = 0;
@@ -144,7 +144,7 @@ func _escapeString(s: String) -> String {
     return out + "\"";
 }
 
-func _indent(depth: i64) -> String {
+fn _indent(depth: i64) -> String {
     var out: String = "";
     var i: i64 = 0;
     while i < depth {
@@ -154,7 +154,7 @@ func _indent(depth: i64) -> String {
     return out;
 }
 
-func _stringifyValue(v: JsonValue, pretty: bool, depth: i64) -> String {
+fn _stringifyValue(v: JsonValue, pretty: bool, depth: i64) -> String {
     switch v._kind {
         case .null:
             return "null";
@@ -228,14 +228,14 @@ class _JsonParser : NSObject {
     var len: i64 = 0;
     var pos: i64 = 0;
 
-    func peek() -> String {
+    fn peek() -> String {
         if self.pos >= self.len {
             return "";
         }
         return self.src.slice(self.pos, 1);
     }
 
-    func skipWS() -> void {
+    fn skipWS() -> void {
         while self.pos < self.len {
             let ch = self.src.slice(self.pos, 1);
             if ch == " " || ch == "\t" || ch == "\n" || ch == "\r" {
@@ -246,7 +246,7 @@ class _JsonParser : NSObject {
         }
     }
 
-    func matchLiteral(lit: String) -> bool {
+    fn matchLiteral(lit: String) -> bool {
         let l: i64 = lit.length() as i64;
         if self.pos + l > self.len {
             return false;
@@ -258,7 +258,7 @@ class _JsonParser : NSObject {
         return false;
     }
 
-    func parseStringRaw() -> String? {
+    fn parseStringRaw() -> String? {
         if self.peek() != "\"" {
             return nil;
         }
@@ -298,7 +298,7 @@ class _JsonParser : NSObject {
         return nil;
     }
 
-    func parseNumber() -> JsonValue? {
+    fn parseNumber() -> JsonValue? {
         let start = self.pos;
         var isFloat: bool = false;
         if self.peek() == "-" {
@@ -360,7 +360,7 @@ class _JsonParser : NSObject {
         return nil;
     }
 
-    func parseArray() -> JsonValue? {
+    fn parseArray() -> JsonValue? {
         self.pos = self.pos + 1; // skip '['
         let arr = emptyArray();
         self.skipWS();
@@ -388,7 +388,7 @@ class _JsonParser : NSObject {
         return nil;
     }
 
-    func parseObject() -> JsonValue? {
+    fn parseObject() -> JsonValue? {
         self.pos = self.pos + 1; // skip '{'
         let obj = emptyObject();
         self.skipWS();
@@ -425,7 +425,7 @@ class _JsonParser : NSObject {
         return nil;
     }
 
-    func parseValue() -> JsonValue? {
+    fn parseValue() -> JsonValue? {
         self.skipWS();
         let ch = self.peek();
         if ch == "" {
@@ -468,7 +468,7 @@ class _JsonParser : NSObject {
     }
 }
 
-func parse*(text: String) -> JsonValue? {
+fn parse*(text: String) -> JsonValue? {
     let p = _JsonParser();
     p.src = text;
     p.len = text.length() as i64;
@@ -483,11 +483,11 @@ func parse*(text: String) -> JsonValue? {
     return val;
 }
 
-func stringify*(val: JsonValue, pretty: bool) -> String? {
+fn stringify*(val: JsonValue, pretty: bool) -> String? {
     return val.stringify(pretty);
 }
 
-func parseDict*(text: String) -> Dict<String, String>? {
+fn parseDict*(text: String) -> Dict<String, String>? {
     guard let root = parse(text) else {
         return nil;
     }
@@ -519,7 +519,7 @@ func parseDict*(text: String) -> Dict<String, String>? {
     return out;
 }
 
-func stringifyDict*(dict: Dict<String, String>, pretty: bool) -> String? {
+fn stringifyDict*(dict: Dict<String, String>, pretty: bool) -> String? {
     let obj = emptyObject();
     let ks = dict.keys();
     for k in ks {
@@ -530,55 +530,55 @@ func stringifyDict*(dict: Dict<String, String>, pretty: bool) -> String? {
     return obj.stringify(pretty);
 }
 
-func fromString*(s: String) -> JsonValue {
+fn fromString*(s: String) -> JsonValue {
     let val = JsonValue();
     val._kind = JsonKind.string;
     val._str = s;
     return val;
 }
 
-func fromInt*(n: i64) -> JsonValue {
+fn fromInt*(n: i64) -> JsonValue {
     let val = JsonValue();
     val._kind = JsonKind.int;
     val._int = n;
     return val;
 }
 
-func fromFloat*(n: f64) -> JsonValue {
+fn fromFloat*(n: f64) -> JsonValue {
     let val = JsonValue();
     val._kind = JsonKind.float;
     val._float = n;
     return val;
 }
 
-func fromBool*(b: bool) -> JsonValue {
+fn fromBool*(b: bool) -> JsonValue {
     let val = JsonValue();
     val._kind = JsonKind.bool;
     val._bool = b;
     return val;
 }
 
-func nullValue*() -> JsonValue {
+fn nullValue*() -> JsonValue {
     let val = JsonValue();
     val._kind = JsonKind.null;
     return val;
 }
 
-func emptyObject*() -> JsonValue {
+fn emptyObject*() -> JsonValue {
     let val = JsonValue();
     val._kind = JsonKind.map;
     val._obj = Dict<String, JsonValue>{};
     return val;
 }
 
-func emptyArray*() -> JsonValue {
+fn emptyArray*() -> JsonValue {
     let val = JsonValue();
     val._kind = JsonKind.array;
     val._arr = [];
     return val;
 }
 
-func set*(obj: JsonValue, key: String, val: JsonValue) -> bool {
+fn set*(obj: JsonValue, key: String, val: JsonValue) -> bool {
     if obj._kind != JsonKind.map {
         return false;
     }
@@ -586,7 +586,7 @@ func set*(obj: JsonValue, key: String, val: JsonValue) -> bool {
     return true;
 }
 
-func push*(arr: JsonValue, val: JsonValue) -> bool {
+fn push*(arr: JsonValue, val: JsonValue) -> bool {
     if arr._kind != JsonKind.array {
         return false;
     }

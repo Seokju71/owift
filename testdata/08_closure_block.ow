@@ -1,4 +1,4 @@
-func test_closures*() -> void {
+fn test_closures*() -> void {
     let add = (x: i32, y: i32) -> i32 { x + y };
     let safe = ([weak self] v: i32) -> void {
         let d = Dict<String, i32>{"k": v};

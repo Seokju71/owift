@@ -48,16 +48,16 @@ macos_min = "11.0"
 	helperSrc := `object Box*<T> {
     var value*: T;
 
-    func get*() -> T {
+    fn get*() -> T {
         return self.value;
     }
 }
 
-func add*(a: i64, b: i64) -> i64 {
+fn add*(a: i64, b: i64) -> i64 {
     return a + b;
 }
 
-func secret() -> i64 {
+fn secret() -> i64 {
     return 0;
 }
 `
@@ -106,7 +106,7 @@ func secret() -> i64 {
 	})
 
 	// 2. didOpen with trailing semicolon after `if` and C bitwise `&`
-	badCode := `func main() -> void {
+	badCode := `fn main() -> void {
     if true {
         print("hi");
     };
@@ -162,7 +162,7 @@ func secret() -> i64 {
 	// 4. didChange with valid multi-module code (unsaved buffer!)
 	goodCode := `import helper
 
-func main() -> void {
+fn main() -> void {
     let bx: helper.Box<i64> = helper.Box<i64>(value: 42);
     let sum: i64 = helper.add(bx.get(), 1);
     print("${sum}");
@@ -196,7 +196,7 @@ func main() -> void {
 	hoverResp := recvLSP(t, reader)
 	var hover Hover
 	_ = json.Unmarshal(mustJSON(hoverResp.Result), &hover)
-	if !strings.Contains(hover.Contents.Value, "func add(a: i64, b: i64) -> i64") {
+	if !strings.Contains(hover.Contents.Value, "fn add(a: i64, b: i64) -> i64") {
 		t.Errorf("unexpected hover result for helper.add: %q", hover.Contents.Value)
 	}
 
@@ -219,7 +219,7 @@ func main() -> void {
 	// 7. Completion after `helper.` and `bx.`
 	compCode := `import helper
 
-func main() -> void {
+fn main() -> void {
     let bx: helper.Box<i64> = helper.Box<i64>(value: 42);
     helper.
     bx.

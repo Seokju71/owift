@@ -6,24 +6,24 @@
 class CFHandle* : NSObject {
     var _raw: @cPtr?;
 
-    func isValid*() -> bool {
+    fn isValid*() -> bool {
         return self._raw != nil;
     }
 
-    func raw*() -> @cPtr? {
+    fn raw*() -> @cPtr? {
         return self._raw;
     }
 
     // Transfers the raw pointer out of this handle and clears it so deinit
     // will not double-release it.
-    func take*() -> @cPtr? {
+    fn take*() -> @cPtr? {
         let p = self._raw;
         self._raw = nil;
         return p;
     }
 
     // Idempotent release: safe to call manually multiple times or before deinit.
-    func dispose*() -> void {
+    fn dispose*() -> void {
         if let p = self._raw {
             self._raw = nil;
             release(p);
@@ -36,14 +36,14 @@ class CFHandle* : NSObject {
 }
 
 // Wrap a Create/Copy-owned CoreFoundation pointer in an ARC-managed CFHandle.
-func wrapOwned*(ref: @cPtr?) -> CFHandle {
+fn wrapOwned*(ref: @cPtr?) -> CFHandle {
     let h = CFHandle();
     h._raw = ref;
     return h;
 }
 
 // NULL-safe CFRelease.
-func release*(ref: @cPtr?) -> void {
+fn release*(ref: @cPtr?) -> void {
     @objc {
         if (ref != NULL) {
             CFRelease((CFTypeRef)ref);
@@ -53,7 +53,7 @@ func release*(ref: @cPtr?) -> void {
 
 // Borrow a CFStringRef as String without transferring ownership (__bridge).
 // Returns nil if ref is NULL or not a CFString.
-func borrowString*(ref: @cPtr?) -> String? {
+fn borrowString*(ref: @cPtr?) -> String? {
     var ok: bool = false;
     var out: String = "";
     @objc {
@@ -70,7 +70,7 @@ func borrowString*(ref: @cPtr?) -> String? {
 
 // Take ownership of a Create/Copy CFStringRef (__bridge_transfer).
 // Always releases ref even if its type ID is not CFString.
-func takeString*(ref: @cPtr?) -> String? {
+fn takeString*(ref: @cPtr?) -> String? {
     var ok: bool = false;
     var out: String = "";
     @objc {
@@ -91,7 +91,7 @@ func takeString*(ref: @cPtr?) -> String? {
 
 // Take ownership of a Create/Copy CFDictionaryRef (__bridge_transfer).
 // Always releases ref even if its type ID is not CFDictionary.
-func takeDict*(ref: @cPtr?) -> Dict<String, NSObject>? {
+fn takeDict*(ref: @cPtr?) -> Dict<String, NSObject>? {
     var ok: bool = false;
     var out: Dict<String, NSObject> = Dict<String, NSObject>{};
     @objc {
@@ -114,7 +114,7 @@ func takeDict*(ref: @cPtr?) -> Dict<String, NSObject>? {
 }
 
 // Safely read an i32 from a CFNumberRef without transferring ownership.
-func readI32*(ref: @cPtr?) -> i32? {
+fn readI32*(ref: @cPtr?) -> i32? {
     var ok: bool = false;
     var out: i32 = 0;
     @objc {
@@ -133,7 +133,7 @@ func readI32*(ref: @cPtr?) -> i32? {
 }
 
 // Safely read an i64 from a CFNumberRef without transferring ownership.
-func readI64*(ref: @cPtr?) -> i64? {
+fn readI64*(ref: @cPtr?) -> i64? {
     var ok: bool = false;
     var out: i64 = 0;
     @objc {
@@ -152,7 +152,7 @@ func readI64*(ref: @cPtr?) -> i64? {
 }
 
 // Safely read an f64 from a CFNumberRef without transferring ownership.
-func readF64*(ref: @cPtr?) -> f64? {
+fn readF64*(ref: @cPtr?) -> f64? {
     var ok: bool = false;
     var out: f64 = 0.0;
     @objc {
@@ -171,7 +171,7 @@ func readF64*(ref: @cPtr?) -> f64? {
 }
 
 // Safely read a bool from a CFBooleanRef (or 0/non-zero CFNumberRef) without transferring ownership.
-func readBool*(ref: @cPtr?) -> bool? {
+fn readBool*(ref: @cPtr?) -> bool? {
     var ok: bool = false;
     var out: bool = false;
     @objc {

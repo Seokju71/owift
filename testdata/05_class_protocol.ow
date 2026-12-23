@@ -1,5 +1,5 @@
 protocol AudioRenderable* : NSObject {
-    func render*(frames: i32) -> void;
+    fn render*(frames: i32) -> void;
 }
 
 class BaseEngine* : NSObject {
@@ -10,7 +10,7 @@ class BaseEngine* : NSObject {
         self.rate = rate;
     }
 
-    func start*() -> void {
+    fn start*() -> void {
         return;
     }
 
@@ -22,11 +22,11 @@ class BaseEngine* : NSObject {
 class AppDelegate* : BaseEngine, NSApplicationDelegate, AudioRenderable {
     weak var delegate: NSObject?;
 
-    override func start*() -> void {
+    override fn start*() -> void {
         super.start();
     }
 
-    func render*(frames: i32) -> void {
+    fn render*(frames: i32) -> void {
         return;
     }
 }

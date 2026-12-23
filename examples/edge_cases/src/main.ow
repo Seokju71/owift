@@ -6,7 +6,7 @@ enum EdgeMode : i32 {
     case paused = 2;
 }
 
-func mode_label(m: EdgeMode) -> String {
+fn mode_label(m: EdgeMode) -> String {
     switch m {
         case .idle:
             return "IDLE";
@@ -15,7 +15,7 @@ func mode_label(m: EdgeMode) -> String {
     }
 }
 
-func check(name: String, cond: bool, var passed: [i64], var failed: [i64]) -> void {
+fn check(name: String, cond: bool, var passed: [i64], var failed: [i64]) -> void {
     if cond {
         passed.append(1);
         print("[PASS] ${name}");
@@ -25,14 +25,14 @@ func check(name: String, cond: bool, var passed: [i64], var failed: [i64]) -> vo
     }
 }
 
-func make_pair(ok: bool) -> (String?, i64) {
+fn make_pair(ok: bool) -> (String?, i64) {
     if ok {
         return ("hello", 42);
     }
     return (nil, -1);
 }
 
-func defer_mut_counter() -> i64 {
+fn defer_mut_counter() -> i64 {
     var n: i64 = 0;
     if true {
         defer {
@@ -46,7 +46,7 @@ func defer_mut_counter() -> i64 {
     return n;
 }
 
-func main() -> void {
+fn main() -> void {
     var passed: [i64] = [];
     var failed: [i64] = [];
 

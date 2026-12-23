@@ -15,7 +15,7 @@ import   std.path   as   path
 object Pair*<T,U>{
 var first*:T;
 var second*:U;
-mutating func setFirst*(v:T)->void{
+mutating fn setFirst*(v:T)->void{
 self.first=v;
 }
 }
@@ -25,13 +25,13 @@ case ok(i64);
 case err(String);
 }
 
-@noarc func swap*<T>(a:inout T,b:inout T)->void{
+@noarc fn swap*<T>(a:inout T,b:inout T)->void{
 let tmp:T=a;
 a=b;
 b=tmp;
 }
 
-func demo(r:Result)->i64{
+fn demo(r:Result)->i64{
 // comment preserved
 var x:i64=-10;
 var y:i64=20;
@@ -56,7 +56,7 @@ import std.path as path
 object Pair*<T, U> {
     var first*: T;
     var second*: U;
-    mutating func setFirst*(v: T) -> void {
+    mutating fn setFirst*(v: T) -> void {
         self.first = v;
     }
 }
@@ -66,13 +66,13 @@ enum Result* {
     case err(String);
 }
 
-@noarc func swap*<T>(a: inout T, b: inout T) -> void {
+@noarc fn swap*<T>(a: inout T, b: inout T) -> void {
     let tmp: T = a;
     a = b;
     b = tmp;
 }
 
-func demo(r: Result) -> i64 {
+fn demo(r: Result) -> i64 {
     // comment preserved
     var x: i64 = -10;
     var y: i64 = 20;
