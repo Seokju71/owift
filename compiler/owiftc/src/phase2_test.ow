@@ -1,0 +1,30 @@
+import owiftc.config as cfg
+import owiftc.diagnostic as diag
+import owiftc.parser as parser
+import owiftc.ast as ast
+
+fn test_parse_owift_toml() -> void {
+    let raw = "# sample\n[package]\nname = \"demo_app\"\nentry = \"src/main.ow\"\n[build]\nmacos_min = \"10.9\"\narch = \"x86_64\"\nframeworks = [\"Foundation\", \"AppKit\"]\n[dependencies]\ncocoa_ui = \"core/cocoa_ui\"\n[bundle]\nname = \"DemoApp\"\n";
+    let c = cfg.parse_config(raw);
+    assertEq(c.name, "demo_app");
+    assertEq(c.entry, "src/main.ow");
+    assertEq(c.macosMin, "10.9");
+    assertEq(c.arch, "x86_64");
+    assertEq(c.frameworks.count as i64, 2);
+    assertEq(c.frameworks[0], "Foundation");
+    assertEq(c.frameworks[1], "AppKit");
+    assertEq(c.dependencies["cocoa_ui"] ?? "", "core/cocoa_ui");
+    assertEq(c.bundleName, "DemoApp");
+}
+
+fn test_parse_owift_source() -> void {
+    let src = "import std.path\n@noarc fn add*(a: i64, b: i64) -> i64 {\n    let sum: i64 = a + b;\n    return sum;\n}\n";
+    let bag = diag.new_bag();
+    let fileNode = parser.parse("sample.ow", src, bag);
+    assert(!bag.hasErrors());
+    assertEq(fileNode.children.count as i64, 1);
+    let fnNode: ast.AstNode = fileNode.children[0];
+    assertEq(fnNode.kind as i32, ast.NodeKind.fnDecl as i32);
+    assertEq(fnNode.text, "add");
+    assertEq(fnNode.children.count as i64, 2);
+}

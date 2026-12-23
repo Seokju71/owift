@@ -1,0 +1,56 @@
+// owiftc.scope — Self-hosted lexical scope & module name normalization (Phase 4)
+
+class Symbol* : NSObject {
+    var name*: String = "";
+    var typeName*: String = "";
+    var isLet*: bool = true;
+}
+
+class Scope* : NSObject {
+    var parent*: Scope?;
+    var symbols*: Dict<String, Symbol> = Dict<String, Symbol>{};
+
+    fn define*(name: String, typeName: String, isLet: bool) -> bool {
+        if self.symbols.has(name) {
+            return false;
+        }
+        let s = Symbol();
+        s.name = name;
+        s.typeName = typeName;
+        s.isLet = isLet;
+        self.symbols[name] = s;
+        return true;
+    }
+
+    fn lookup*(name: String) -> Symbol? {
+        if let s = self.symbols[name] {
+            return s;
+        }
+        if let p = self.parent {
+            return p.lookup(name);
+        }
+        return nil;
+    }
+}
+
+fn new_scope*(parent: Scope?) -> Scope {
+    let sc = Scope();
+    sc.parent = parent;
+    sc.symbols = Dict<String, Symbol>{};
+    return sc;
+}
+
+fn derive_module_name*(path: String) -> String {
+    var p = path;
+    if p.startsWith("src/") {
+        p = p.substringFrom(4);
+    }
+    if p.endsWith(".ow") {
+        let n = p.length() as i64;
+        p = p.slice(0, n - 3);
+    }
+    p = p.replace("/", "_");
+    p = p.replace("-", "_");
+    p = p.replace(".", "_");
+    return p;
+}

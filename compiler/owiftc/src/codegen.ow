@@ -1,0 +1,135 @@
+// owiftc.codegen — StringBuilder-based Objective-C/C code generator (Phase 5)
+import owiftc.ast as ast
+import owiftc.scope as scope
+import std.strbuf as sb
+
+class GeneratedUnit* : NSObject {
+    var moduleName*: String = "";
+    var header*: String = "";
+    var source*: String = "";
+}
+
+fn _emit_expr(modName: String, node: ast.AstNode) -> String {
+    let k = node.kind as i32;
+    if k == (ast.NodeKind.intLit as i32) {
+        return node.text.replace("_", "");
+    }
+    if k == (ast.NodeKind.floatLit as i32) {
+        return node.text.replace("_", "");
+    }
+    if k == (ast.NodeKind.stringLit as i32) {
+        return "@\"${node.text}\"";
+    }
+    if k == (ast.NodeKind.ident as i32) {
+        if node.text == "true" { return "YES"; }
+        if node.text == "false" { return "NO"; }
+        return node.text;
+    }
+    if k == (ast.NodeKind.binary as i32) {
+        let l: ast.AstNode = node.children[0];
+        let r: ast.AstNode = node.children[1];
+        return "(${_emit_expr(modName, l)} ${node.text} ${_emit_expr(modName, r)})";
+    }
+    if k == (ast.NodeKind.call as i32) {
+        let n = node.children.count as i64;
+        let out = sb.builder();
+        if node.text == "print" && n >= 2 {
+            let arg: ast.AstNode = node.children[1];
+            out.append("printf(\"%s\\n\", [");
+            out.append(_emit_expr(modName, arg));
+            out.append(" UTF8String])");
+            return out.toString();
+        }
+        out.append("_ow_${modName}_${node.text}(");
+        var i: i64 = 1;
+        while i < n {
+            if i > 1 {
+                out.append(", ");
+            }
+            let arg: ast.AstNode = node.children[i];
+            out.append(_emit_expr(modName, arg));
+            i = i + 1;
+        }
+        out.append(")");
+        return out.toString();
+    }
+    return "";
+}
+
+fn generate_module*(fileNode: ast.AstNode) -> GeneratedUnit {
+    let modName = scope.derive_module_name(fileNode.text);
+    let h = sb.builder();
+    let m = sb.builder();
+    h.appendLine("#pragma once");
+    h.appendLine("#import <Foundation/Foundation.h>");
+    h.appendLine("");
+
+    m.appendLine("#import \"${modName}.h\"");
+    m.appendLine("#include <stdio.h>");
+    m.appendLine("");
+
+    let n = fileNode.children.count as i64;
+    var i: i64 = 0;
+    while i < n {
+        let fnNode: ast.AstNode = fileNode.children[i];
+        if (fnNode.kind as i32) == (ast.NodeKind.fnDecl as i32) {
+            if fnNode.text == "main" {
+                m.appendLine("int main(int argc, const char *argv[]) {");
+                m.appendLine("    (void)argc; (void)argv;");
+                m.appendLine("    @autoreleasepool {");
+            } else {
+                let sig = "int64_t _ow_${modName}_${fnNode.text}(void)";
+                h.appendLine("${sig};");
+                m.appendLine("${sig} {");
+            }
+            let sn = fnNode.children.count as i64;
+            var j: i64 = 0;
+            while j < sn {
+                let st: ast.AstNode = fnNode.children[j];
+                let sk = st.kind as i32;
+                var pad: String = "    ";
+                if fnNode.text == "main" {
+                    pad = "        ";
+                }
+                if sk == (ast.NodeKind.varDecl as i32) {
+                    if (st.children.count as i64) > 0 {
+                        let rhs: ast.AstNode = st.children[0];
+                        m.appendLine("${pad}__auto_type ${st.text} = ${_emit_expr(modName, rhs)};");
+                    } else {
+                        m.appendLine("${pad}int64_t ${st.text} = 0;");
+                    }
+                } else if sk == (ast.NodeKind.returnStmt as i32) {
+                    if (st.children.count as i64) > 0 {
+                        let rhs: ast.AstNode = st.children[0];
+                        m.appendLine("${pad}return ${_emit_expr(modName, rhs)};");
+                    } else if fnNode.text == "main" {
+                        m.appendLine("${pad}return 0;");
+                    } else {
+                        m.appendLine("${pad}return;");
+                    }
+                } else if sk == (ast.NodeKind.exprStmt as i32) {
+                    if (st.children.count as i64) > 0 {
+                        let ex: ast.AstNode = st.children[0];
+                        m.appendLine("${pad}${_emit_expr(modName, ex)};");
+                    }
+                }
+                j = j + 1;
+            }
+            if fnNode.text == "main" {
+                m.appendLine("    }");
+                m.appendLine("    return 0;");
+                m.appendLine("}");
+            } else {
+                m.appendLine("}");
+            }
+            m.appendLine("");
+        }
+        i = i + 1;
+    }
+
+    let unit = GeneratedUnit();
+    unit.moduleName = modName;
+    unit.header = h.toString();
+    unit.source = m.toString();
+    return unit;
+}

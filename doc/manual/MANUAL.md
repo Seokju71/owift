@@ -41,6 +41,7 @@ owift build [--debug | --release] [--app] [--verbose] [file.ow]
 owift run   [--debug | --release] [--verbose] [file.ow] [-- <args...>]
 owift test  [--verbose] [path]            # *_test.ow 테스트 자동 수집 및 실행 (assert / assertEq)
 owift fmt   [--check | --stdout] [paths...] # .ow 소스 코드 표준 포매팅 (4칸 들여쓰기)
+owift watch [file.ow]                     # 파일 변경 감지 시 owift check 자동 재실행
 owift lsp                                 # stdio 기반 LSP 3.17 언어 서버 실행 (VS Code / Neovim)
 owift clean                               # .owift-build/, ./<name>, ./<App>.app 삭제
 owift install [--dir <path>]              # owift 바이너리와 libs/를 ~/.owift (또는 OWIFT_HOME)에 설치
@@ -519,7 +520,24 @@ fn log_value(x: i64) -> void {
 2. **Cocoa API & `@sel(...)`:** `NSWindow(...)`, `NSTextField(...)`, `NSButton(...)` 생성자와 메서드 호출(`win.setTitle(...)`, `NSApplication.sharedApplication()`), 셀렉터 리터럴(`@sel(onIncrement:)`)을 순수 Owift 문법으로 직접 사용할 수 있습니다(`bridge/builtins.go`에 없는 Cocoa 심볼만 `@objc { ... }` 블록으로 작성).
 3. **부동소수점 리터럴 문맥 추론 (`f32` 및 Swift 방식 정수 리터럴 승격):** 부동소수점 리터럴(`0.1`)은 기대 타입이 `f32`이면 자동으로 `0.1f`로 추론됩니다. 또한 Swift처럼 `let b: f64 = 4 / 3;` → `(4.0 / 3.0)`, `let c: f32 = 4 / 3;` → `(4.0f / 3.0f)`처럼 부동소수점 문맥의 10진 정수 리터럴도 실수 리터럴로 자동 추론됩니다(타입을 생략한 `let i = 4 / 3;`은 정수 나눗셈 `1` 유지). 변수 간 형 변환(`i64Var as f32`)에만 `as` 캐스팅을 사용하면 됩니다.
 4. **프론트엔드 정적 타입 체커 (`owift check`):** 선언/대입 타입 일치, `return` 타입 및 모든 분기 `return` 누락 검사, `if`/`while` `bool` 조건식, 함수·메서드 인자 개수 및 타입, 비옵셔널 `nil`·미언래핑 `T?`, 단항/이항 연산자 피연산자 타입, 미선언 심볼, `enum` `switch` 완전성을 Clang 호출 전 `owift check` 단계에서 즉시 차단합니다. (단, 미등록 Cocoa API는 점진적 타이핑으로 오탐 없이 통과합니다.)
-5. **에러 출처 태그 해석:** Clang 빌드 에러는 `#line` 없이 인메모리 Source Map으로 `.ow` 파일 위치에 역매핑되며 아래 4종 태그로 분류됩니다:
+- **`extern "C"` `@effect(none | alloc | io)`:** `@effect(alloc)` / `@effect(io)`로 표시된 C 함수는 `@noarc` 내부에서 정적으로 차단됩니다.
+- **바이트 문자열 `b"..."` & `bitcast<T>(x)`:** `b"gain"`은 `@noarc`/POD `object`에서 안전한 `@cStr` ROM 리터럴이며, `bitcast<ui32>(x)`는 동일 크기 스칼라 비트 재해석(`_Static_assert` + `memcpy`)을 제공합니다.
+- **에러 처리 (`try` 하위 표현식 · `else err` · `E4001`):**
+  - `(T?, NSError?)` 반환 함수 안에서는 문장 위치뿐 아니라 `add(try a(), try b())`, `(try a()) + (try b())` 같은 임의의 하위 표현식에서도 `try`를 사용할 수 있습니다.
+  - 일반 함수에서는 `let text = readFile(path) else err { return ""; };` 이탈 블록을 사용할 수 있으며, `err` 검사 전 `val!` 언래핑 시 진단 코드 `E4001`이 출력됩니다.
+- **값 옵셔널 흐름 좁히기:** `if x != nil { ... }` 및 `guard x != nil else { return; }` 이후 스코프에서 참조 옵셔널뿐 아니라 **태그드 값 옵셔널(`i64?`, `bool?`, POD `object?`)**도 자동으로 `T`로 좁혀집니다.
+- **제네릭 프로토콜 제약:** `fn render<T: Drawable>(item: T)` / `object Box<T: Proto1 + Proto2>` 형태로 프로토콜 제약을 선언할 수 있으며, 미준수 타입 전달 시 `E2001` 에러를 발생시킵니다.
+- **`fromCodePoint(cp: i64) -> String`:** 유효한 유니코드 스칼라 값을 UTF-8 `String`으로 변환하는 내장 함수입니다(`std.json`의 `\uXXXX`/서로게이트 페어 디코딩에 사용).
+- **동시성 & 콜백 안전 원칙 (v1.0):** macOS 10.9+ 호환을 위해 GCD 기반 명시적 경계를 사용합니다. `inout`/`@cSlice<T>`는 클로저 캡처가 금지되며, 비동기 콜백에는 `[weak self]`/`[unowned self]`를, 백그라운드 → UI 갱신에는 `cocoa_ui.app.on_main(...)`을 사용합니다(상세 규칙은 [owift-SPEC.md](../spec/owift-SPEC.md) §12 참조).
+- **숫자 리터럴 접미사 · 원시 문자열 · 한 줄 `defer` · `unsafe` · `flags`:**
+  - 접미사: `0.5f32`, `1.25f64`, `10u32`, `10i32`, `1_000_000i64`, `5u64` (`ui32`/`ui64` 포함).
+  - 원시 문자열 `r"a\nb${no_interp}"` (이스케이프/보간 미적용).
+  - 한 줄 `defer print("done");` 및 문맥 키워드 `unsafe { ... }` 블록 지원.
+  - 타입 안전 비트 플래그 `flags WindowFlag* : usize { case titled = 1; case closable = 2; }` (`NS_OPTIONS` 생성).
+- **지연 초기화 `let` & 확정 초기화 검사:** `let x: i64;` (명시 타입 필수)는 `if`/`else` 모든 분기에서 1회 초기화된 뒤 읽을 수 있으며, 미초기화 읽기·재대입은 `E3002`로 차단됩니다.
+- **FFI 지시자 & `@objc` 경계 계약:** `@link("libname")`(파일 단위 `-l` 링크 추가), `@export("c_name")`(커스텀 C 심볼명), `@objc(brw: a, mut: b, out: c) { ... }`(`mut`/`out` 불변 `let` 차단 `E3002`).
+- **경고 코드 & 추가 표준 API:** `W2001`(미사용 에러 튜플 반환), `W2002`(도달 불가 `default:`), `W2003`(`> 64B` POD 값 복사) 경고가 활성화되어 있으며, `String.charCodeAt(i)`, `std.rt`(`Arena4K`, `RingBufferF32`, `FixedString64`), `std.strbuf`(`StringBuilder`) 및 `//go:embed` 내장 폴백을 제공합니다.
+- **에러 출처 태그 & 진단 코드:** Clang 빌드 에러는 `#line` 없이 인메모리 Source Map으로 `.ow` 파일 위치에 역매핑되며 아래 4종 태그로 분류됩니다(`E1xxx`~`E6xxx` 구조화 코드 병기):
    - `[owift:objc-raw]`: `@objc { ... }` 블록 내부 사용자 C/Obj-C 오류
    - `[owift:ffi-mismatch]`: `extern "C"` 선언과 C 헤더/심볼 불일치
    - `[owift:internal-bug]`: 일반 Owift 코드 생성물에서 발생한 Clang 오류(`.owift-build/*.m` 줄 번호 병기)

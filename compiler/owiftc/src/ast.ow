@@ -1,0 +1,33 @@
+// owiftc.ast — Self-hosted Owift AST node definitions (Phase 1)
+
+enum NodeKind* : i32 {
+    case file = 0;
+    case fnDecl = 1;
+    case varDecl = 2;
+    case returnStmt = 3;
+    case exprStmt = 4;
+    case intLit = 10;
+    case floatLit = 11;
+    case stringLit = 12;
+    case ident = 13;
+    case binary = 14;
+    case call = 15;
+}
+
+class AstNode* : NSObject {
+    var kind*: NodeKind = NodeKind.ident;
+    var text*: String = "";
+    var line*: i64 = 1;
+    var col*: i64 = 1;
+    var children*: [AstNode] = [];
+}
+
+fn make_node*(kind: NodeKind, text: String, line: i64, col: i64) -> AstNode {
+    let n = AstNode();
+    n.kind = kind;
+    n.text = text;
+    n.line = line;
+    n.col = col;
+    n.children = [];
+    return n;
+}

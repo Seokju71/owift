@@ -1,0 +1,27 @@
+import owiftc.bridge as br
+
+fn test_compare_versions() -> void {
+    assertEq(br.compare_versions("10.9", "10.12"), -1);
+    assertEq(br.compare_versions("10.12", "10.12"), 0);
+    assertEq(br.compare_versions("11.0", "10.15"), 1);
+    assertEq(br.compare_versions("10.9.1", "10.9"), 1);
+}
+
+fn test_bridge_resolve_and_version_guard() -> void {
+    let reg = br.default_registry();
+    if let m = reg.resolve_method("NSWindow", "setTitle:") {
+        assertEq(m.returnType, "void");
+        assert(!m.throwsNSError);
+    } else {
+        assert(false, "expected NSWindow.setTitle:");
+    }
+    if let fm = reg.resolve_method("NSFileManager", "removeItemAtPath:error:") {
+        assert(fm.throwsNSError);
+    } else {
+        assert(false, "expected NSFileManager.removeItemAtPath:error:");
+    }
+    assert(reg.needs_version_guard("NSButton", "buttonWithTitle:target:action:", "10.9"));
+    assert(!reg.needs_version_guard("NSButton", "buttonWithTitle:target:action:", "10.12"));
+    assert(reg.needs_version_guard("NSImage", "imageWithSystemSymbolName:accessibilityDescription:", "10.15"));
+    assert(!reg.needs_version_guard("NSWindow", "setTitle:", "10.9"));
+}

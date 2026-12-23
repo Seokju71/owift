@@ -14,9 +14,50 @@ func (g *Generator) emitBlockStmts(w *lineWriter, mod *analyzer.ModuleInfo, blk 
 	if blk == nil {
 		return
 	}
+	savedNarrow := cloneStringMap(g.narrowedValOpts)
+	defer func() { g.narrowedValOpts = savedNarrow }()
 	for _, s := range blk.Stmts {
 		g.emitStmt(w, mod, s, indent, localTypes)
 	}
+}
+
+func cloneStringMap(m map[string]string) map[string]string {
+	if len(m) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+func (g *Generator) flushTryHoists(w *lineWriter, pos token.Pos, indent string) {
+	if len(g.tryHoists) == 0 {
+		return
+	}
+	for _, line := range g.tryHoists {
+		w.writelnMapped(pos, diagnostic.OriginInternalBug, indent+line)
+	}
+	g.tryHoists = g.tryHoists[:0]
+}
+
+func codegenNarrowedNilIdent(cond ast.Expr) (string, bool) {
+	bin, ok := cond.(*ast.BinaryExpr)
+	if !ok || bin.Op != token.NEQ {
+		return "", false
+	}
+	if id, ok := bin.Left.(*ast.IdentExpr); ok {
+		if _, isNil := bin.Right.(*ast.NilLit); isNil {
+			return id.Name, true
+		}
+	}
+	if id, ok := bin.Right.(*ast.IdentExpr); ok {
+		if _, isNil := bin.Left.(*ast.NilLit); isNil {
+			return id.Name, true
+		}
+	}
+	return "", false
 }
 
 func (g *Generator) emitStmt(w *lineWriter, mod *analyzer.ModuleInfo, stmt ast.Stmt, indent string, localTypes map[string]ast.TypeExpr) {
@@ -43,7 +84,9 @@ func (g *Generator) emitStmt(w *lineWriter, mod *analyzer.ModuleInfo, stmt ast.S
 			localTypes[s.Name] = valType
 			errTypes := cloneLocalTypes(localTypes)
 			errTypes[s.ElseErrName] = errType
-			w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s__auto_type %s = %s;", indent, tmpRes, g.emitExpr(mod, s.Init, localTypes)))
+			initCode := g.emitExpr(mod, s.Init, localTypes)
+			g.flushTryHoists(w, s.Pos, indent)
+			w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s__auto_type %s = %s;", indent, tmpRes, initCode))
 			w.writeln(fmt.Sprintf("%sif (%s._1 != nil) {", indent, tmpRes))
 			w.writeln(fmt.Sprintf("%s    %s = %s._1;", indent, g.cDecl(mod, errType, SafeLocalIdent(s.ElseErrName)), tmpRes))
 			g.emitBlockStmts(w, mod, s.ElseErrBody, indent+"    ", errTypes)
@@ -60,6 +103,7 @@ func (g *Generator) emitStmt(w *lineWriter, mod *analyzer.ModuleInfo, stmt ast.S
 			tmpName := fmt.Sprintf("_ow_try_%d", g.deferCounter)
 			g.deferCounter++
 			initCode := g.emitExpr(mod, tryExpr.Expr, localTypes)
+			g.flushTryHoists(w, s.Pos, indent)
 			w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s__auto_type %s = %s;", indent, tmpName, initCode))
 			zeroVal := "nil"
 			if retTT, ok := g.curRetType.(*ast.TupleType); ok && len(retTT.Elems) == 2 {
@@ -98,6 +142,7 @@ func (g *Generator) emitStmt(w *lineWriter, mod *analyzer.ModuleInfo, stmt ast.S
 		if s.Name == "_" {
 			if s.Init != nil {
 				initCode := g.emitExprExpected(mod, s.Init, s.Type, localTypes)
+				g.flushTryHoists(w, s.Pos, indent)
 				w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s(void)(%s);", indent, initCode))
 			}
 			return
@@ -152,6 +197,7 @@ func (g *Generator) emitStmt(w *lineWriter, mod *analyzer.ModuleInfo, stmt ast.S
 
 		if s.Init != nil {
 			initCode := g.emitExprExpected(mod, s.Init, s.Type, localTypes)
+			g.flushTryHoists(w, s.Pos, indent)
 			if isMutArr {
 				if al, ok := s.Init.(*ast.ArrayLit); ok && len(al.Elems) == 0 {
 					initCode = "[NSMutableArray array]"
@@ -176,7 +222,9 @@ func (g *Generator) emitStmt(w *lineWriter, mod *analyzer.ModuleInfo, stmt ast.S
 		tmpName := fmt.Sprintf("_ow_tup_%d", g.deferCounter)
 		g.deferCounter++
 		initType := g.inferExprType(mod, s.Init, localTypes)
-		w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s__auto_type %s = %s;", indent, tmpName, g.emitExpr(mod, s.Init, localTypes)))
+		initCode := g.emitExpr(mod, s.Init, localTypes)
+		g.flushTryHoists(w, s.Pos, indent)
+		w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s__auto_type %s = %s;", indent, tmpName, initCode))
 		for i, name := range s.Names {
 			if name == "_" {
 				continue
@@ -195,21 +243,25 @@ func (g *Generator) emitStmt(w *lineWriter, mod *analyzer.ModuleInfo, stmt ast.S
 
 			if csT, isCSlice := objT.(*ast.CSliceType); isCSlice {
 				valCode := g.emitExprExpected(mod, s.Value, csT.Elem, localTypes)
+				g.flushTryHoists(w, s.Pos, indent)
 				w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s(%s).ptr[(%s)] %s %s;", indent, objCode, idxCode, s.Op.String(), valCode))
 				return
 			}
 			if caT, isCArray := objT.(*ast.CArrayType); isCArray {
 				valCode := g.emitExprExpected(mod, s.Value, caT.Elem, localTypes)
+				g.flushTryHoists(w, s.Pos, indent)
 				w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s(%s).data[(%s)] %s %s;", indent, objCode, idxCode, s.Op.String(), valCode))
 				return
 			}
 			if cpT, isCPtr := objT.(*ast.CPtrType); isCPtr {
 				valCode := g.emitExprExpected(mod, s.Value, cpT.Elem, localTypes)
+				g.flushTryHoists(w, s.Pos, indent)
 				w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s(%s)[(%s)] %s %s;", indent, objCode, idxCode, s.Op.String(), valCode))
 				return
 			}
 
 			valCode := g.emitExpr(mod, s.Value, localTypes)
+			g.flushTryHoists(w, s.Pos, indent)
 
 			var finalVal string
 			if s.Op == token.ASSIGN {
@@ -248,7 +300,9 @@ func (g *Generator) emitStmt(w *lineWriter, mod *analyzer.ModuleInfo, stmt ast.S
 					}
 				}
 			}
-			w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s%s %s %s;", indent, g.emitExpr(mod, s.Target, localTypes), s.Op.String(), valCode))
+			targetCode := g.emitExpr(mod, s.Target, localTypes)
+			g.flushTryHoists(w, s.Pos, indent)
+			w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s%s %s %s;", indent, targetCode, s.Op.String(), valCode))
 		}
 
 	case *ast.ExprStmt:
@@ -256,6 +310,7 @@ func (g *Generator) emitStmt(w *lineWriter, mod *analyzer.ModuleInfo, stmt ast.S
 			tmpName := fmt.Sprintf("_ow_try_%d", g.deferCounter)
 			g.deferCounter++
 			initCode := g.emitExpr(mod, tryExpr.Expr, localTypes)
+			g.flushTryHoists(w, s.Pos, indent)
 			w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s__auto_type %s = %s;", indent, tmpName, initCode))
 			zeroVal := "nil"
 			if retTT, ok := g.curRetType.(*ast.TupleType); ok && len(retTT.Elems) == 2 {
@@ -265,7 +320,9 @@ func (g *Generator) emitStmt(w *lineWriter, mod *analyzer.ModuleInfo, stmt ast.S
 			w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s(void)(%s._0);", indent, tmpName))
 			return
 		}
-		w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s%s;", indent, g.emitExpr(mod, s.Expr, localTypes)))
+		exprCode := g.emitExpr(mod, s.Expr, localTypes)
+		g.flushTryHoists(w, s.Pos, indent)
+		w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s%s;", indent, exprCode))
 
 	case *ast.ReturnStmt:
 		if s.Value != nil {
@@ -273,6 +330,7 @@ func (g *Generator) emitStmt(w *lineWriter, mod *analyzer.ModuleInfo, stmt ast.S
 				tmpName := fmt.Sprintf("_ow_try_%d", g.deferCounter)
 				g.deferCounter++
 				initCode := g.emitExpr(mod, tryExpr.Expr, localTypes)
+				g.flushTryHoists(w, s.Pos, indent)
 				w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%s__auto_type %s = %s;", indent, tmpName, initCode))
 				zeroVal := "nil"
 				var retFirst ast.TypeExpr
@@ -293,9 +351,13 @@ func (g *Generator) emitStmt(w *lineWriter, mod *analyzer.ModuleInfo, stmt ast.S
 				return
 			}
 			if tup, ok := s.Value.(*ast.TupleExpr); ok && g.curRetCType != "" {
-				w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%sreturn (%s)%s;", indent, g.curRetCType, g.emitExprExpected(mod, tup, g.curRetType, localTypes)))
+				tupCode := g.emitExprExpected(mod, tup, g.curRetType, localTypes)
+				g.flushTryHoists(w, s.Pos, indent)
+				w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%sreturn (%s)%s;", indent, g.curRetCType, tupCode))
 			} else {
-				w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%sreturn %s;", indent, g.emitExprExpected(mod, s.Value, g.curRetType, localTypes)))
+				retCode := g.emitExprExpected(mod, s.Value, g.curRetType, localTypes)
+				g.flushTryHoists(w, s.Pos, indent)
+				w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%sreturn %s;", indent, retCode))
 			}
 		} else {
 			if g.inCMain {
@@ -360,8 +422,25 @@ func (g *Generator) emitStmt(w *lineWriter, mod *analyzer.ModuleInfo, stmt ast.S
 			}
 			w.writeln(indent + "}")
 		} else {
-			w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%sif (%s) {", indent, g.emitExpr(mod, s.Cond, localTypes)))
-			g.emitBlockStmts(w, mod, s.Then, indent+"    ", localTypes)
+			condCode := g.emitExpr(mod, s.Cond, localTypes)
+			g.flushTryHoists(w, s.Pos, indent)
+			w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%sif (%s) {", indent, condCode))
+			thenTypes := cloneLocalTypes(localTypes)
+			savedNarrow := cloneStringMap(g.narrowedValOpts)
+			if name, ok := codegenNarrowedNilIdent(s.Cond); ok {
+				if opt, isOpt := localTypes[name].(*ast.OptionalType); isOpt && g.isTaggedOptional(mod, opt.Inner) {
+					alias := fmt.Sprintf("_ow_nv_%d", g.deferCounter)
+					g.deferCounter++
+					w.writeln(fmt.Sprintf("%s    %s = %s.value;", indent, g.cDecl(mod, opt.Inner, alias), SafeLocalIdent(name)))
+					thenTypes[name] = opt.Inner
+					if g.narrowedValOpts == nil {
+						g.narrowedValOpts = make(map[string]string)
+					}
+					g.narrowedValOpts[name] = alias
+				}
+			}
+			g.emitBlockStmts(w, mod, s.Then, indent+"    ", thenTypes)
+			g.narrowedValOpts = savedNarrow
 			if s.Else != nil {
 				w.writeln(indent + "} else {")
 				if eb, ok := s.Else.(*ast.BlockStmt); ok {
@@ -400,9 +479,23 @@ func (g *Generator) emitStmt(w *lineWriter, mod *analyzer.ModuleInfo, stmt ast.S
 				localTypes[s.GuardLetName] = unwrappedType
 			}
 		} else {
-			w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%sif (!(%s)) {", indent, g.emitExpr(mod, s.Cond, localTypes)))
+			condCode := g.emitExpr(mod, s.Cond, localTypes)
+			g.flushTryHoists(w, s.Pos, indent)
+			w.writelnMapped(s.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("%sif (!(%s)) {", indent, condCode))
 			g.emitBlockStmts(w, mod, s.Else, indent+"    ", cloneLocalTypes(localTypes))
 			w.writeln(indent + "}")
+			if name, ok := codegenNarrowedNilIdent(s.Cond); ok {
+				if opt, isOpt := localTypes[name].(*ast.OptionalType); isOpt && g.isTaggedOptional(mod, opt.Inner) {
+					alias := fmt.Sprintf("_ow_nv_%d", g.deferCounter)
+					g.deferCounter++
+					w.writeln(fmt.Sprintf("%s%s = %s.value;", indent, g.cDecl(mod, opt.Inner, alias), SafeLocalIdent(name)))
+					localTypes[name] = opt.Inner
+					if g.narrowedValOpts == nil {
+						g.narrowedValOpts = make(map[string]string)
+					}
+					g.narrowedValOpts[name] = alias
+				}
+			}
 		}
 
 	case *ast.ForStmt:

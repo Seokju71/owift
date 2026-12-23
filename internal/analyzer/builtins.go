@@ -34,6 +34,7 @@ var builtinMethodTable = map[BuiltinKind]map[string]BuiltinMethodSpec{
 		"startsWith": {Name: "startsWith", Arity: 1},
 		"endsWith":   {Name: "endsWith", Arity: 1},
 		"indexOf":    {Name: "indexOf", Arity: 1},
+		"charCodeAt": {Name: "charCodeAt", Arity: 1},
 		"split":      {Name: "split", Arity: 1},
 		"remove":     {Name: "remove", Arity: 1},
 		"replace":    {Name: "replace", Arity: 2},

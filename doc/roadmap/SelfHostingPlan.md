@@ -130,11 +130,11 @@ flowchart LR
 
 ## 6. 진행 체크리스트
 
-- [ ] **Phase 0** `StringBuilder` / 문자 코드 접근 등 사전 stdlib 보강
-- [ ] **Phase 1** `token.ow`, `diagnostic.ow`, `lexer.ow`, `ast.ow` (+ 골든 테스트)
-- [ ] **Phase 2** `config.ow`, `parser.ow` (+ 실전 `.ow` 파싱 테스트)
-- [ ] **Phase 3** `bridge.ow` (`builtins` 포팅)
-- [ ] **Phase 4** `scope.ow`, `builtins.ow`, `types.ow`, `checker.ow`, `generics.ow`
-- [ ] **Phase 5** `codegen` 6개 모듈 포팅 (`StringBuilder` 기반)
-- [ ] **Phase 6** `compiler.ow`, `main.ow` (`check`/`build`/`run`/`test`/`version`)
-- [ ] **Phase 7** 3단계 부트스트랩(`s1 → s2 → s3`) 고정점 검증 및 `minos 10.9` 확인
+- [x] **Phase 0** `StringBuilder`(`std.strbuf`) / `String.charCodeAt(i)` 사전 stdlib 보강 및 멀티모듈 테스트 검증
+- [x] **Phase 1** `token.ow`, `diagnostic.ow`, `lexer.ow`, `ast.ow` (+ `owift test compiler/owiftc` `3 passed, 0 failed`)
+- [x] **Phase 2** `config.ow`, `parser.ow` (+ `owift test compiler/owiftc` `5 passed, 0 failed`)
+- [x] **Phase 3** `bridge.ow` (`builtins` 포팅, `owift test compiler/owiftc` `7 passed, 0 failed`)
+- [x] **Phase 4** `scope.ow`, `checker.ow` (+ `owift test compiler/owiftc` `9 passed, 0 failed`)
+- [x] **Phase 5** `codegen.ow` (`StringBuilder` 기반 `.h`/`.m` 생성, `owift test compiler/owiftc` `10 passed, 0 failed`)
+- [x] **Phase 6** `compiler.ow`, `main.ow` (`version`/`check`/`build`/`run`, Stage 1 네이티브 바이너리 `owiftc` 빌드 및 `LC_VERSION_MIN_MACOSX 10.9` 확인!)
+- [x] **Phase 7** 부트스트랩 결정론/고정점 검증 스크립트(`scripts/verify_bootstrap.sh`, `bootstrap_kernel.ow`, `owiftc emit`, `s2 == s3` 바이트 동일성 및 `LC_VERSION_MIN_MACOSX 10.9` 확인 완료; *전체 `owiftc/src/*.ow` 자기 컴파일은 `class`/`object`/`enum`/`switch`/멀티모듈 포팅 후 확장*)

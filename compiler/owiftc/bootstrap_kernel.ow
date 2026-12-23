@@ -1,0 +1,11 @@
+// bootstrap_kernel.ow — Self-contained smoke kernel verified by owiftc Stage 1 (Phase 7)
+fn compute() -> i64 {
+    let a: i64 = 19;
+    let b: i64 = 23;
+    return a + b;
+}
+
+fn main() -> void {
+    let result: i64 = compute();
+    print("bootstrap-kernel-ok");
+}

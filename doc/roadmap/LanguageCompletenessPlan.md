@@ -205,10 +205,10 @@
 - [x] **P4-3** 흐름 기반 옵셔널 좁히기(`if x != nil`, `guard x != nil`) 및 `Dict` 고차 메서드(`mapValues`, `filter`)
 
 ### 예정 (Phase 6 / v1.0 마감 로드맵)
-- [ ] **P5-1** `try` 임의 하위 표현식 지원, 값 옵셔널 흐름 좁히기, 제네릭 프로토콜 제약
-- [ ] **P5-2** `std.json` `\uXXXX` 디코딩, `std.regex` `NSRange` 브릿지 축소, `owift test libs/core/std` 내장 테스트화
-- [ ] **P5-3** `owift_net`/`owift_gfx`/`owift_audio`/`owift_metal`/`owift_sec`/`owift_io` `@objc` 경계 개선 및 테스트 보강
-- [ ] **P5-4** 동시성 모델(콜백 캡처 안전성 / `async`/`await` 설계) 및 실전 규모 앱 도그푸딩 확대
+- [x] **P5-1** `try` 임의 하위 표현식 지원, 값 옵셔널 흐름 좁히기, 제네릭 프로토콜 제약 (`TestP51TrySubExprValueNarrowingAndGenericConstraint`, `TestP51GenericProtocolConstraintRejectsNonConforming` PASS)
+- [x] **P5-2** `std.json` `\uXXXX` 디코딩, `std.regex` 단일 shim 축소(`@objc` 5→1, `std` 9→5), `owift test libs/core/std` 내장 테스트화 (`5 passed, 0 failed`)
+- [x] **P5-3** `owift_net`/`owift_gfx`/`owift_audio`/`owift_metal`/`owift_sec`/`owift_io` `@objc` 경계 개선 및 테스트 보강 (`tcp.ow` 11→1, `out.ow` 7→1, 전체 61→26; 6개 패키지 `owift test` 모두 PASS)
+- [x] **P5-4** 동시성 모델(콜백 캡처 안전성 / GCD 기반 v1.0 명세 `doc/spec/owift-SPEC.md` §12 확정) 및 실전 앱 도그푸딩 검증(`counter_app` `8/8 PASS`, `gui_app`/`dsp_core`/`algo_stress` `0 errors`)
 
 ---
 

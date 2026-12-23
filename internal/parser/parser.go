@@ -36,6 +36,7 @@ type Parser struct {
 	// Dedicated brace-depth stack for tracking defer { ... } block boundaries (SPEC §4.1).
 	deferBraceStack *util.Stack[int]
 	braceDepth      int
+	curFile         *ast.File
 }
 
 // Parse lexes and parses an Owift source file.
@@ -146,6 +147,7 @@ func (p *Parser) synchronize() {
 
 func (p *Parser) parseFile() *ast.File {
 	file := &ast.File{Path: p.file}
+	p.curFile = file
 	for p.cur().Kind != token.EOF {
 		if p.cur().Kind == token.SEMICOLON {
 			p.diags.Errorf(p.cur().Pos, "empty statement ';' is not allowed")
@@ -160,6 +162,19 @@ func (p *Parser) parseFile() *ast.File {
 				"use 'import <module>' or 'import <module> as <alias>' instead",
 			)
 			p.synchronize()
+			continue
+		}
+		// Handle file-level @link("libname") without triggering synchronize()
+		if p.cur().Kind == token.AT_LINK {
+			p.advance()
+			p.expect(token.LPAREN)
+			if tok, ok := p.expect(token.STRING); ok && tok.Literal != "" {
+				file.Links = append(file.Links, tok.Literal)
+			}
+			p.expect(token.RPAREN)
+			if p.cur().Kind == token.SEMICOLON {
+				p.advance()
+			}
 			continue
 		}
 		decl := p.parseTopLevelDecl()
@@ -193,6 +208,42 @@ func (p *Parser) parseTopLevelDecl() ast.Decl {
 		return p.parseProtocolDecl()
 	case token.ENUM:
 		return p.parseEnumDecl()
+	case token.AT_LINK:
+		p.advance() // consume '@link'
+		p.expect(token.LPAREN)
+		if tok, ok := p.expect(token.STRING); ok && tok.Literal != "" {
+			if p.curFile != nil {
+				p.curFile.Links = append(p.curFile.Links, tok.Literal)
+			}
+		}
+		p.expect(token.RPAREN)
+		if p.cur().Kind == token.SEMICOLON {
+			p.advance()
+		}
+		return nil
+	case token.AT_EXPORT:
+		p.advance() // consume '@export'
+		p.expect(token.LPAREN)
+		expName := ""
+		if tok, ok := p.expect(token.STRING); ok {
+			expName = tok.Literal
+		}
+		p.expect(token.RPAREN)
+		noARC := false
+		if p.cur().Kind == token.AT_NOARC {
+			p.advance()
+			noARC = true
+		}
+		if p.cur().Kind == token.FUNC {
+			fn := p.parseFuncDecl(true, noARC, false, false, false)
+			if fn != nil {
+				fn.ExportName = expName
+				fn.Exported = true
+			}
+			return fn
+		}
+		p.diags.ErrorWithHintCode(diagnostic.CodeParseError, p.cur().Pos, "@export is only allowed on top-level fn declarations", "place @export(\"c_name\") directly before fn ...")
+		return nil
 	case token.AT_EFFECT:
 		eff := p.parseEffectAttr()
 		if p.cur().Kind == token.EXTERN {
@@ -211,6 +262,16 @@ func (p *Parser) parseTopLevelDecl() ast.Decl {
 	case token.LET, token.VAR, token.WEAK, token.UNOWNED:
 		return p.parseVarOrTupleDecl(true)
 	default:
+		if p.cur().Kind == token.IDENT && p.cur().Literal == "flags" {
+			decl := p.parseEnumDecl()
+			if decl != nil {
+				decl.IsFlags = true
+				if decl.RawType == nil {
+					decl.RawType = &ast.NamedType{Name: "usize"}
+				}
+			}
+			return decl
+		}
 		if p.cur().Kind == token.IDENT && p.cur().Literal == "func" {
 			p.diags.ErrorWithHintCode(
 				diagnostic.CodeParseError,
@@ -414,7 +475,7 @@ func (p *Parser) parseFuncDecl(allowExport, noARC, mutating, override, inProtoco
 		ctx = "declaration"
 	}
 	exported := p.parseExportSuffix(allowExport, ctx)
-	typeParams := p.parseTypeParams()
+	typeParams, typeConstraints := p.parseTypeParamsWithConstraints()
 
 	params := p.parseParamList()
 
@@ -425,16 +486,17 @@ func (p *Parser) parseFuncDecl(allowExport, noARC, mutating, override, inProtoco
 	}
 
 	decl := &ast.FuncDecl{
-		Pos:        start.Pos,
-		Exported:   exported,
-		NoARC:      noARC,
-		Mutating:   mutating,
-		Override:   override,
-		Name:       nameTok.Literal,
-		NamePos:    nameTok.Pos,
-		TypeParams: typeParams,
-		Params:     params,
-		ReturnType: retType,
+		Pos:             start.Pos,
+		Exported:        exported,
+		NoARC:           noARC,
+		Mutating:        mutating,
+		Override:        override,
+		Name:            nameTok.Literal,
+		NamePos:         nameTok.Pos,
+		TypeParams:      typeParams,
+		TypeConstraints: typeConstraints,
+		Params:          params,
+		ReturnType:      retType,
 	}
 
 	if inProtocol {
@@ -517,17 +579,41 @@ func (p *Parser) parseParamList() []ast.Param {
 }
 
 func (p *Parser) parseTypeParams() []string {
+	params, _ := p.parseTypeParamsWithConstraints()
+	return params
+}
+
+func (p *Parser) parseTypeParamsWithConstraints() ([]string, map[string][]string) {
 	if p.cur().Kind != token.LT {
-		return nil
+		return nil, nil
 	}
 	openPos := p.advance().Pos // consume '<'
 	var params []string
+	var constraints map[string][]string
 	for p.cur().Kind != token.GT && p.cur().Kind != token.EOF {
 		tok, ok := p.expect(token.IDENT)
 		if !ok {
 			break
 		}
 		params = append(params, tok.Literal)
+		if p.cur().Kind == token.COLON {
+			p.advance() // consume ':'
+			for {
+				pTok, ok := p.expect(token.IDENT)
+				if !ok {
+					break
+				}
+				if constraints == nil {
+					constraints = make(map[string][]string)
+				}
+				constraints[tok.Literal] = append(constraints[tok.Literal], pTok.Literal)
+				if p.cur().Kind == token.PLUS {
+					p.advance()
+				} else {
+					break
+				}
+			}
+		}
 		if p.cur().Kind == token.COMMA {
 			p.advance()
 		} else {
@@ -538,7 +624,7 @@ func (p *Parser) parseTypeParams() []string {
 		p.diags.Errorf(openPos, "generic type parameter list '<>' cannot be empty")
 	}
 	p.expect(token.GT)
-	return params
+	return params, constraints
 }
 
 func (p *Parser) parseTypeArgs() []ast.TypeExpr {
@@ -665,7 +751,7 @@ func (p *Parser) parseObjectDecl() *ast.ObjectDecl {
 		return nil
 	}
 	exported := p.parseExportSuffix(true, "object declaration")
-	typeParams := p.parseTypeParams()
+	typeParams, typeConstraints := p.parseTypeParamsWithConstraints()
 
 	if p.cur().Kind == token.COLON {
 		p.diags.ErrorWithHint(
@@ -681,12 +767,13 @@ func (p *Parser) parseObjectDecl() *ast.ObjectDecl {
 	members := p.parseTypeMembers(false)
 	p.forbidTrailingSemicolonAfterBlock("object")
 	return &ast.ObjectDecl{
-		Pos:        start.Pos,
-		Exported:   exported,
-		Name:       nameTok.Literal,
-		NamePos:    nameTok.Pos,
-		TypeParams: typeParams,
-		Members:    members,
+		Pos:             start.Pos,
+		Exported:        exported,
+		Name:            nameTok.Literal,
+		NamePos:         nameTok.Pos,
+		TypeParams:      typeParams,
+		TypeConstraints: typeConstraints,
+		Members:         members,
 	}
 }
 
@@ -955,6 +1042,37 @@ func (p *Parser) parseExternFuncDecl() *ast.ExternFuncDecl {
 
 func (p *Parser) parseRawObjCStmt() *ast.RawObjCStmt {
 	start := p.advance() // consume '@objc'
+	var brw, mut, out []string
+	if p.cur().Kind == token.LPAREN {
+		p.advance() // consume '('
+		for p.cur().Kind != token.RPAREN && p.cur().Kind != token.EOF {
+			modeTok, ok := p.expect(token.IDENT)
+			if !ok {
+				break
+			}
+			p.expect(token.COLON)
+			nameTok, ok := p.expect(token.IDENT)
+			if !ok {
+				break
+			}
+			switch modeTok.Literal {
+			case "brw":
+				brw = append(brw, nameTok.Literal)
+			case "mut":
+				mut = append(mut, nameTok.Literal)
+			case "out":
+				out = append(out, nameTok.Literal)
+			default:
+				p.diags.ErrorfCode(diagnostic.CodeParseError, modeTok.Pos, "unknown @objc contract mode %q (expected 'brw', 'mut', or 'out')", modeTok.Literal)
+			}
+			if p.cur().Kind == token.COMMA {
+				p.advance()
+			} else {
+				break
+			}
+		}
+		p.expect(token.RPAREN)
+	}
 	rawTok, ok := p.expect(token.RAW_OBJC)
 	if !ok {
 		return nil
@@ -964,6 +1082,9 @@ func (p *Parser) parseRawObjCStmt() *ast.RawObjCStmt {
 		Pos:            start.Pos,
 		Body:           rawTok.Literal,
 		Interpolations: lexer.ExtractRawObjCInterpolations(rawTok.Literal),
+		Brw:            brw,
+		Mut:            mut,
+		Out:            out,
 	}
 }
 
@@ -1220,6 +1341,12 @@ func (p *Parser) parseStmt(allowImplicitReturn bool) ast.Stmt {
 		return blk
 
 	default:
+		if p.cur().Kind == token.IDENT && p.cur().Literal == "unsafe" && p.peek(1).Kind == token.LBRACE {
+			p.advance() // consume contextual 'unsafe'
+			blk := p.parseBlock(false)
+			p.forbidTrailingSemicolonAfterBlock("unsafe")
+			return blk
+		}
 		expr := p.parseExpr(precNone)
 		if expr == nil {
 			p.advance()
@@ -1257,6 +1384,17 @@ func (p *Parser) parseStmt(allowImplicitReturn bool) ast.Stmt {
 
 func (p *Parser) parseDeferStmt() *ast.DeferStmt {
 	start := p.advance() // consume 'defer'
+	if p.cur().Kind != token.LBRACE {
+		st := p.parseStmt(false)
+		var stmts []ast.Stmt
+		if st != nil {
+			stmts = append(stmts, st)
+		}
+		return &ast.DeferStmt{
+			Pos:  start.Pos,
+			Body: &ast.BlockStmt{Pos: start.Pos, Stmts: stmts},
+		}
+	}
 	expectedDepth := p.braceDepth
 	p.deferBraceStack.Push(expectedDepth)
 

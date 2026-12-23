@@ -1,0 +1,44 @@
+// owiftc.diagnostic — Self-hosted Owift diagnostic collector (Phase 1)
+import std.strbuf as sb
+
+class Diag* : NSObject {
+    var file*: String = "";
+    var line*: i64 = 1;
+    var col*: i64 = 1;
+    var message*: String = "";
+}
+
+class Bag* : NSObject {
+    var items*: [Diag] = [];
+
+    fn error*(file: String, line: i64, col: i64, msg: String) -> void {
+        let d = Diag();
+        d.file = file;
+        d.line = line;
+        d.col = col;
+        d.message = msg;
+        self.items.append(d);
+    }
+
+    fn hasErrors*() -> bool {
+        return self.items.count > 0;
+    }
+
+    fn count*() -> i64 {
+        return self.items.count as i64;
+    }
+
+    fn render*() -> String {
+        let buf = sb.builder();
+        for d in self.items {
+            buf.appendLine("${d.file}:${d.line}:${d.col}: error: ${d.message}");
+        }
+        return buf.toString();
+    }
+}
+
+fn new_bag*() -> Bag {
+    let b = Bag();
+    b.items = [];
+    return b;
+}

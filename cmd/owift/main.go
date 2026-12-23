@@ -19,6 +19,7 @@ import (
 	"owift/internal/diagnostic"
 	"owift/internal/lsp"
 	"owift/internal/parser"
+	"owift/internal/stdlib"
 )
 
 const owiftVersion = "v0.3.0"
@@ -135,6 +136,8 @@ func runCLI(args []string) error {
 		return cmdTest(".", args[1:])
 	case "fmt":
 		return cmdFmt(".", args[1:])
+	case "watch":
+		return cmdWatch(".", args[1:])
 	case "lsp":
 		return lsp.NewServer(os.Stdin, os.Stdout, resolveDependencyRoot).Serve()
 	case "clean":
@@ -147,7 +150,7 @@ func runCLI(args []string) error {
 		printUsage()
 		return nil
 	default:
-		return fmt.Errorf("unknown command %q (try: init, new, check, build, run, test, fmt, lsp, clean, install, version, --rebuild-cache)", args[0])
+		return fmt.Errorf("unknown command %q (try: init, new, check, build, run, test, fmt, watch, lsp, clean, install, version, --rebuild-cache)", args[0])
 	}
 }
 
@@ -161,6 +164,7 @@ func printUsage() {
 	fmt.Println("  owift run   [--debug | --release] [--verbose] [file.ow]")
 	fmt.Println("  owift test  [--verbose] [path]")
 	fmt.Println("  owift fmt   [--check | --stdout] [paths...]")
+	fmt.Println("  owift watch [file.ow]")
 	fmt.Println("  owift lsp")
 	fmt.Println("  owift clean")
 	fmt.Println("  owift install [--dir <path>]")
@@ -617,21 +621,24 @@ func resolveStdImports(
 				}
 				stdResolved = true
 			}
-			if stdSrcDir == "" {
-				// Let analyzer report "module 'std.xxx' not found" at imp.Pos
-				continue
-			}
-
 			relParts := append([]string(nil), imp.Path[1:]...)
 			relPath := filepath.Join(relParts...) + ".ow"
-			diskPath := filepath.Join(stdSrcDir, relPath)
-			data, err := os.ReadFile(diskPath)
-			if err != nil {
-				if os.IsNotExist(err) {
+			var data []byte
+			var err error
+			if stdSrcDir != "" {
+				diskPath := filepath.Join(stdSrcDir, relPath)
+				data, err = os.ReadFile(diskPath)
+				if err != nil && !os.IsNotExist(err) {
+					return nil, fmt.Errorf("failed to read std module %s: %w", strings.Join(imp.Path, "."), err)
+				}
+			}
+			if data == nil {
+				if emb, ok := stdlib.Read(relPath); ok {
+					data = emb
+				} else {
 					// Let analyzer report missing module with source position
 					continue
 				}
-				return nil, fmt.Errorf("failed to read std module %s: %w", strings.Join(imp.Path, "."), err)
 			}
 
 			logicalPath := filepath.ToSlash(filepath.Join("std", relPath))
@@ -775,8 +782,20 @@ func cmdBuild(root string, release, verbose, isRun, appBundle bool, singleFile s
 	gen := codegen.NewGenerator(sm, analysis)
 	gen.Bridge = reg
 	gen.Frameworks = cfg.Build.Frameworks
+	seenLib := make(map[string]bool, len(cfg.CLibs.Libs))
+	for _, l := range cfg.CLibs.Libs {
+		seenLib[l] = true
+	}
 	var units []*codegen.GeneratedUnit
 	analysis.Modules.Range(func(name string, mod *analyzer.ModuleInfo) bool {
+		if mod.File != nil {
+			for _, l := range mod.File.Links {
+				if !seenLib[l] {
+					seenLib[l] = true
+					cfg.CLibs.Libs = append(cfg.CLibs.Libs, l)
+				}
+			}
+		}
 		isEntry := name == entryModName
 		units = append(units, gen.GenerateModule(mod, isEntry))
 		return true

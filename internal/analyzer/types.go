@@ -7,6 +7,7 @@ import (
 
 	"owift/internal/ast"
 	"owift/internal/bridge"
+	"owift/internal/diagnostic"
 	"owift/internal/token"
 )
 
@@ -557,6 +558,7 @@ func (c *Checker) checkSwitchStmt(mod *ModuleInfo, sw *ast.SwitchStmt, ctx check
 	enumMod, enumDecl := c.resolveEnumDeclAndMod(mod, valType)
 
 	hasDefault := false
+	var defaultPos token.Pos
 	coveredEnumCases := make(map[string]bool)
 
 	type boundVar struct {
@@ -572,6 +574,7 @@ func (c *Checker) checkSwitchStmt(mod *ModuleInfo, sw *ast.SwitchStmt, ctx check
 				c.diags.Errorf(sc.Pos, "duplicate 'default' branch in switch statement")
 			}
 			hasDefault = true
+			defaultPos = sc.Pos
 		} else {
 			for _, pat := range sc.Patterns {
 				switch p := pat.(type) {
@@ -679,6 +682,8 @@ func (c *Checker) checkSwitchStmt(mod *ModuleInfo, sw *ast.SwitchStmt, ctx check
 				"handle all enum cases or add a 'default:' branch",
 			)
 		}
+	} else if enumDecl != nil && hasDefault && len(enumDecl.Cases) > 0 && len(coveredEnumCases) == len(enumDecl.Cases) {
+		c.diags.WarnfCode(diagnostic.CodeUnreachArm, defaultPos, "unreachable 'default' branch: all cases of enum '%s' are already covered", enumDecl.Name)
 	}
 }
 
@@ -802,8 +807,22 @@ func (c *Checker) inferExprType(mod *ModuleInfo, expr ast.Expr, ss *ScopeStack) 
 	case *ast.NilLit:
 		return nilType
 	case *ast.IntLit:
+		raw := e.Raw
+		switch {
+		case strings.HasSuffix(raw, "ui64"), strings.HasSuffix(raw, "u64"):
+			return &ast.NamedType{Name: "ui64"}
+		case strings.HasSuffix(raw, "ui32"), strings.HasSuffix(raw, "u32"):
+			return &ast.NamedType{Name: "ui32"}
+		case strings.HasSuffix(raw, "i32"):
+			return &ast.NamedType{Name: "i32"}
+		case strings.HasSuffix(raw, "i64"):
+			return &ast.NamedType{Name: "i64"}
+		}
 		return &ast.NamedType{Name: "i64"}
 	case *ast.FloatLit:
+		if strings.HasSuffix(e.Raw, "f32") {
+			return &ast.NamedType{Name: "f32"}
+		}
 		return &ast.NamedType{Name: "f64"}
 	case *ast.BoolLit:
 		return &ast.NamedType{Name: "bool"}
@@ -1194,6 +1213,10 @@ func (c *Checker) inferCallType(mod *ModuleInfo, e *ast.CallExpr, ss *ScopeStack
 			}}
 		case "fileExists":
 			return &ast.NamedType{Name: "bool"}
+		case "fromCodePoint":
+			if mod == nil || !hasSymbol(mod.Scope, cal.Name) {
+				return &ast.NamedType{Name: "String"}
+			}
 		case "nowMs":
 			if mod == nil || !hasSymbol(mod.Scope, cal.Name) {
 				return &ast.NamedType{Name: "i64"}
@@ -1801,6 +1824,7 @@ func (c *Checker) checkFuncCallWithGenerics(mod, declMod *ModuleInfo, name strin
 		}
 	}
 	ownerModName := declMod.Name
+	c.checkTypeParamConstraints(call.Pos, mod, fn.TypeParams, fn.TypeConstraints, tArgs, "function", fn.Name)
 	c.recordGenericFuncInst(mod, ownerModName, fn.Name, tArgs)
 
 	subst := BuildTypeSubst(fn.TypeParams, tArgs)
@@ -1829,6 +1853,7 @@ func (c *Checker) checkObjectInitArgs(mod, declMod *ModuleInfo, obj *ast.ObjectD
 					)
 				}
 			}
+			c.checkTypeParamConstraints(call.Pos, mod, obj.TypeParams, obj.TypeConstraints, tArgs, "object", obj.Name)
 			c.recordGenericObjectInst(mod, declMod.Name, obj.Name, tArgs)
 			subst = BuildTypeSubst(obj.TypeParams, tArgs)
 		}
@@ -1933,6 +1958,12 @@ func (c *Checker) checkBuiltinCallArgs(mod *ModuleInfo, name string, call *ast.C
 			c.diags.Errorf(call.Pos, "wrong number of arguments in call to 'sleepMs': expected 1, got %d", len(call.Args))
 		} else {
 			c.checkExprAssignable(mod, &ast.NamedType{Name: "i64"}, call.Args[0].Value, ss, call.Args[0].Pos, "argument of 'sleepMs'")
+		}
+	case "fromCodePoint":
+		if len(call.Args) != 1 {
+			c.diags.Errorf(call.Pos, "wrong number of arguments in call to 'fromCodePoint': expected 1, got %d", len(call.Args))
+		} else {
+			c.checkExprAssignable(mod, &ast.NamedType{Name: "i64"}, call.Args[0].Value, ss, call.Args[0].Pos, "argument of 'fromCodePoint'")
 		}
 	case "fileExists", "readFile":
 		if len(call.Args) != 1 {
@@ -2196,7 +2227,7 @@ var builtinGlobalNames = map[string]bool{
 	// Owift runtime built-ins
 	"print": true, "nslog": true, "args": true,
 	"readFile": true, "writeFile": true, "fileExists": true,
-	"nowMs": true, "sleepMs": true,
+	"nowMs": true, "sleepMs": true, "fromCodePoint": true,
 	"abs": true, "min": true, "max": true, "clamp": true,
 	"assert": true, "assertEq": true,
 	// Common C stdlib / math functions and macros

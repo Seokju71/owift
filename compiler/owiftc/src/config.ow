@@ -1,0 +1,93 @@
+// owiftc.config — Lightweight owift.toml parser (Phase 2)
+
+class Config* : NSObject {
+    var name*: String = "";
+    var entry*: String = "src/main.ow";
+    var macosMin*: String = "10.9";
+    var arch*: String = "x86_64";
+    var frameworks*: [String] = [];
+    var dependencies*: Dict<String, String> = Dict<String, String>{};
+    var bundleName*: String = "";
+}
+
+fn _strip_quotes(s: String) -> String {
+    let t = s.trim();
+    let n = t.length() as i64;
+    if n >= 2 && t.slice(0, 1) == "\"" && t.slice(n - 1, 1) == "\"" {
+        return t.slice(1, n - 2);
+    }
+    return t;
+}
+
+fn _parse_string_array(raw: String) -> [String] {
+    var out: [String] = [];
+    let t = raw.trim();
+    let n = t.length() as i64;
+    if n < 2 || t.slice(0, 1) != "[" || t.slice(n - 1, 1) != "]" {
+        return out;
+    }
+    let inner = t.slice(1, n - 2).trim();
+    if inner.isEmpty() {
+        return out;
+    }
+    let parts = inner.split(",");
+    for p in parts {
+        let item = _strip_quotes(p);
+        if !item.isEmpty() {
+            out.append(item);
+        }
+    }
+    return out;
+}
+
+fn parse_config*(text: String) -> Config {
+    let cfg = Config();
+    cfg.frameworks = [];
+    cfg.dependencies = Dict<String, String>{};
+    var section: String = "";
+    let lines = text.split("\n");
+    for rawLine in lines {
+        var line = rawLine;
+        let hashIdx = line.indexOf("#");
+        if hashIdx >= 0 {
+            line = line.slice(0, hashIdx);
+        }
+        line = line.trim();
+        if line.isEmpty() {
+            continue;
+        }
+        let n = line.length() as i64;
+        if n >= 2 && line.slice(0, 1) == "[" && line.slice(n - 1, 1) == "]" {
+            section = line.slice(1, n - 2).trim();
+            continue;
+        }
+        let eqIdx = line.indexOf("=");
+        if eqIdx < 0 {
+            continue;
+        }
+        let key = line.slice(0, eqIdx).trim();
+        let val = line.slice(eqIdx + 1, n - eqIdx - 1).trim();
+        if section == "package" {
+            if key == "name" {
+                cfg.name = _strip_quotes(val);
+            } else if key == "entry" {
+                cfg.entry = _strip_quotes(val);
+            }
+        } else if section == "build" {
+            if key == "macos_min" {
+                cfg.macosMin = _strip_quotes(val);
+            } else if key == "arch" {
+                cfg.arch = _strip_quotes(val);
+            } else if key == "frameworks" {
+                cfg.frameworks = _parse_string_array(val);
+            }
+        } else if section == "dependencies" {
+            cfg.dependencies[key] = _strip_quotes(val);
+        } else if section == "bundle" {
+            if key == "name" {
+                cfg.bundleName = _strip_quotes(val);
+            }
+        }
+    }
+    return cfg;
+}

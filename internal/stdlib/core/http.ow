@@ -1,0 +1,76 @@
+// std.http — Synchronous HTTP client helpers backed by NSURLSession (macOS 10.9+)
+
+class HttpResponse* : NSObject {
+    var statusCode*: i64 = 0;
+    var body*: String = "";
+    var headers*: Dict<String, String> = Dict<String, String>{};
+    var error*: String?;
+
+    fn ok*() -> bool {
+        return self.error == nil && self.statusCode >= 200 && self.statusCode < 300;
+    }
+}
+
+fn request*(method: String, url: String, headers: Dict<String, String>, body: String?) -> HttpResponse {
+    let resp = HttpResponse();
+    @objc {
+        NSURL *nsurl = [NSURL URLWithString:url];
+        if (nsurl == nil) {
+            resp.error = @"invalid URL";
+        } else {
+            NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:nsurl];
+            [req setHTTPMethod:method];
+            for (NSString *k in headers) {
+                NSString *v = [headers objectForKey:k];
+                if ([k isKindOfClass:[NSString class]] && [v isKindOfClass:[NSString class]]) {
+                    [req setValue:v forHTTPHeaderField:k];
+                }
+            }
+            if (body != nil) {
+                [req setHTTPBody:[body dataUsingEncoding:NSUTF8StringEncoding]];
+            }
+
+            dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+            NSURLSessionDataTask *task = [[NSURLSession sharedSession]
+                dataTaskWithRequest:req
+                  completionHandler:^(NSData *data, NSURLResponse *urlResp, NSError *err) {
+                      if (err != nil) {
+                          resp.error = [err localizedDescription];
+                      } else {
+                          if ([urlResp isKindOfClass:[NSHTTPURLResponse class]]) {
+                              NSHTTPURLResponse *httpResp = (NSHTTPURLResponse *)urlResp;
+                              resp.statusCode = (int64_t)[httpResp statusCode];
+                              NSDictionary *rawHdrs = [httpResp allHeaderFields];
+                              NSMutableDictionary<NSString *, NSString *> *hdrMap = [NSMutableDictionary dictionary];
+                              for (id hk in rawHdrs) {
+                                  id hv = [rawHdrs objectForKey:hk];
+                                  [hdrMap setObject:[hv description] forKey:[hk description]];
+                              }
+                              resp.headers = hdrMap;
+                          }
+                          if (data != nil) {
+                              NSString *s = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+                              if (s != nil) {
+                                  resp.body = s;
+                              }
+                          }
+                      }
+                      dispatch_semaphore_signal(sem);
+                  }];
+            [task resume];
+            dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);
+        }
+    }
+    return resp;
+}
+
+fn get*(url: String) -> HttpResponse {
+    let emptyHeaders: Dict<String, String> = Dict<String, String>{};
+    return request("GET", url, emptyHeaders, nil);
+}
+
+fn post*(url: String, body: String, contentType: String) -> HttpResponse {
+    var hdrs: Dict<String, String> = Dict<String, String>{};
+    hdrs["Content-Type"] = contentType;
+    return request("POST", url, hdrs, body);
+}

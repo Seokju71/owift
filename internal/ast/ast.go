@@ -34,6 +34,7 @@ type TypeExpr interface {
 // File is the root AST node for a single .ow source file.
 type File struct {
 	Path  string
+	Links []string
 	Decls []Decl
 }
 
@@ -122,14 +123,16 @@ func (d *TupleDestructDecl) stmtNode()       {}
 
 type FuncDecl struct {
 	Pos        token.Pos
-	Exported   bool
-	NoARC      bool
+	Exported        bool
+	ExportName      string
+	NoARC           bool
 	Mutating   bool
 	Override   bool
 	Name       string
 	NamePos    token.Pos
-	TypeParams []string
-	Params     []Param
+	TypeParams      []string
+	TypeConstraints map[string][]string
+	Params          []Param
 	ReturnType TypeExpr
 	Body       *BlockStmt // nil for protocol method requirements
 }
@@ -174,8 +177,9 @@ type ObjectDecl struct {
 	Exported   bool
 	Name       string
 	NamePos    token.Pos
-	TypeParams []string
-	Members    []Decl
+	TypeParams      []string
+	TypeConstraints map[string][]string
+	Members         []Decl
 }
 
 func (d *ObjectDecl) Span() token.Pos { return d.Pos }
@@ -196,6 +200,7 @@ func (d *ProtocolDecl) declNode()       {}
 type EnumDecl struct {
 	Pos      token.Pos
 	Exported bool
+	IsFlags  bool
 	Name     string
 	NamePos  token.Pos
 	RawType  TypeExpr
@@ -234,6 +239,9 @@ type RawObjCStmt struct {
 	Pos            token.Pos
 	Body           string
 	Interpolations []string
+	Brw            []string
+	Mut            []string
+	Out            []string
 }
 
 func (s *RawObjCStmt) Span() token.Pos { return s.Pos }

@@ -1,0 +1,17 @@
+import owiftc.diagnostic as diag
+import owiftc.parser as parser
+import owiftc.codegen as cg
+
+fn test_codegen_header_and_source() -> void {
+    let src = "fn answer() -> i64 {\n    let x: i64 = 40 + 2;\n    return x;\n}\nfn main() -> void {\n    let v: i64 = answer();\n    print(\"ok\");\n}\n";
+    let bag = diag.new_bag();
+    let f = parser.parse("src/hello.ow", src, bag);
+    assert(!bag.hasErrors());
+    let unit = cg.generate_module(f);
+    assertEq(unit.moduleName, "hello");
+    assert(unit.header.contains("int64_t _ow_hello_answer(void);"));
+    assert(unit.source.contains("return x;"));
+    assert(unit.source.contains("int main(int argc, const char *argv[])"));
+    assert(unit.source.contains("_ow_hello_answer()"));
+    assert(unit.source.contains("printf(\"%s\\n\""));
+}

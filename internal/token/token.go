@@ -72,6 +72,8 @@ const (
 	AT_SEL       // @sel
 	AT_AVAILABLE // @available
 	AT_EFFECT    // @effect
+	AT_LINK      // @link
+	AT_EXPORT    // @export
 
 	// Hard keywords (36)
 	FUNC
@@ -177,6 +179,8 @@ var kindNames = map[Kind]string{
 	AT_SEL:       "@sel",
 	AT_AVAILABLE: "@available",
 	AT_EFFECT:    "@effect",
+	AT_LINK:      "@link",
+	AT_EXPORT:    "@export",
 	FUNC:         "fn",
 	LET:          "let",
 	VAR:          "var",
@@ -282,6 +286,8 @@ var atKeywords = map[string]Kind{
 	"sel":       AT_SEL,
 	"available": AT_AVAILABLE,
 	"effect":    AT_EFFECT,
+	"link":      AT_LINK,
+	"export":    AT_EXPORT,
 }
 
 var softTypeNames = map[string]string{

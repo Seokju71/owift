@@ -6,4 +6,4 @@ entry = "src/out.ow"
 [build]
 macos_min = "10.9"
 arch = "x86_64"
-frameworks = ["Foundation", "AudioToolbox", "CoreAudio", "CoreMIDI"]
+frameworks = ["Foundation", "AudioToolbox", "AudioUnit", "CoreAudio", "CoreMIDI"]

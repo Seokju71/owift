@@ -1,0 +1,8 @@
+[package]
+name = "owiftc"
+entry = "src/main.ow"
+
+[build]
+macos_min = "10.9"
+arch = "x86_64"
+frameworks = ["Foundation"]

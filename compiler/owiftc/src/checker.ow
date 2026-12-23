@@ -1,0 +1,101 @@
+// owiftc.checker — Self-hosted semantic checker (Phase 4)
+import owiftc.ast as ast
+import owiftc.diagnostic as diag
+import owiftc.scope as scope
+
+class Checker* : NSObject {
+    var diags*: diag.Bag?;
+
+    fn _check_expr(file: String, node: ast.AstNode, sc: scope.Scope) -> void {
+        let k = node.kind as i32;
+        if k == (ast.NodeKind.ident as i32) {
+            if node.text == "true" || node.text == "false" || node.text == "nil" {
+                return;
+            }
+            if node.text.indexOf(".") >= 0 {
+                return;
+            }
+            if sc.lookup(node.text) == nil {
+                if let b = self.diags {
+                    b.error(file, node.line, node.col, "undefined identifier '${node.text}'");
+                }
+            }
+            return;
+        }
+        if k == (ast.NodeKind.binary as i32) {
+            let n = node.children.count as i64;
+            var i: i64 = 0;
+            while i < n {
+                let ch: ast.AstNode = node.children[i];
+                self._check_expr(file, ch, sc);
+                i = i + 1;
+            }
+            return;
+        }
+        if k == (ast.NodeKind.call as i32) {
+            let n = node.children.count as i64;
+            var i: i64 = 1;
+            while i < n {
+                let ch: ast.AstNode = node.children[i];
+                self._check_expr(file, ch, sc);
+                i = i + 1;
+            }
+        }
+    }
+
+    fn _check_fn(file: String, fnNode: ast.AstNode, modScope: scope.Scope) -> void {
+        let fnScope = scope.new_scope(modScope);
+        let n = fnNode.children.count as i64;
+        var i: i64 = 0;
+        while i < n {
+            let st: ast.AstNode = fnNode.children[i];
+            let k = st.kind as i32;
+            let cn = st.children.count as i64;
+            var j: i64 = 0;
+            while j < cn {
+                let ch: ast.AstNode = st.children[j];
+                self._check_expr(file, ch, fnScope);
+                j = j + 1;
+            }
+            if k == (ast.NodeKind.varDecl as i32) {
+                if !fnScope.define(st.text, "auto", true) {
+                    if let b = self.diags {
+                        b.error(file, st.line, st.col, "duplicate variable '${st.text}'");
+                    }
+                }
+            }
+            i = i + 1;
+        }
+    }
+
+    fn check_file*(fileNode: ast.AstNode) -> void {
+        let modScope = scope.new_scope(nil);
+        let n = fileNode.children.count as i64;
+        var i: i64 = 0;
+        while i < n {
+            let d: ast.AstNode = fileNode.children[i];
+            if (d.kind as i32) == (ast.NodeKind.fnDecl as i32) {
+                if !modScope.define(d.text, "fn", true) {
+                    if let b = self.diags {
+                        b.error(fileNode.text, d.line, d.col, "duplicate function '${d.text}'");
+                    }
+                }
+            }
+            i = i + 1;
+        }
+        var j: i64 = 0;
+        while j < n {
+            let d: ast.AstNode = fileNode.children[j];
+            if (d.kind as i32) == (ast.NodeKind.fnDecl as i32) {
+                self._check_fn(fileNode.text, d, modScope);
+            }
+            j = j + 1;
+        }
+    }
+}
+
+fn new_checker*(diags: diag.Bag) -> Checker {
+    let c = Checker();
+    c.diags = diags;
+    return c;
+}

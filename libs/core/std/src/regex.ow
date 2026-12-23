@@ -1,4 +1,5 @@
 // std.regex — Regular expression matching and replacement backed by NSRegularExpression
+// Single internal shim keeps the public API pure Owift (1 @objc block total).
 
 class RegexMatch* : NSObject {
     var matched*: String = "";
@@ -7,48 +8,77 @@ class RegexMatch* : NSObject {
     var groups*: [String] = [];
 }
 
+fn _rx_op(op: i64, rxObj: NSObject?, a: String, b: String, outMatch: RegexMatch?, outMatches: [RegexMatch]?) -> (NSObject?, bool, String) {
+    var retObj: NSObject? = nil;
+    var retBool: bool = false;
+    var retStr: String = a;
+    @objc {
+        if (op == 0) {
+            NSError *err = nil;
+            NSRegularExpression *rx = [NSRegularExpression regularExpressionWithPattern:a options:0 error:&err];
+            if (rx != nil && err == nil) {
+                retObj = rx;
+                retBool = YES;
+            }
+        } else if (rxObj != nil && [rxObj isKindOfClass:[NSRegularExpression class]]) {
+            NSRegularExpression *rx = (NSRegularExpression *)rxObj;
+            NSRange fullRange = NSMakeRange(0, [a length]);
+            if (op == 1) {
+                retBool = ([rx firstMatchInString:a options:0 range:fullRange] != nil);
+            } else if (op == 2 && outMatch != nil) {
+                NSTextCheckingResult *res = [rx firstMatchInString:a options:0 range:fullRange];
+                if (res != nil) {
+                    NSRange full = [res range];
+                    outMatch.matched = [a substringWithRange:full];
+                    outMatch.start = (int64_t)full.location;
+                    outMatch.length = (int64_t)full.length;
+                    NSMutableArray<NSString *> *grps = [NSMutableArray array];
+                    for (NSUInteger i = 0; i < [res numberOfRanges]; i++) {
+                        NSRange gr = [res rangeAtIndex:i];
+                        [grps addObject:(gr.location == NSNotFound ? @"" : [a substringWithRange:gr])];
+                    }
+                    outMatch.groups = grps;
+                    retBool = YES;
+                }
+            } else if (op == 3 && outMatches != nil) {
+                NSMutableArray *dest = (NSMutableArray *)outMatches;
+                Class matchCls = [outMatch class];
+                NSArray<NSTextCheckingResult *> *matches = [rx matchesInString:a options:0 range:fullRange];
+                for (NSTextCheckingResult *res in matches) {
+                    id m = [[matchCls alloc] init];
+                    NSRange full = [res range];
+                    [m setValue:[a substringWithRange:full] forKey:@"matched"];
+                    [m setValue:@((int64_t)full.location) forKey:@"start"];
+                    [m setValue:@((int64_t)full.length) forKey:@"length"];
+                    NSMutableArray<NSString *> *grps = [NSMutableArray array];
+                    for (NSUInteger i = 0; i < [res numberOfRanges]; i++) {
+                        NSRange gr = [res rangeAtIndex:i];
+                        [grps addObject:(gr.location == NSNotFound ? @"" : [a substringWithRange:gr])];
+                    }
+                    [m setValue:grps forKey:@"groups"];
+                    [dest addObject:m];
+                }
+                retBool = YES;
+            } else if (op == 4) {
+                retStr = [rx stringByReplacingMatchesInString:a options:0 range:fullRange withTemplate:b];
+                retBool = YES;
+            }
+        }
+    }
+    return (retObj, retBool, retStr);
+}
+
 class Regex* : NSObject {
     var _rx: NSObject?;
 
     fn isMatch*(text: String) -> bool {
-        var out: bool = false;
-        @objc {
-            if ([self._rx isKindOfClass:[NSRegularExpression class]]) {
-                NSRegularExpression *rx = (NSRegularExpression *)self._rx;
-                NSRange r = NSMakeRange(0, [text length]);
-                out = ([rx firstMatchInString:text options:0 range:r] != nil);
-            }
-        }
-        return out;
+        let (_, ok, _) = _rx_op(1, self._rx, text, "", nil, nil);
+        return ok;
     }
 
     fn find*(text: String) -> RegexMatch? {
         let m = RegexMatch();
-        var ok: bool = false;
-        @objc {
-            if ([self._rx isKindOfClass:[NSRegularExpression class]]) {
-                NSRegularExpression *rx = (NSRegularExpression *)self._rx;
-                NSRange r = NSMakeRange(0, [text length]);
-                NSTextCheckingResult *res = [rx firstMatchInString:text options:0 range:r];
-                if (res != nil) {
-                    NSRange full = [res range];
-                    m.matched = [text substringWithRange:full];
-                    m.start = (int64_t)full.location;
-                    m.length = (int64_t)full.length;
-                    NSMutableArray<NSString *> *grps = [NSMutableArray array];
-                    for (NSUInteger i = 0; i < [res numberOfRanges]; i++) {
-                        NSRange gr = [res rangeAtIndex:i];
-                        if (gr.location == NSNotFound) {
-                            [grps addObject:@""];
-                        } else {
-                            [grps addObject:[text substringWithRange:gr]];
-                        }
-                    }
-                    m.groups = grps;
-                    ok = YES;
-                }
-            }
-        }
+        let (_, ok, _) = _rx_op(2, self._rx, text, "", m, nil);
         if ok {
             return m;
         }
@@ -57,75 +87,25 @@ class Regex* : NSObject {
 
     fn findAll*(text: String) -> [RegexMatch] {
         var out: [RegexMatch] = [];
-        var matchedTexts: [String] = [];
-        var starts: [i64] = [];
-        var lengths: [i64] = [];
-        var allGroups: [[String]] = [];
-        @objc {
-            if ([self._rx isKindOfClass:[NSRegularExpression class]]) {
-                NSRegularExpression *rx = (NSRegularExpression *)self._rx;
-                NSRange r = NSMakeRange(0, [text length]);
-                NSArray<NSTextCheckingResult *> *matches = [rx matchesInString:text options:0 range:r];
-                for (NSTextCheckingResult *res in matches) {
-                    NSRange full = [res range];
-                    [matchedTexts addObject:[text substringWithRange:full]];
-                    [starts addObject:@((int64_t)full.location)];
-                    [lengths addObject:@((int64_t)full.length)];
-                    NSMutableArray<NSString *> *grps = [NSMutableArray array];
-                    for (NSUInteger i = 0; i < [res numberOfRanges]; i++) {
-                        NSRange gr = [res rangeAtIndex:i];
-                        if (gr.location == NSNotFound) {
-                            [grps addObject:@""];
-                        } else {
-                            [grps addObject:[text substringWithRange:gr]];
-                        }
-                    }
-                    [allGroups addObject:grps];
-                }
-            }
-        }
-        var i: i64 = 0;
-        let n: i64 = matchedTexts.count as i64;
-        while i < n {
-            let m = RegexMatch();
-            m.matched = matchedTexts[i];
-            m.start = starts[i];
-            m.length = lengths[i];
-            m.groups = allGroups[i];
-            out.append(m);
-            i = i + 1;
-        }
+        let proto = RegexMatch();
+        let _ = _rx_op(3, self._rx, text, "", proto, out);
         return out;
     }
 
     fn replaceAll*(text: String, template: String) -> String {
-        var out: String = text;
-        @objc {
-            if ([self._rx isKindOfClass:[NSRegularExpression class]]) {
-                NSRegularExpression *rx = (NSRegularExpression *)self._rx;
-                NSRange r = NSMakeRange(0, [text length]);
-                out = [rx stringByReplacingMatchesInString:text options:0 range:r withTemplate:template];
-            }
-        }
-        return out;
+        let (_, _, replaced) = _rx_op(4, self._rx, text, template, nil, nil);
+        return replaced;
     }
 }
 
 fn compile*(pattern: String) -> Regex? {
+    let (obj, ok, _) = _rx_op(0, nil, pattern, "", nil, nil);
+    if !ok {
+        return nil;
+    }
     let re = Regex();
-    var ok: bool = false;
-    @objc {
-        NSError *err = nil;
-        NSRegularExpression *rx = [NSRegularExpression regularExpressionWithPattern:pattern options:0 error:&err];
-        if (rx != nil && err == nil) {
-            re._rx = rx;
-            ok = YES;
-        }
-    }
-    if ok {
-        return re;
-    }
-    return nil;
+    re._rx = obj;
+    return re;
 }
 
 fn isMatch*(pattern: String, text: String) -> bool {

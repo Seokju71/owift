@@ -1,0 +1,139 @@
+import std.path as path
+import std.fs as fs
+import std.json as json
+import std.regex as regex
+import std.process as proc
+import std.rt as rt
+
+fn test_path() -> void {
+    let joined = path.join("/tmp/owift", "hello.ow");
+    assertEq(path.base(joined), "hello.ow");
+    assertEq(path.ext(joined), "ow");
+    assertEq(path.stem(joined), "hello");
+    assert(path.isAbs(joined));
+    assert(!path.isAbs("rel/file.ow"));
+}
+
+fn test_json_basic_and_unicode() -> void {
+    let raw = "{\"name\":\"owift\",\"ver\":3,\"ok\":true,\"items\":[1,2],\"han\":\"\\uAC00\\uB098\",\"esc\":\"a\\tb\\nc\"}";
+    guard let doc = json.parse(raw) else {
+        assert(false, "json.parse failed");
+        return;
+    }
+    assert(doc.isObject());
+    if let n = doc.get("name") {
+        assertEq(n.asString() ?? "", "owift");
+    } else {
+        assert(false, "missing name");
+    }
+    if let v = doc.get("ver") {
+        assertEq(v.asInt() ?? -1, 3);
+    } else {
+        assert(false, "missing ver");
+    }
+    if let h = doc.get("han") {
+        assertEq(h.asString() ?? "", "가나");
+    } else {
+        assert(false, "missing han");
+    }
+    if let e = doc.get("esc") {
+        assertEq(e.asString() ?? "", "a\tb\nc");
+    } else {
+        assert(false, "missing esc");
+    }
+    if let items = doc.get("items") {
+        assertEq(items.len(), 2);
+    } else {
+        assert(false, "missing items");
+    }
+}
+
+fn test_json_surrogate_and_invalid() -> void {
+    guard let doc = json.parse("{\"emoji\":\"\\uD83D\\uDE00\"}") else {
+        assert(false, "surrogate parse failed");
+        return;
+    }
+    if let em = doc.get("emoji") {
+        assertEq(em.asString() ?? "", "😀");
+    } else {
+        assert(false, "missing emoji");
+    }
+    // Lone high surrogate must fail cleanly
+    let bad = json.parse("{\"x\":\"\\uD800\"}");
+    assert(bad == nil, "lone high surrogate should fail");
+}
+
+fn test_regex() -> void {
+    assert(regex.isMatch("[0-9]+", "abc123def"));
+    assert(!regex.isMatch("^[0-9]+$", "abc123"));
+    assertEq(regex.find("([a-z]+)=([0-9]+)", "k=42") ?? "", "k=42");
+    let all = regex.findAll("[0-9]+", "a1 b22 c333");
+    assertEq(all.count as i64, 3);
+    assertEq(all[2], "333");
+    assertEq(regex.replaceAll("[0-9]+", "v1.2.3", "X") ?? "", "vX.X.X");
+
+    if let re = regex.compile("([a-z]+)-([0-9]+)") {
+        if let m = re.find("id: foo-99!") {
+            assertEq(m.matched, "foo-99");
+            assertEq(m.groups.count as i64, 3);
+            assertEq(m.groups[1], "foo");
+            assertEq(m.groups[2], "99");
+        } else {
+            assert(false, "regex find failed");
+        }
+        let ms = re.findAll("a-1 b-2");
+        assertEq(ms.count as i64, 2);
+        let m0 = ms[0];
+        let m1 = ms[1];
+        assertEq(m0.groups[1], "a");
+        assertEq(m1.groups[2], "2");
+    } else {
+        assert(false, "regex compile failed");
+    }
+}
+
+fn test_fs_and_process() -> void {
+    let dir = "/tmp/owift_std_p52_test";
+    assert(fs.mkdir(dir));
+    let f = path.join(dir, "sample.txt");
+    assert(fs.writeText(f, "hello std"));
+    assert(fs.exists(f));
+    assert(fs.isFile(f));
+    assert(fs.isDir(dir));
+    assertEq(fs.readText(f) ?? "", "hello std");
+    assert(fs.remove(dir));
+    assert(proc.pid() > 0);
+}
+
+fn test_rt_utilities() -> void {
+    var arena = rt.Arena4K();
+    assertEq(arena.used(), 0);
+    let o1 = arena.alloc_offset(10, 16);
+    assertEq(o1, 0);
+    let o2 = arena.alloc_offset(4, 16);
+    assertEq(o2, 16);
+    assertEq(arena.used(), 20);
+    arena.reset();
+    assertEq(arena.used(), 0);
+
+    var rb = rt.RingBufferF32();
+    assert(rb.is_empty());
+    assert(rb.push(0.25f32));
+    assert(rb.push(0.75f32));
+    assertEq(rb.count(), 2);
+    let (v1, ok1) = rb.pop();
+    assert(ok1 && v1 == 0.25f32);
+    let (v2, ok2) = rb.pop();
+    assert(ok2 && v2 == 0.75f32);
+    let (_, ok3) = rb.pop();
+    assert(!ok3);
+
+    var fs64 = rt.FixedString64();
+    assert(fs64.append_byte(65 as i8));
+    assert(fs64.append_byte(66 as i8));
+    assertEq(fs64.len(), 2);
+    assertEq(fs64.byte_at(0) as i64, 65);
+    assertEq(fs64.byte_at(1) as i64, 66);
+    fs64.clear();
+    assertEq(fs64.len(), 0);
+}

@@ -1,0 +1,29 @@
+// std.path — Cross-module path manipulation helpers backed by Foundation NSString
+
+fn join*(a: String, b: String) -> String {
+    return a.stringByAppendingPathComponent(b);
+}
+
+fn base*(p: String) -> String {
+    return p.lastPathComponent();
+}
+
+fn dir*(p: String) -> String {
+    return p.stringByDeletingLastPathComponent();
+}
+
+fn ext*(p: String) -> String {
+    return p.pathExtension();
+}
+
+fn stem*(p: String) -> String {
+    return p.lastPathComponent().stringByDeletingPathExtension();
+}
+
+fn clean*(p: String) -> String {
+    return p.stringByStandardizingPath();
+}
+
+fn isAbs*(p: String) -> bool {
+    return p.isAbsolutePath();
+}

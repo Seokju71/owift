@@ -1,0 +1,112 @@
+// std.rt — Pure Owift @noarc real-time DSP utilities (0 @objc, 0 heap allocation)
+// Uses stack-allocated @cArray<T, N> POD objects safe for real-time audio threads.
+
+object Arena4K* {
+    var buf*: @cArray<i8, 4096>;
+    var offset*: i64;
+
+    @noarc fn used*() -> i64 {
+        return self.offset;
+    }
+
+    @noarc fn remaining*() -> i64 {
+        return 4096 - self.offset;
+    }
+
+    @noarc mutating fn reset*() -> void {
+        self.offset = 0;
+    }
+
+    @noarc mutating fn alloc_offset*(size: i64, align: i64) -> i64 {
+        if size <= 0 {
+            return -1;
+        }
+        var a: i64 = align;
+        if a <= 0 {
+            a = 1;
+        }
+        let rem = self.offset % a;
+        var start = self.offset;
+        if rem != 0 {
+            start = start + (a - rem);
+        }
+        if start + size > 4096 {
+            return -1;
+        }
+        self.offset = start + size;
+        return start;
+    }
+}
+
+object RingBufferF32* {
+    var data*: @cArray<f32, 1024>;
+    var head*: i64;
+    var tail*: i64;
+
+    @noarc fn count*() -> i64 {
+        return (self.head - self.tail + 1024) bitand 1023;
+    }
+
+    @noarc fn is_empty*() -> bool {
+        return self.head == self.tail;
+    }
+
+    @noarc fn is_full*() -> bool {
+        return ((self.head + 1) bitand 1023) == self.tail;
+    }
+
+    @noarc mutating fn clear*() -> void {
+        self.head = 0;
+        self.tail = 0;
+    }
+
+    @noarc mutating fn push*(sample: f32) -> bool {
+        let next = (self.head + 1) bitand 1023;
+        if next == self.tail {
+            return false;
+        }
+        self.data[self.head] = sample;
+        self.head = next;
+        return true;
+    }
+
+    @noarc mutating fn pop*() -> (f32, bool) {
+        if self.head == self.tail {
+            return (0.0f32, false);
+        }
+        let v = self.data[self.tail];
+        self.tail = (self.tail + 1) bitand 1023;
+        return (v, true);
+    }
+}
+
+object FixedString64* {
+    var bytes*: @cArray<i8, 64>;
+    var length*: i64;
+
+    @noarc fn len*() -> i64 {
+        return self.length;
+    }
+
+    @noarc mutating fn clear*() -> void {
+        self.length = 0;
+        self.bytes[0] = 0 as i8;
+    }
+
+    @noarc mutating fn append_byte*(b: i8) -> bool {
+        if self.length >= 63 {
+            return false;
+        }
+        self.bytes[self.length] = b;
+        self.length = self.length + 1;
+        self.bytes[self.length] = 0 as i8;
+        return true;
+    }
+
+    @noarc fn byte_at*(idx: i64) -> i8 {
+        if idx < 0 || idx >= self.length {
+            return 0 as i8;
+        }
+        return self.bytes[idx];
+    }
+}

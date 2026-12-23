@@ -1,0 +1,124 @@
+// owiftc.main — Self-hosted Owift compiler CLI entrypoint (Phase 6)
+import owiftc.diagnostic as diag
+import owiftc.parser as parser
+import owiftc.checker as checker
+import owiftc.codegen as cg
+import owiftc.compiler as cc
+import std.fs as fs
+import std.process as proc
+
+fn _usage() -> void {
+    print("owiftc 0.3.0-stage1 — Self-hosted Owift compiler (macOS 10.9+ native)");
+    print("Usage:");
+    print("  owiftc version");
+    print("  owiftc check <file.ow>");
+    print("  owiftc emit  <file.ow> <out_dir>");
+    print("  owiftc build <file.ow> [output]");
+    print("  owiftc run   <file.ow>");
+}
+
+fn _compile_file(filePath: String, outBin: String) -> bool {
+    guard let src = fs.readText(filePath) else {
+        print("error: cannot read ${filePath}");
+        return false;
+    }
+    let bag = diag.new_bag();
+    let fileNode = parser.parse(filePath, src, bag);
+    let chk = checker.new_checker(bag);
+    chk.check_file(fileNode);
+    if bag.hasErrors() {
+        print(bag.render());
+        return false;
+    }
+    let unit = cg.generate_module(fileNode);
+    let (ok, errMsg) = cc.compile_unit(unit, ".owiftc-build", outBin, "10.9");
+    if !ok {
+        print("error: clang failed:\n${errMsg}");
+        return false;
+    }
+    return true;
+}
+
+fn main() -> void {
+    let argv = args();
+    let argc = argv.count as i64;
+    if argc < 2 {
+        _usage();
+        return;
+    }
+    let cmd = argv[1];
+    if cmd == "version" {
+        print("owiftc 0.3.0-stage1 (native, no Go runtime)");
+        return;
+    }
+    if cmd == "check" && argc >= 3 {
+        let fp = argv[2];
+        guard let src = fs.readText(fp) else {
+            print("error: cannot read ${fp}");
+            return;
+        }
+        let bag = diag.new_bag();
+        let fileNode = parser.parse(fp, src, bag);
+        let chk = checker.new_checker(bag);
+        chk.check_file(fileNode);
+        if bag.hasErrors() {
+            print(bag.render());
+            return;
+        }
+        print("OK: ${fp} (0 errors)");
+        return;
+    }
+    if cmd == "emit" && argc >= 4 {
+        let fp = argv[2];
+        let outDir = argv[3];
+        guard let src = fs.readText(fp) else {
+            print("error: cannot read ${fp}");
+            return;
+        }
+        let bag = diag.new_bag();
+        let fileNode = parser.parse(fp, src, bag);
+        let chk = checker.new_checker(bag);
+        chk.check_file(fileNode);
+        if bag.hasErrors() {
+            print(bag.render());
+            return;
+        }
+        let unit = cg.generate_module(fileNode);
+        let _ = fs.mkdir(outDir);
+        let hOk = fs.writeText("${outDir}/${unit.moduleName}.h", unit.header);
+        let mOk = fs.writeText("${outDir}/${unit.moduleName}.m", unit.source);
+        if hOk && mOk {
+            print("Emitted: ${outDir}/${unit.moduleName}.{h,m}");
+        } else {
+            print("error: failed to write emitted files to ${outDir}");
+        }
+        return;
+    }
+    if cmd == "build" && argc >= 3 {
+        let fp = argv[2];
+        var outBin: String = "a.out";
+        if argc >= 4 {
+            outBin = argv[3];
+        }
+        if _compile_file(fp, outBin) {
+            print("Built: ${outBin}");
+        }
+        return;
+    }
+    if cmd == "run" && argc >= 3 {
+        let fp = argv[2];
+        let tmpBin = ".owiftc-build/run_bin";
+        if _compile_file(fp, tmpBin) {
+            if let r = proc.run(tmpBin, []) {
+                if !r.stdout.isEmpty() {
+                    print(r.stdout.trim());
+                }
+                if !r.stderr.isEmpty() {
+                    print(r.stderr.trim());
+                }
+            }
+        }
+        return;
+    }
+    _usage();
+}

@@ -42,6 +42,7 @@ owift build [--debug | --release] [--app] [--verbose] [file.ow]
 owift run   [--debug | --release] [--verbose] [file.ow] [-- <prog_args...>]
 owift test  [--verbose] [path]            # Run *_test.ow tests with assert/assertEq
 owift fmt   [--check | --stdout] [paths...] # Format .ow files (4-space canonical style)
+owift watch [file.ow]                     # Poll and re-run owift check on file changes
 owift lsp                                 # Start LSP 3.17 server over stdio (VS Code / Neovim)
 owift clean                               # Remove .owift-build/, ./<name>, ./<App>.app
 owift install [--dir <path>]              # Install owift binary and libs/ to ~/.owift (or OWIFT_HOME)
@@ -86,23 +87,29 @@ identifier = "com.owift.myapp"
 ### 3.1 Comments & Literals
 - Line comments: `// ...`
 - Block comments: `/* ... */`
-- Integers: decimal (`42`, `1_000_000`), hex (`0xFF`), binary (`0b1010`), octal (`0o755`).
-- Floats: `3.14`, `1_000.5`, `1e-5`. Default type is `f64`, with automatic contextual narrowing to `f32` (`float` literal `...f`) whenever expected type is `f32` (see Section 5.2).
-- Strings: `"hello"`, with interpolation `"x=${x}, pi=${pi:.2f}"`.
+- Integers: decimal (`42`, `1_000_000`), hex (`0xFF`), binary (`0b1010`), octal (`0o755`), with optional explicit type suffixes (`10i32`, `1_000_000i64`, `10u32`, `5u64`, `ui32`, `ui64`).
+- Floats: `3.14`, `1_000.5`, `1e-5`, with optional explicit suffixes (`0.5f32`, `1.25f64`). Default type is `f64`, with automatic contextual narrowing to `f32` (`float` literal `...f`) whenever expected type is `f32` (see Section 5.2).
+- Strings: `"hello"`, with interpolation `"x=${x}, pi=${pi:.2f}"`, plus raw strings `r"a\nb${no_interp}"` (no escapes, no interpolation) and `@noarc`-safe byte strings `b"gain"` (`const char *`).
 - Booleans & nil: `true`, `false`, `nil`.
 
 ### 3.2 Hard Keywords
 `fn`, `let`, `var`, `class`, `object`, `protocol`, `enum`, `case`, `switch`, `default`, `guard`, `mutating`, `inout`, `override`, `defer`, `extern`, `as`, `in`, `if`, `else`, `for`, `while`, `return`, `break`, `continue`, `nil`, `true`, `false`, `self`, `Self`, `super`, `weak`, `unowned`, `import`, `bitand`, `bitor`, `xor`, `bitnot`, `shl`, `shr`.
 
 ### 3.3 `@` Directives
-- `@objc { ... }`: Raw Objective-C/C block (6-state scanner safely ignores braces inside comments/strings/chars; supports `${var}` substitution).
+- `@objc { ... }` / `@objc(brw: a, mut: b, out: c) { ... }`: Raw Objective-C/C block (6-state scanner safely ignores braces inside comments/strings/chars; supports `${var}` substitution). Optional boundary contracts verify referenced identifiers exist and reject immutable `let` variables in `mut`/`out` (`E3002`).
+- `@link("libname")`: File-level directive that appends `-l<libname>` during linking (deduplicated).
+- `@export("c_name")`: Attribute placed before a top-level `fn` to emit the exact C symbol name instead of `_ow_<mod>_<name>`.
 - `@noarc`: Marks a function as ARC-free / real-time safe.
 - `@cPtr` / `@cPtr<T>`: Opaque C pointer (`void *`) or typed C pointer (`T *`, supporting `p[i]` indexing and `extern "C"` interop; non-ARC `T` only).
 - `@cSlice<T>`: Non-owning C buffer view (`struct { T *ptr; int64_t len; }`).
+- `@cArray<T, N>`: Fixed-size zero-initialized C stack buffer (`typedef struct { T data[N]; }`).
 - `@cStr`: C string (`const char *`).
 - `@cFn(Args...) -> Ret`: Pure C function pointer (`Ret (*)(Args...)`).
 - `@sel(selectorName:)`: Objective-C selector literal (`@selector(selectorName:)`).
 - `@available(macOS X.Y)` (or `(macOS X.Y, *)`): Runtime macOS availability guard used with `if @available(macOS X.Y) { ... } else { ... }`.
+- `@effect(none | alloc | io)`: Effect contract placed directly before `extern "C" fn ...`; `@noarc` rejects calls to `@effect(alloc)` / `@effect(io)`.
+- `b"..."`: Byte/C string literal (`const char *`, no interpolation, safe inside `@noarc` and POD `object`).
+- `bitcast<T>(expr)`: Same-size scalar/POD bit reinterpretation (`_Static_assert` + `memcpy`).
 
 ---
 
@@ -289,7 +296,10 @@ defer {
   - Supports integers, `enum` (with `.case` shorthand, `Enum.case`, or associated-value binding `case .ok(let v):` / `case .err(_):`), `bool`, and `String`.
   - **No implicit fallthrough:** each `case` is isolated in its own scope and automatically terminates (use `case .a, .b:` to match multiple unit patterns).
   - **Enum exhaustiveness:** switching on an `enum` without `default:` requires all cases to be covered (checked statically by `owift check`).
-- `defer` is forbidden inside `@noarc` functions.
+- `defer` is forbidden inside `@noarc` functions. Single-line `defer stmt;` (e.g. `defer print("done");`) is supported alongside `defer { ... }`.
+- Contextual `unsafe { ... }` blocks group low-level pointer/FFI operations without reserving `unsafe` as a hard keyword.
+- **Delayed initialization `let`:** `let x: T;` (explicit type required) may be assigned exactly once before use across `if`/`else` branches. Reading before definite initialization or reassigning after initialization emits `E3002`.
+- **Contextual `flags` declarations:** `flags WindowFlag* : usize { case titled = 1; case closable = 2; }` compiles to Objective-C `NS_OPTIONS` (macOS 10.9+ compatible; defaults to `usize` if raw type is omitted).
 
 ---
 
@@ -345,6 +355,7 @@ let nested: Box<Pair<i64, f32>> = Box<Pair<i64, f32>>(value: p);
 - **Constraints:**
   - Generic `class<T>` is **not supported** (use POD `object<T>` or generic `fn<T>`).
   - Type arguments to POD `object<T>` and `@noarc fn<T>` must be non-ARC POD types (`Box<String>` is a compile error; regular non-`@noarc` `fn identity<T>(v: T) -> T` accepts ARC types such as `String`).
+  - **Protocol constraints (`T: Proto`, `T: Proto1 + Proto2`):** Both generic `fn` and `object` accept protocol bounds (`fn render<T: Drawable>(item: T)`). Conformance is checked across class inheritance, user protocol inheritance, and registered Cocoa protocols (`E2001` on non-conforming types).
   - Export `*` attaches directly to the name before `<T>` (`object Box*<T>`, `fn swap*<T>`).
 
 ### 8.2 `class`, `protocol` & `enum` (Including Associated-Value Tagged Unions)
@@ -432,6 +443,7 @@ fn dispatch_audio(raw: @cPtr, n: i64) -> void {
 
 ### 10.1 Global Built-ins
 - **Output (ARC):** `print(expr)` (`stdout` via `printf`), `nslog(expr)` (`stderr` via `NSLog`).
+- **Unicode String Helper (ARC):** `fromCodePoint(cp: i64) -> String` (valid Unicode scalar values via UTF-32LE; returns `""` for invalid/surrogate code points).
 - **CLI & File I/O (ARC):**
   - `args() -> [String]`
   - `readFile(path: String) -> (String?, NSError?)`
@@ -448,7 +460,7 @@ fn dispatch_audio(raw: @cPtr, n: i64) -> void {
 ### 10.2 `String` Operators & Methods
 - Operators: `+` (nil-safe concat), `==`, `!=` (content equality), `<`, `<=`, `>`, `>=` (lexicographical ordering via `compare:`).
 - Interpolation format specifiers: `${x:.2f}`, `${n:04d}`, `${n:02X}`, `${x:e}`, `${x:g}`, `${s:10s}`, etc.
-- Methods: `length()`, `isEmpty()`, `contains(sub)`, `startsWith(p)`, `endsWith(s)`, `indexOf(sub)` (`-1` if not found), `slice(start, len)`, `substringFrom(i)`, `substringTo(i)`, `replace(old, new)`, `remove(target)`, `split(sep) -> [String]`, `trim()`, `upper()`, `lower()`, `toInt() -> i64?`, `toFloat() -> f64?`.
+- Methods: `length()`, `isEmpty()`, `contains(sub)`, `startsWith(p)`, `endsWith(s)`, `indexOf(sub)` (`-1` if not found), `charCodeAt(i)` (`i64`, `-1` if out of range), `slice(start, len)`, `substringFrom(i)`, `substringTo(i)`, `replace(old, new)`, `remove(target)`, `split(sep) -> [String]`, `trim()`, `upper()`, `lower()`, `toInt() -> i64?`, `toFloat() -> f64?`.
 
 ### 10.3 Collection Methods
 - **Array `[T]`:** `count`, `isEmpty()`, `contains(v)`, `first()`, `last()`, `join(sep)` (on `[String]`), `map(fn)`, `filter(pred)`, `reduce(init, fn)`; mutating (requires `var`): `append(v)`, `pop()`, `removeAt(i)`, `insert(i, v)`, `clear()`, `arr[i] = v`.
@@ -460,8 +472,17 @@ fn dispatch_audio(raw: @cPtr, n: i64) -> void {
 
 ### 10.4 Error Propagation (`try`), Discard (`_`), and Optional C Pointers (`@cPtr<T>?`)
 - **Discard binding (`let _ = expr;`):** Evaluates `expr` as `(void)(expr);` without introducing a `_` variable, allowing multiple discards in the same scope.
-- **Error propagation (`try expr`):** Inside a function returning a 2-tuple `(_, NSError?)`, `let v = try expr;`, `let _ = try expr;`, `try expr;`, and `return try expr;` evaluate an expression returning `(T?, NSError?)` or `(T, NSError?)`, return `(zero, err)` early if `err != nil`, and otherwise bind (or return as `(val, nil)`) the unwrapped value `T`.
-- **Flow-sensitive optional narrowing:** After `if x != nil { ... }` or `guard x != nil else { return; }`, reference/pointer optionals (`String?`, classes, `[T]?`, `Dict<K, V>?`, `Set<T>?`, `NSError?`, `@cPtr<T>?`) are automatically narrowed to their non-optional type `T` within the guarded scope. Tagged value optionals (`i64?`, `bool?`, POD `object?`) continue to use `if let` / `guard let`.
+- **Error propagation (`try expr` & `else err { ... }`):**
+  - Inside a function returning a 2-tuple `(_, NSError?)`, `try expr` works both as a statement (`let v = try expr;`, `let _ = try expr;`, `try expr;`, `return try expr;`) **and in arbitrary sub-expressions** (`foo(try a(), try b())`, `(try a()) + (try b())`) via automatic statement hoisting with early `(zero, err)` return.
+  - Outside `(_, NSError?)` functions, use `else err { ... }` to handle and exit on error inline:
+    ```owift
+    let text = readFile(path) else err {
+        print("failed: ${err}");
+        return "";
+    };
+    ```
+- **Error Taint Analysis (`E4001`):** Force-unwrapping (`val!`) the first element of a `(T?, NSError?)` tuple before checking `err` (`if err == nil` / `if err != nil { return; }`) emits diagnostic code `E4001`.
+- **Flow-sensitive optional narrowing:** After `if x != nil { ... }` or `guard x != nil else { return; }`, **both** reference/pointer optionals (`String?`, classes, `[T]?`, `Dict<K, V>?`, `Set<T>?`, `NSError?`, `@cPtr<T>?`) **and** tagged value optionals (`i64?`, `bool?`, POD `object?`, `enum?`) are automatically narrowed to `T` within the guarded scope. Tagged value optional `== nil` / `!= nil` comparisons lower to `!(x).has_value` / `(x).has_value`.
 - **Optional C pointers (`@cPtr<T>?`):** Lowered directly to nullable C pointers (`T *`, never wrapped in tagged optional structs or marked `__strong`). Dereferencing (`*p`) requires unwrapping via `if let p = optPtr` or `guard let p = optPtr`.
 - **Fixed-size C stack buffers (`@cArray<T, N>`):** Lowered to guarded value-type structs `typedef struct { T data[N]; } _ow_carray_<T>_<N>;`, always zero-initialized (`{ 0 }`), and restricted to non-ARC POD element types with positive compile-time length `N`. Supports `.count`, `.ptr` (`@cPtr<T>`), `.asCStr()` (`@cStr`), and `buf[i]` read/write.
 
@@ -477,6 +498,10 @@ No `owift.toml` dependency entry is required; import directly in single files or
 | `std.process` | `ProcessResult`, `run`, `runShell`, `pid`, `processArgs` | `NSTask`, `NSProcessInfo` |
 | `std.http` | `HttpResponse`, `request`, `get`, `post` | `NSURLSession` (macOS 10.9+) |
 | `std.cf` | `CFHandle`, `wrapOwned`, `release`, `borrowString`, `takeString`, `takeDict`, `readI32`/`readI64`/`readF64`/`readBool` | CoreFoundation safe bridge |
+| `std.rt` | `Arena4K`, `RingBufferF32`, `FixedString64` | Pure Owift (`@noarc`, `@cArray`) |
+| `std.strbuf` | `StringBuilder`, `builder` (`append`, `appendLine`, `appendCode`, `toString`, `clear`) | `NSMutableString` (O(n)) |
+
+> All `std.*` modules above are also embedded into the `owift` binary via `//go:embed` (`internal/stdlib`) as a fallback when `OWIFT_HOME`/`libs/` is absent.
 
 ---
 
@@ -496,8 +521,31 @@ No `owift.toml` dependency entry is required; import directly in single files or
 - **Core Shared Framework Packages (`libs/core/`):**
   - `cocoa_ui` (AppKit 10.9+ baseline, `app.on_main`, `AppWindow` lifecycle, `Label`/`Button`/`TextField`/`Checkbox`/`Slider`/`ImageView`, `dialog.ow`, `layout.ow`, `compat.ow` `@available` helpers)
   - `owift_math` (`Accelerate` / `math.h` / `vDSP`), `owift_audio` (`AudioToolbox`, `CoreAudio`, `CoreMIDI`), `owift_net` (`Network.framework` 10.14+ & POSIX 10.9+ fallback), `owift_gfx` (`CoreGraphics`, `CoreImage`, `ImageIO`), `owift_sec` (`Security`), `owift_metal` (`Metal` 10.11+), `owift_io` (`IOKit`).
-- **Diagnostic Origin Tags:** Clang errors are mapped back to `.ow` positions via in-memory Source Map (no `#line` directives) and tagged as:
+- **Diagnostic Origin Tags & Structured Codes:** Clang errors are mapped back to `.ow` positions via in-memory Source Map (no `#line` directives) and tagged as:
   - `[owift:objc-raw]`: Error inside user `@objc { ... }` block
   - `[owift:ffi-mismatch]`: `extern "C"` signature mismatch
   - `[owift:internal-bug]`: Codegen/Clang mismatch in generated `.m`
   - `[owift:objc-linker]`: Missing framework or C library in `owift.toml`
+- **Structured Owift diagnostic codes (`internal/diagnostic/codes.go`):**
+  - `E1001`/`E1002`: Lexer & parser errors
+  - `E2001`: Type, optional, and generic protocol constraint errors
+  - `E3001`/`E3002`: Scope & immutability errors
+  - `E4001`: Unchecked error taint (`val!` before checking `err`)
+  - `E5001`/`E5002`: `@noarc` & pure POD `object` violations
+  - `E6001`/`E6002`: Module & visibility errors
+  - `W2001`: Unused `(T?, NSError?)` error tuple return value
+  - `W2002`: Unreachable `default:` branch in an exhaustive `enum` `switch`
+  - `W2003`: Large pure POD `object` (`> 64B` estimated) passed by value (consider `inout`)
+
+---
+
+## 12. Concurrency & Callback Capture Safety Model (v1.0 Baseline)
+
+Because Owift targets **macOS 10.9 Mavericks+** with Objective-C ARC and zero external runtime, v1.0 adopts a **GCD-first, explicit-boundary concurrency model** (compiler-synthesized `async`/`await` coroutines are deferred post-v1.0):
+
+1. **Non-escaping guarantees (`inout` & `@cSlice<T>`):** Parameters marked `inout` and values of type `@cSlice<T>` cannot be captured by closures, preventing dangling stack pointers across async GCD or Cocoa callbacks.
+2. **ARC capture lists:** Use `[weak self]` or `[unowned self]` on escaping callbacks (`Button.onClick`, `TcpClient.on_receive`, GCD blocks) to avoid retain cycles.
+3. **Real-time `@noarc` ↔ UI thread handoff:**
+   - Real-time audio/DSP callbacks (`@noarc`, `@cFn`) must operate strictly on pure POD `object` state, `@cPtr<T>`, `@cSlice<T>`, `b"..."`, and `@effect(none)` `extern "C"` functions.
+   - Any UI update triggered from a background queue or worker thread must marshal back to the main thread via `cocoa_ui.app.on_main(() -> void { ... })`.
+4. **Shared mutable state:** Passing pure POD `object` values across threads copies by value (no shared ARC refcount traffic). When sharing `class` instances across GCD queues, ownership and synchronization remain the caller's responsibility via `dispatch_queue_t` or `NSLock` (wrapped in `@objc` helpers where needed).

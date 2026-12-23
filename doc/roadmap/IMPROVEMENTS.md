@@ -168,11 +168,11 @@
 
 ---
 
-## P5 — v1.0 마감 로드맵 (📋 예정)
+## P5 — v1.0 마감 로드맵 (✅ 완료)
 
-상세 체크리스트 및 완료 기준은 [LanguageCompletenessPlan.md](../LanguageCompletenessPlan.md)의 **Phase 6 (P5)**를 따릅니다.
+상세 체크리스트 및 완료 기준은 [LanguageCompletenessPlan.md](LanguageCompletenessPlan.md)의 **Phase 6 (P5)**를 따릅니다.
 
-1. **문법·타입 정교화 (`P5-1`):** `try` 임의 하위 표현식(`foo(try bar())`), 값 옵셔널(`i64?` 등) 흐름 기반 좁히기, 제네릭 프로토콜 제약(`T: Proto`).
-2. **`std` 세부 마감 및 내장 테스트화 (`P5-2`):** `std.json` `\uXXXX` 유니코드 이스케이프 디코딩, `std.regex` `NSRange`/`NSRegularExpression` 브릿지 축소(5개 → 1~2개 이하), `owift test libs/core/std` 자체 회귀 테스트 추가.
-3. **비-Cocoa 코어 래퍼 경계 개선 (`P5-3`):** `owift_net`(19)·`owift_gfx`(13)·`owift_audio`(12)·`owift_metal`(8)·`owift_sec`(5)·`owift_io`(4) 반복 `@objc` 보일러플레이트 정리 및 테스트 보강.
-4. **동시성 모델 & 실전 앱 도그푸딩 (`P5-4`):** 콜백 캡처 안전성/`async`/`await` 설계안 수립 및 실전 규모 macOS 앱 검증 확대.
+1. **문법·타입 정교화 (`P5-1`):** ✅ `try` 임의 하위 표현식(`foo(try bar())`), 값 옵셔널(`i64?` 등) 흐름 기반 좁히기, 제네릭 프로토콜 제약(`T: Proto`).
+2. **`std` 세부 마감 및 내장 테스트화 (`P5-2`):** ✅ `std.json` `\uXXXX`/서로게이트 페어 디코딩(`fromCodePoint`), `std.regex` 단일 shim 축소(`@objc` 5→1, `std` 9→5), `owift test libs/core/std` (`5 passed, 0 failed`).
+3. **비-Cocoa 코어 래퍼 경계 개선 (`P5-3`):** ✅ `owift_net`(`tcp.ow` 11→1), `owift_audio`(`out.ow` 7→1, `AudioUnit` 링크) 등 단일 shim 통합(전체 `@objc` 61→26) 및 6개 패키지 `owift test` PASS.
+4. **동시성 모델 & 실전 앱 도그푸딩 (`P5-4`):** ✅ GCD 기반 콜백 캡처 안전성/동시성 명세([owift-SPEC.md](../spec/owift-SPEC.md) §12) 확정 및 `counter_app`(`8/8 PASS`), `gui_app`/`dsp_core`/`algo_stress`(`0 errors`) 검증 완료.

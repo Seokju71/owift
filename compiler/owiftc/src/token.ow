@@ -1,0 +1,134 @@
+// owiftc.token — Self-hosted Owift token definitions (Phase 1)
+
+enum TokenKind* : i32 {
+    case illegal = 0;
+    case eof = 1;
+    case ident = 2;
+    case intLit = 3;
+    case floatLit = 4;
+    case stringLit = 5;
+    case lparen = 10;
+    case rparen = 11;
+    case lbrace = 12;
+    case rbrace = 13;
+    case lbracket = 14;
+    case rbracket = 15;
+    case comma = 16;
+    case colon = 17;
+    case semicolon = 18;
+    case dot = 19;
+    case plus = 20;
+    case minus = 21;
+    case star = 22;
+    case slash = 23;
+    case percent = 24;
+    case assign = 25;
+    case eq = 26;
+    case neq = 27;
+    case lt = 28;
+    case lte = 29;
+    case gt = 30;
+    case gte = 31;
+    case arrow = 32;
+    case question = 33;
+    case bang = 34;
+    case andAnd = 35;
+    case orOr = 36;
+    case coalesce = 37;
+    case atKeyword = 38;
+    case kwFn = 50;
+    case kwLet = 51;
+    case kwVar = 52;
+    case kwIf = 53;
+    case kwElse = 54;
+    case kwWhile = 55;
+    case kwFor = 56;
+    case kwIn = 57;
+    case kwReturn = 58;
+    case kwTrue = 59;
+    case kwFalse = 60;
+    case kwNil = 61;
+    case kwClass = 62;
+    case kwObject = 63;
+    case kwEnum = 64;
+    case kwCase = 65;
+    case kwSwitch = 66;
+    case kwDefault = 67;
+    case kwImport = 68;
+    case kwGuard = 69;
+    case kwDefer = 70;
+    case kwTry = 71;
+}
+
+class Pos* : NSObject {
+    var file*: String = "";
+    var line*: i64 = 1;
+    var col*: i64 = 1;
+}
+
+class Token* : NSObject {
+    var kind*: TokenKind = TokenKind.illegal;
+    var literal*: String = "";
+    var line*: i64 = 1;
+    var col*: i64 = 1;
+}
+
+fn make_token*(kind: TokenKind, lit: String, line: i64, col: i64) -> Token {
+    let t = Token();
+    t.kind = kind;
+    t.literal = lit;
+    t.line = line;
+    t.col = col;
+    return t;
+}
+
+fn lookup_keyword*(word: String) -> TokenKind {
+    switch word {
+    case "fn":
+        return TokenKind.kwFn;
+    case "let":
+        return TokenKind.kwLet;
+    case "var":
+        return TokenKind.kwVar;
+    case "if":
+        return TokenKind.kwIf;
+    case "else":
+        return TokenKind.kwElse;
+    case "while":
+        return TokenKind.kwWhile;
+    case "for":
+        return TokenKind.kwFor;
+    case "in":
+        return TokenKind.kwIn;
+    case "return":
+        return TokenKind.kwReturn;
+    case "true":
+        return TokenKind.kwTrue;
+    case "false":
+        return TokenKind.kwFalse;
+    case "nil":
+        return TokenKind.kwNil;
+    case "class":
+        return TokenKind.kwClass;
+    case "object":
+        return TokenKind.kwObject;
+    case "enum":
+        return TokenKind.kwEnum;
+    case "case":
+        return TokenKind.kwCase;
+    case "switch":
+        return TokenKind.kwSwitch;
+    case "default":
+        return TokenKind.kwDefault;
+    case "import":
+        return TokenKind.kwImport;
+    case "guard":
+        return TokenKind.kwGuard;
+    case "defer":
+        return TokenKind.kwDefer;
+    case "try":
+        return TokenKind.kwTry;
+    default:
+        return TokenKind.ident;
+    }
+}

@@ -1,0 +1,106 @@
+// std.strbuf — Mutable O(n) StringBuilder backed by NSMutableString (macOS 10.9+)
+// Designed for SelfHostingPlan Phase 0 (codegen output buffering).
+
+@objc {
+void *_ow_sb_new(void) {
+    return (__bridge_retained void *)[NSMutableString stringWithCapacity:256];
+}
+
+void _ow_sb_free(void *raw) {
+    if (raw != NULL) {
+        CFRelease(raw);
+    }
+}
+
+void _ow_sb_append(void *raw, NSString *s) {
+    if (raw != NULL && s != nil) {
+        [(__bridge NSMutableString *)raw appendString:s];
+    }
+}
+
+void _ow_sb_append_byte(void *raw, int64_t code) {
+    if (raw != NULL && code >= 0 && code <= 0xFFFF) {
+        unichar ch = (unichar)code;
+        [(__bridge NSMutableString *)raw appendFormat:@"%C", ch];
+    }
+}
+
+int64_t _ow_sb_len(void *raw) {
+    return raw != NULL ? (int64_t)[(__bridge NSMutableString *)raw length] : 0;
+}
+
+void _ow_sb_clear(void *raw) {
+    if (raw != NULL) {
+        [(__bridge NSMutableString *)raw setString:@""];
+    }
+}
+
+NSString *_ow_sb_to_string(void *raw) {
+    return raw != NULL ? [(__bridge NSMutableString *)raw copy] : @"";
+}
+}
+
+extern "C" fn _ow_sb_new() -> @cPtr?;
+extern "C" fn _ow_sb_free(raw: @cPtr?) -> void;
+extern "C" fn _ow_sb_append(raw: @cPtr?, s: String) -> void;
+extern "C" fn _ow_sb_append_byte(raw: @cPtr?, code: i64) -> void;
+extern "C" fn _ow_sb_len(raw: @cPtr?) -> i64;
+extern "C" fn _ow_sb_clear(raw: @cPtr?) -> void;
+extern "C" fn _ow_sb_to_string(raw: @cPtr?) -> String;
+
+class StringBuilder* : NSObject {
+    var _buf: @cPtr?;
+
+    deinit {
+        self.dispose();
+    }
+
+    fn _ensure() -> void {
+        if self._buf == nil {
+            self._buf = _ow_sb_new();
+        }
+    }
+
+    fn append*(s: String) -> void {
+        self._ensure();
+        _ow_sb_append(self._buf, s);
+    }
+
+    fn appendLine*(s: String) -> void {
+        self._ensure();
+        _ow_sb_append(self._buf, s);
+        _ow_sb_append(self._buf, "\n");
+    }
+
+    fn appendCode*(code: i64) -> void {
+        self._ensure();
+        _ow_sb_append_byte(self._buf, code);
+    }
+
+    fn len*() -> i64 {
+        return _ow_sb_len(self._buf);
+    }
+
+    fn clear*() -> void {
+        if self._buf != nil {
+            _ow_sb_clear(self._buf);
+        }
+    }
+
+    fn toString*() -> String {
+        return _ow_sb_to_string(self._buf);
+    }
+
+    fn dispose*() -> void {
+        if self._buf != nil {
+            _ow_sb_free(self._buf);
+            self._buf = nil;
+        }
+    }
+}
+
+fn builder*() -> StringBuilder {
+    let sb = StringBuilder();
+    sb._buf = _ow_sb_new();
+    return sb;
+}

@@ -1,5 +1,145 @@
 // owift_net.tcp — Network.framework TCP client/listener wrapper (macOS 10.14+)
-// Encapsulates dispatch_queue_t, nw_connection_t, nw_listener_t, and dispatch_data_t boilerplate.
+// All dispatch_queue_t, nw_connection_t, nw_listener_t, and dispatch_data_t calls
+// live in a single internal shim (1 @objc block total).
+
+@objc {
+static NSError *_ow_net_err(NSInteger code, NSString *msg) {
+    return [NSError errorWithDomain:@"owift.net" code:code userInfo:@{NSLocalizedDescriptionKey: msg}];
+}
+
+void _ow_net_conn_start(NSObject *rawConn, NSObject *rawQueue) {
+    nw_connection_t conn = (nw_connection_t)rawConn;
+    dispatch_queue_t q = (dispatch_queue_t)rawQueue;
+    if (conn != nil && q != nil) {
+        nw_connection_set_queue(conn, q);
+        nw_connection_start(conn);
+    }
+}
+
+void _ow_net_conn_on_state(NSObject *rawConn, void (^handler)(int32_t)) {
+    nw_connection_t conn = (nw_connection_t)rawConn;
+    if (conn == nil) return;
+    nw_connection_set_state_changed_handler(conn, ^(nw_connection_state_t state, nw_error_t error) {
+        (void)error;
+        if (handler != nil) handler((int32_t)state);
+    });
+}
+
+void _ow_net_conn_on_receive(NSObject *owner, NSObject *rawConn, void (^handler)(NSString *)) {
+    nw_connection_t conn = (nw_connection_t)rawConn;
+    if (conn == nil) return;
+    __block void (^receiveLoop)(void) = nil;
+    __weak NSObject *weakOwner = owner;
+    void (^step)(void) = ^{
+        NSObject *strongOwner = weakOwner;
+        if (strongOwner == nil || [[strongOwner valueForKey:@"_closed"] boolValue]) {
+            receiveLoop = nil;
+            return;
+        }
+        nw_connection_receive(conn, 1, 65536, ^(dispatch_data_t content, nw_content_context_t context, bool is_complete, nw_error_t error) {
+            (void)context;
+            if (content != nil) {
+                const void *bytes = NULL;
+                size_t len = 0;
+                dispatch_data_t mapped = dispatch_data_create_map(content, &bytes, &len);
+                if (bytes != NULL && len > 0) {
+                    NSString *s = [[NSString alloc] initWithBytes:bytes length:len encoding:NSUTF8StringEncoding];
+                    if (s != nil && handler != nil) handler(s);
+                }
+                (void)mapped;
+            }
+            NSObject *stillAlive = weakOwner;
+            if (!is_complete && error == nil && stillAlive != nil && ![[stillAlive valueForKey:@"_closed"] boolValue]) {
+                void (^next)(void) = receiveLoop;
+                if (next != nil) next();
+            } else {
+                receiveLoop = nil;
+            }
+        });
+    };
+    receiveLoop = step;
+    receiveLoop();
+}
+
+void _ow_net_conn_send(NSObject *rawConn, NSObject *rawQueue, NSString *data) {
+    nw_connection_t conn = (nw_connection_t)rawConn;
+    dispatch_queue_t q = (dispatch_queue_t)rawQueue;
+    NSData *nsData = [data dataUsingEncoding:NSUTF8StringEncoding];
+    if (conn != nil && nsData != nil && nsData.length > 0) {
+        dispatch_data_t ddata = dispatch_data_create(nsData.bytes, nsData.length, q, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+        nw_connection_send(conn, ddata, NW_CONNECTION_DEFAULT_MESSAGE_CONTEXT, true, ^(nw_error_t error) {
+            (void)error;
+        });
+    }
+}
+
+void _ow_net_conn_cancel(NSObject *rawConn) {
+    if (rawConn != nil) nw_connection_cancel((nw_connection_t)rawConn);
+}
+
+void _ow_net_listener_start(NSObject *rawListener, NSObject *rawQueue) {
+    nw_listener_t listener = (nw_listener_t)rawListener;
+    dispatch_queue_t q = (dispatch_queue_t)rawQueue;
+    if (listener != nil && q != nil) {
+        nw_listener_set_queue(listener, q);
+        nw_listener_start(listener);
+    }
+}
+
+void _ow_net_listener_cancel(NSObject *rawListener) {
+    if (rawListener != nil) nw_listener_cancel((nw_listener_t)rawListener);
+}
+
+NSError *_ow_net_connect(NSString *host, int32_t port, NSObject *client) {
+    if (port <= 0 || port > 65535) return _ow_net_err(-1, @"Invalid TCP port");
+    NSString *portStr = [NSString stringWithFormat:@"%d", port];
+    nw_endpoint_t endpoint = nw_endpoint_create_host(host.UTF8String, portStr.UTF8String);
+    nw_parameters_t params = nw_parameters_create_secure_tcp(NW_PARAMETERS_DISABLE_PROTOCOL, NW_PARAMETERS_DEFAULT_CONFIGURATION);
+    nw_connection_t conn = nw_connection_create(endpoint, params);
+    if (conn == nil) return _ow_net_err(-2, @"nw_connection_create failed");
+    dispatch_queue_t q = dispatch_queue_create("owift.net.tcp", DISPATCH_QUEUE_SERIAL);
+    [client setValue:(NSObject *)conn forKey:@"_conn"];
+    [client setValue:(NSObject *)q forKey:@"_queue"];
+    [client setValue:@NO forKey:@"_closed"];
+    return nil;
+}
+
+NSError *_ow_net_listen(int32_t port, NSObject *srv, NSObject *clientProto, void (^onClient)(id)) {
+    if (port <= 0 || port > 65535) return _ow_net_err(-1, @"Invalid TCP port");
+    Class clientCls = [clientProto class];
+    NSString *portStr = [NSString stringWithFormat:@"%d", port];
+    nw_parameters_t params = nw_parameters_create_secure_tcp(NW_PARAMETERS_DISABLE_PROTOCOL, NW_PARAMETERS_DEFAULT_CONFIGURATION);
+    nw_listener_t listener = nw_listener_create_with_port(portStr.UTF8String, params);
+    if (listener == nil) return _ow_net_err(-2, @"nw_listener_create_with_port failed");
+    dispatch_queue_t q = dispatch_queue_create("owift.net.listener", DISPATCH_QUEUE_SERIAL);
+    nw_listener_set_new_connection_handler(listener, ^(nw_connection_t newConn) {
+        if (onClient != nil) {
+            id c = [[clientCls alloc] init];
+            [c setValue:(NSObject *)newConn forKey:@"_conn"];
+            [c setValue:(NSObject *)q forKey:@"_queue"];
+            [c setValue:@NO forKey:@"_closed"];
+            [c performSelector:@selector(start)];
+            onClient(c);
+        } else {
+            nw_connection_cancel(newConn);
+        }
+    });
+    [srv setValue:(NSObject *)listener forKey:@"_listener"];
+    [srv setValue:(NSObject *)q forKey:@"_queue"];
+    [srv setValue:@NO forKey:@"_closed"];
+    return nil;
+}
+}
+
+extern "C" fn _ow_net_conn_start(rawConn: NSObject?, rawQueue: NSObject?) -> void;
+extern "C" fn _ow_net_conn_on_state(rawConn: NSObject?, handler: (i32) -> void) -> void;
+extern "C" fn _ow_net_conn_on_receive(owner: NSObject, rawConn: NSObject?, handler: (String) -> void) -> void;
+extern "C" fn _ow_net_conn_send(rawConn: NSObject?, rawQueue: NSObject?, data: String) -> void;
+extern "C" fn _ow_net_conn_cancel(rawConn: NSObject?) -> void;
+extern "C" fn _ow_net_listener_start(rawListener: NSObject?, rawQueue: NSObject?) -> void;
+extern "C" fn _ow_net_listener_cancel(rawListener: NSObject?) -> void;
+extern "C" fn _ow_net_connect(host: String, port: i32, client: NSObject) -> NSError?;
+extern "C" fn _ow_net_listen(port: i32, srv: NSObject, clientProto: NSObject, onClient: (TcpClient) -> void) -> NSError?;
 
 class TcpClient* : NSObject {
     var _conn: NSObject?;
@@ -14,88 +154,28 @@ class TcpClient* : NSObject {
         if self._closed || self._conn == nil {
             return;
         }
-        @objc {
-            nw_connection_t conn = (nw_connection_t)self._conn;
-            dispatch_queue_t q = (dispatch_queue_t)self._queue;
-            if (conn != nil && q != nil) {
-                nw_connection_set_queue(conn, q);
-                nw_connection_start(conn);
-            }
-        }
+        _ow_net_conn_start(self._conn, self._queue);
     }
 
     fn on_state*(handler: (i32) -> void) -> void {
         if self._closed || self._conn == nil {
             return;
         }
-        @objc {
-            nw_connection_t conn = (nw_connection_t)self._conn;
-            nw_connection_set_state_changed_handler(conn, ^(nw_connection_state_t state, nw_error_t error) {
-                (void)error;
-                if (handler != nil) {
-                    handler((int32_t)state);
-                }
-            });
-        }
+        _ow_net_conn_on_state(self._conn, handler);
     }
 
     fn on_receive*(handler: (String) -> void) -> void {
         if self._closed || self._conn == nil {
             return;
         }
-        @objc {
-            nw_connection_t conn = (nw_connection_t)self._conn;
-            __block void (^receiveLoop)(void) = nil;
-            __weak typeof(self) weakSelf = self;
-            void (^step)(void) = ^{
-                if (weakSelf == nil || weakSelf._closed) {
-                    receiveLoop = nil;
-                    return;
-                }
-                nw_connection_receive(conn, 1, 65536, ^(dispatch_data_t content, nw_content_context_t context, bool is_complete, nw_error_t error) {
-                    (void)context;
-                    if (content != nil) {
-                        const void *bytes = NULL;
-                        size_t len = 0;
-                        dispatch_data_t mapped = dispatch_data_create_map(content, &bytes, &len);
-                        if (bytes != NULL && len > 0) {
-                            NSString *s = [[NSString alloc] initWithBytes:bytes length:len encoding:NSUTF8StringEncoding];
-                            if (s != nil && handler != nil) {
-                                handler(s);
-                            }
-                        }
-                        (void)mapped;
-                    }
-                    if (!is_complete && error == nil && weakSelf != nil && !weakSelf._closed) {
-                        void (^next)(void) = receiveLoop;
-                        if (next != nil) {
-                            next();
-                        }
-                    } else {
-                        receiveLoop = nil;
-                    }
-                });
-            };
-            receiveLoop = step;
-            receiveLoop();
-        }
+        _ow_net_conn_on_receive(self, self._conn, handler);
     }
 
     fn send*(data: String) -> void {
         if self._closed || self._conn == nil {
             return;
         }
-        @objc {
-            nw_connection_t conn = (nw_connection_t)self._conn;
-            dispatch_queue_t q = (dispatch_queue_t)self._queue;
-            NSData *nsData = [data dataUsingEncoding:NSUTF8StringEncoding];
-            if (conn != nil && nsData != nil && nsData.length > 0) {
-                dispatch_data_t ddata = dispatch_data_create(nsData.bytes, nsData.length, q, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
-                nw_connection_send(conn, ddata, NW_CONNECTION_DEFAULT_MESSAGE_CONTEXT, true, ^(nw_error_t error) {
-                    (void)error;
-                });
-            }
-        }
+        _ow_net_conn_send(self._conn, self._queue, data);
     }
 
     fn close*() -> void {
@@ -103,14 +183,9 @@ class TcpClient* : NSObject {
             return;
         }
         self._closed = true;
-        @objc {
-            nw_connection_t conn = (nw_connection_t)self._conn;
-            if (conn != nil) {
-                nw_connection_cancel(conn);
-                self._conn = nil;
-            }
-            self._queue = nil;
-        }
+        _ow_net_conn_cancel(self._conn);
+        self._conn = nil;
+        self._queue = nil;
     }
 }
 
@@ -127,14 +202,7 @@ class TcpListener* : NSObject {
         if self._closed || self._listener == nil {
             return;
         }
-        @objc {
-            nw_listener_t listener = (nw_listener_t)self._listener;
-            dispatch_queue_t q = (dispatch_queue_t)self._queue;
-            if (listener != nil && q != nil) {
-                nw_listener_set_queue(listener, q);
-                nw_listener_start(listener);
-            }
-        }
+        _ow_net_listener_start(self._listener, self._queue);
     }
 
     fn close*() -> void {
@@ -142,104 +210,27 @@ class TcpListener* : NSObject {
             return;
         }
         self._closed = true;
-        @objc {
-            nw_listener_t listener = (nw_listener_t)self._listener;
-            if (listener != nil) {
-                nw_listener_cancel(listener);
-                self._listener = nil;
-            }
-            self._queue = nil;
-        }
+        _ow_net_listener_cancel(self._listener);
+        self._listener = nil;
+        self._queue = nil;
     }
 }
 
 fn connect*(host: String, port: i32) -> (TcpClient?, NSError?) {
-    if port <= 0 || port > 65535 {
-        var badErr: NSError? = nil;
-        @objc {
-            badErr = [NSError errorWithDomain:@"owift.net"
-                                         code:-1
-                                     userInfo:@{NSLocalizedDescriptionKey: @"Invalid TCP port"}];
-        }
-        return (nil, badErr);
-    }
-
     let client = TcpClient();
-    var ok: bool = false;
-    var outErr: NSError? = nil;
-
-    @objc {
-        NSString *portStr = [NSString stringWithFormat:@"%d", port];
-        nw_endpoint_t endpoint = nw_endpoint_create_host(host.UTF8String, portStr.UTF8String);
-        nw_parameters_t params = nw_parameters_create_secure_tcp(NW_PARAMETERS_DISABLE_PROTOCOL, NW_PARAMETERS_DEFAULT_CONFIGURATION);
-        nw_connection_t conn = nw_connection_create(endpoint, params);
-        if (conn != nil) {
-            dispatch_queue_t q = dispatch_queue_create("owift.net.tcp", DISPATCH_QUEUE_SERIAL);
-            client._conn = (NSObject *)conn;
-            client._queue = (NSObject *)q;
-            client._closed = NO;
-            ok = YES;
-        } else {
-            outErr = [NSError errorWithDomain:@"owift.net"
-                                         code:-2
-                                     userInfo:@{NSLocalizedDescriptionKey: @"nw_connection_create failed"}];
-        }
-    }
-
-    if !ok {
-        return (nil, outErr);
+    let err = _ow_net_connect(host, port, client);
+    if err != nil {
+        return (nil, err);
     }
     return (client, nil);
 }
 
 fn listen*(port: i32, onClient: (TcpClient) -> void) -> (TcpListener?, NSError?) {
-    if port <= 0 || port > 65535 {
-        var badErr: NSError? = nil;
-        @objc {
-            badErr = [NSError errorWithDomain:@"owift.net"
-                                         code:-1
-                                     userInfo:@{NSLocalizedDescriptionKey: @"Invalid TCP port"}];
-        }
-        return (nil, badErr);
-    }
-
     let srv = TcpListener();
     let clientProto = TcpClient();
-    var ok: bool = false;
-    var outErr: NSError? = nil;
-
-    @objc {
-        Class clientCls = [clientProto class];
-        NSString *portStr = [NSString stringWithFormat:@"%d", port];
-        nw_parameters_t params = nw_parameters_create_secure_tcp(NW_PARAMETERS_DISABLE_PROTOCOL, NW_PARAMETERS_DEFAULT_CONFIGURATION);
-        nw_listener_t listener = nw_listener_create_with_port(portStr.UTF8String, params);
-        if (listener != nil) {
-            dispatch_queue_t q = dispatch_queue_create("owift.net.listener", DISPATCH_QUEUE_SERIAL);
-            nw_listener_set_new_connection_handler(listener, ^(nw_connection_t newConn) {
-                if (onClient != nil) {
-                    id c = [[clientCls alloc] init];
-                    [c setValue:(NSObject *)newConn forKey:@"_conn"];
-                    [c setValue:(NSObject *)q forKey:@"_queue"];
-                    [c setValue:@NO forKey:@"_closed"];
-                    [c performSelector:@selector(start)];
-                    onClient(c);
-                } else {
-                    nw_connection_cancel(newConn);
-                }
-            });
-            srv._listener = (NSObject *)listener;
-            srv._queue = (NSObject *)q;
-            srv._closed = NO;
-            ok = YES;
-        } else {
-            outErr = [NSError errorWithDomain:@"owift.net"
-                                         code:-2
-                                     userInfo:@{NSLocalizedDescriptionKey: @"nw_listener_create_with_port failed"}];
-        }
-    }
-
-    if !ok {
-        return (nil, outErr);
+    let err = _ow_net_listen(port, srv, clientProto, onClient);
+    if err != nil {
+        return (nil, err);
     }
     return (srv, nil);
 }

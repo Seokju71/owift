@@ -1,0 +1,56 @@
+import owiftc.token as tok
+import owiftc.diagnostic as diag
+import owiftc.lexer as lex
+import std.strbuf as sb
+
+fn test_char_code_and_string_builder() -> void {
+    assertEq("ABC".charCodeAt(0), 65);
+    assertEq("ABC".charCodeAt(2), 67);
+    assertEq("ABC".charCodeAt(5), -1);
+
+    let buf = sb.builder();
+    buf.append("hello");
+    buf.append(" ");
+    buf.append("owiftc");
+    assertEq(buf.toString(), "hello owiftc");
+    assertEq(buf.len(), 12);
+    buf.clear();
+    assertEq(buf.len(), 0);
+}
+
+fn test_lexer_golden_tokens() -> void {
+    let src = "fn add*(a: i64, b: i64) -> i64 {\n    // comment\n    return a + b;\n}";
+    let bag = diag.new_bag();
+    let l = lex.new_lexer("test.ow", src, bag);
+    let toks = l.tokenize();
+    assert(!bag.hasErrors());
+    assert(toks.count >= 16);
+    let t0 = toks[0];
+    let t1 = toks[1];
+    let t2 = toks[2];
+    assertEq(t0.kind as i32, tok.TokenKind.kwFn as i32);
+    assertEq(t1.literal, "add");
+    assertEq(t2.kind as i32, tok.TokenKind.star as i32);
+    let last = toks[(toks.count as i64) - 1];
+    assertEq(last.kind as i32, tok.TokenKind.eof as i32);
+}
+
+fn test_lexer_numbers_strings_and_at() -> void {
+    let src = "@noarc let x = 1_000; let y = 3.14; let s = \"hi\";";
+    let bag = diag.new_bag();
+    let l = lex.new_lexer("num.ow", src, bag);
+    let toks = l.tokenize();
+    assert(!bag.hasErrors());
+    let t0 = toks[0];
+    assertEq(t0.kind as i32, tok.TokenKind.atKeyword as i32);
+    assertEq(t0.literal, "@noarc");
+    let t4 = toks[4];
+    assertEq(t4.kind as i32, tok.TokenKind.intLit as i32);
+    assertEq(t4.literal, "1_000");
+    let t9 = toks[9];
+    assertEq(t9.kind as i32, tok.TokenKind.floatLit as i32);
+    assertEq(t9.literal, "3.14");
+    let t14 = toks[14];
+    assertEq(t14.kind as i32, tok.TokenKind.stringLit as i32);
+    assertEq(t14.literal, "hi");
+}

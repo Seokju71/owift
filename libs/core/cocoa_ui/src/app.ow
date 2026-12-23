@@ -58,14 +58,27 @@ class AppWindow* : NSObject {
     }
 
     fn setResizable*(resizable: bool) -> void {
-        @objc {
-            NSUInteger mask = [self.raw styleMask];
-            if (resizable) {
-                mask |= NSWindowStyleMaskResizable;
-            } else {
-                mask &= ~((NSUInteger)NSWindowStyleMaskResizable);
+        if @available(macOS 10.12) {
+            @objc {
+                NSUInteger mask = [self.raw styleMask];
+                if (resizable) {
+                    mask |= NSWindowStyleMaskResizable;
+                } else {
+                    mask &= ~((NSUInteger)NSWindowStyleMaskResizable);
+                }
+                [self.raw setStyleMask:mask];
             }
-            [self.raw setStyleMask:mask];
+        } else {
+            // macOS 10.9–10.11 fallback: NSResizableWindowMask (1 << 3 = 8)
+            @objc {
+                NSUInteger mask = [self.raw styleMask];
+                if (resizable) {
+                    mask |= (NSUInteger)8;
+                } else {
+                    mask &= ~((NSUInteger)8);
+                }
+                [self.raw setStyleMask:mask];
+            }
         }
     }
 

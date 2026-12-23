@@ -7,6 +7,9 @@
 # Owift build artifacts & binaries
 /bin/
 .owift-build/
+.owiftc-build/
+/dist/
+/compiler/owiftc/owiftc
 *.app/
 *.o
 *.dSYM/

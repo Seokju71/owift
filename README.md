@@ -125,7 +125,7 @@ fn main() -> void {
 | `cmd/owift/` | CLI entrypoint (`init`, `new`, `check`, `build`, `run`, `test`, `fmt`, `lsp`, `clean`, `install`, `version`) and embedded templates |
 | `internal/` | Lexer, Pratt parser, `.bridgesupport` resolver, semantic analyzer (incl. generics), Obj-C/C codegen, `owiftfmt`, LSP server, Clang driver, `.app` bundler |
 | `libs/` | 3-tier shared libraries: `core/` (`std`, `cocoa_ui`, `owift_math`, `owift_audio`, `owift_net`, `owift_gfx`, `owift_sec`, `owift_metal`, `owift_io`), `vendor/` (external C wrappers), `user/` (personal shared libs) |
-| `doc/` | Language manual (`MANUAL.md`), full specification (`owift-SPEC.md`), and roadmap (`IMPROVEMENTS.md`) |
+| `doc/` | Categorized documentation ([index](doc/README.md)): `manual/`, `spec/`, `roadmap/`, `improvements/`, `archive/` |
 | `examples/` | Sample projects (`dsp_core`, `algo_stress`, `gui_app`, `counter_app`, `edge_cases`, `audio_demo`, `gfx_demo`, `io_demo`, `metal_demo`, `net_demo`, `sec_demo`) |
 | `editors/` | VS Code extension (`owift-0.2.5.vsix` / `vscode-owift` with LSP client) and TextMate bundle (`Owift.tmbundle`) |
 | `testdata/` | Verification spikes and end-to-end test fixtures |
@@ -134,14 +134,25 @@ fn main() -> void {
 
 ## Documentation
 
-- [doc/MANUAL.md](doc/MANUAL.md) — Language syntax, built-in APIs, CLI usage, and AI coding guide
-- [doc/CORE_LIBS.md](doc/CORE_LIBS.md) — `libs/core/` standard library (`std.*`) and framework wrapper API reference (v0.3.0)
-- [doc/owift-SPEC.md](doc/owift-SPEC.md) — Complete, implementation-verified language specification
-- [doc/IMPROVEMENTS.md](doc/IMPROVEMENTS.md) — Completed milestones and roadmap
-- [CocoaSpec.md](CocoaSpec.md) — Cocoa (`cocoa_ui`) wrapper architecture, P0–P3 roadmap, and macOS 10.9+ compatibility verification
-- [FrameworkWrapperPlan.md](FrameworkWrapperPlan.md) — Non-Cocoa macOS framework wrappers (`owift_audio`, `owift_net`, `owift_gfx`, `owift_sec`, `owift_metal`, `owift_io`, `owift_math`)
-- [SPEC_NOTES.md](SPEC_NOTES.md) — Implementation notes and design boundaries
-- [@Plan/Owift-V0-2-5.md](@Plan/Owift-V0-2-5.md) — v0.2.5 architecture and language specification
+- [doc/README.md](doc/README.md) — Categorized documentation index with implemented (`[x]`) / planned (`[ ]`) checklist
+- **User Manuals (`doc/manual/`):**
+  - [doc/manual/MANUAL.md](doc/manual/MANUAL.md) — Language syntax, built-in APIs, CLI usage, and AI coding guide
+  - [doc/manual/CORE_LIBS.md](doc/manual/CORE_LIBS.md) — `libs/core/` standard library (`std.*`) and framework wrapper API reference (v0.3.0)
+- **AI Specifications (`doc/spec/`):**
+  - [doc/spec/owift-SPEC.md](doc/spec/owift-SPEC.md) — Complete, implementation-verified language specification
+  - [doc/spec/Owift-Module-Alias-Spec.md](doc/spec/Owift-Module-Alias-Spec.md) — Module alias (`import ... as ...`) specification (v1.0)
+  - [doc/spec/CocoaSpec.md](doc/spec/CocoaSpec.md) — Cocoa (`cocoa_ui`) wrapper architecture, P0–P3 roadmap, and macOS 10.9+ compatibility verification
+- **Development Roadmaps (`doc/roadmap/`):**
+  - [doc/roadmap/IMPROVEMENTS.md](doc/roadmap/IMPROVEMENTS.md) — Completed milestones (P0–P4) and P5 roadmap
+  - [doc/roadmap/LanguageCompletenessPlan.md](doc/roadmap/LanguageCompletenessPlan.md) — Language completeness plan (P0–P4 done, P5 planned)
+  - [doc/roadmap/SelfHostingPlan.md](doc/roadmap/SelfHostingPlan.md) — Self-hosting compiler (`owiftc`) bootstrap plan (Phase 0–7 planned)
+  - [doc/roadmap/FrameworkWrapperPlan.md](doc/roadmap/FrameworkWrapperPlan.md) — Non-Cocoa macOS framework wrappers (`owift_audio`, `owift_net`, `owift_gfx`, `owift_sec`, `owift_metal`, `owift_io`, `owift_math`)
+- **Improvements & Notes (`doc/improvements/`):**
+  - [doc/improvements/Owift-Improvement-Ideas.md](doc/improvements/Owift-Improvement-Ideas.md) — Improvement ideas inspired by Topaz, Dmin, and Pawift
+  - [doc/improvements/SPEC_NOTES.md](doc/improvements/SPEC_NOTES.md) — v0.2.5 implementation notes and improvement candidates
+- **Archive (`doc/archive/`):**
+  - [doc/archive/Owift-Roadmap.md](doc/archive/Owift-Roadmap.md) — Completed Stage 0–4 initial implementation roadmap
+  - [doc/archive/Owift-V0-2-5.md](doc/archive/Owift-V0-2-5.md) — Historical v0.2.5 architecture and language specification
 
 ## License
 

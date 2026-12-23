@@ -23,7 +23,7 @@ func stringMethodReturnType(method string) ast.TypeExpr {
 		return &ast.NamedType{Name: "usize"}
 	case "isEmpty", "contains", "startsWith", "endsWith":
 		return &ast.NamedType{Name: "bool"}
-	case "indexOf":
+	case "indexOf", "charCodeAt":
 		return &ast.NamedType{Name: "i64"}
 	case "toInt":
 		return &ast.OptionalType{Inner: &ast.NamedType{Name: "i64"}}
@@ -82,6 +82,10 @@ func (g *Generator) emitStringMethodCall(mod *analyzer.ModuleInfo, obj ast.Expr,
 	case "substringTo":
 		if len(args) == 1 {
 			return fmt.Sprintf("_ow_str_sub_to(%s, (NSInteger)(%s))", recv, arg(0)), true
+		}
+	case "charCodeAt":
+		if len(args) == 1 {
+			return fmt.Sprintf("_ow_str_char_code_at(%s, (NSInteger)(%s))", recv, arg(0)), true
 		}
 	case "trim":
 		if len(args) == 0 {

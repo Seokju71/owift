@@ -103,7 +103,11 @@ func (g *Generator) emitEnum(w *lineWriter, mod *analyzer.ModuleInfo, e *ast.Enu
 		if e.RawType != nil {
 			rawC = g.cType(mod, e.RawType)
 		}
-		w.writelnMapped(e.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("typedef NS_ENUM(%s, %s) {", rawC, mangled))
+		macro := "NS_ENUM"
+		if e.IsFlags {
+			macro = "NS_OPTIONS"
+		}
+		w.writelnMapped(e.Pos, diagnostic.OriginInternalBug, fmt.Sprintf("typedef %s(%s, %s) {", macro, rawC, mangled))
 		for _, c := range e.Cases {
 			caseSym := mangled + "_" + c.Name
 			if c.Value != nil {

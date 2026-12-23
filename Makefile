@@ -1,4 +1,4 @@
-.PHONY: build install test spikes clean
+.PHONY: build install pkg test spikes clean
 
 build:
 	mkdir -p bin
@@ -6,6 +6,9 @@ build:
 
 install: build
 	./bin/owift install
+
+pkg:
+	./scripts/build_pkg.sh
 
 test:
 	go test -v ./...

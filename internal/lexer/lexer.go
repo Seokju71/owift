@@ -39,6 +39,8 @@ type Lexer struct {
 
 	// Set to true immediately after lexing @objc so the following '{' enters 6-state raw mode.
 	pendingRawObjC bool
+	// Set while lexing optional @objc(...) boundary contract parentheses.
+	objcContractDepth int
 }
 
 // New creates a new Lexer for file with source text src.
@@ -178,9 +180,16 @@ func (l *Lexer) NextToken() token.Token {
 
 	// If we just saw @objc and now see '{', enter 6-state raw scanner mode.
 	if l.pendingRawObjC {
-		l.pendingRawObjC = false
-		if l.peek() == '{' {
+		if l.peek() == '{' && l.objcContractDepth == 0 {
+			l.pendingRawObjC = false
 			return l.scanRawObjC(noSpace)
+		}
+		if l.peek() == '(' {
+			l.objcContractDepth++
+		} else if l.peek() == ')' && l.objcContractDepth > 0 {
+			l.objcContractDepth--
+		} else if l.objcContractDepth == 0 {
+			l.pendingRawObjC = false
 		}
 	}
 
@@ -224,6 +233,11 @@ func (l *Lexer) NextToken() token.Token {
 	// Byte/C string literal: b"..." (no interpolation, @noarc safe)
 	if ch == 'b' && l.peekAt(1) == '"' {
 		return l.scanByteString(noSpace)
+	}
+
+	// Raw string literal: r"..." (no escapes, no interpolation)
+	if ch == 'r' && l.peekAt(1) == '"' {
+		return l.scanRawString(noSpace)
 	}
 
 	// Identifiers and keywords
@@ -345,7 +359,7 @@ func (l *Lexer) scanNumber(noSpace bool) token.Token {
 			for !l.eof() && (isHexDigit(l.peek()) || l.peek() == '_') {
 				l.advance()
 			}
-			lit := l.src[start:l.pos]
+	lit := l.src[start:l.pos]
 			startPos.Length = len(lit)
 			return token.Token{Kind: token.INT, Literal: lit, Pos: startPos, NoSpaceBefore: noSpace}
 		case 'b', 'B':
@@ -354,7 +368,7 @@ func (l *Lexer) scanNumber(noSpace bool) token.Token {
 			for !l.eof() && (l.peek() == '0' || l.peek() == '1' || l.peek() == '_') {
 				l.advance()
 			}
-			lit := l.src[start:l.pos]
+	lit := l.src[start:l.pos]
 			startPos.Length = len(lit)
 			return token.Token{Kind: token.INT, Literal: lit, Pos: startPos, NoSpaceBefore: noSpace}
 		case 'o', 'O':
@@ -363,7 +377,7 @@ func (l *Lexer) scanNumber(noSpace bool) token.Token {
 			for !l.eof() && ((l.peek() >= '0' && l.peek() <= '7') || l.peek() == '_') {
 				l.advance()
 			}
-			lit := l.src[start:l.pos]
+	lit := l.src[start:l.pos]
 			startPos.Length = len(lit)
 			return token.Token{Kind: token.INT, Literal: lit, Pos: startPos, NoSpaceBefore: noSpace}
 		}
@@ -394,6 +408,23 @@ func (l *Lexer) scanNumber(noSpace bool) token.Token {
 		}
 	}
 
+	// Optional explicit numeric type suffix: f32, f64, i32, i64, u32, u64, ui32, ui64
+	rem := l.src[l.pos:]
+	for _, suf := range []string{"ui32", "ui64", "f32", "f64", "i32", "i64", "u32", "u64"} {
+		if strings.HasPrefix(rem, suf) {
+			nextIdx := l.pos + len(suf)
+			if nextIdx >= len(l.src) || !isIdentPart(l.src[nextIdx]) {
+				for i := 0; i < len(suf); i++ {
+					l.advance()
+				}
+				if suf == "f32" || suf == "f64" {
+					isFloat = true
+				}
+				break
+			}
+		}
+	}
+
 	lit := l.src[start:l.pos]
 	startPos.Length = len(lit)
 	kind := token.INT
@@ -403,6 +434,32 @@ func (l *Lexer) scanNumber(noSpace bool) token.Token {
 	return token.Token{
 		Kind:          kind,
 		Literal:       lit,
+		Pos:           startPos,
+		NoSpaceBefore: noSpace,
+	}
+}
+
+func (l *Lexer) scanRawString(noSpace bool) token.Token {
+	startPos := l.curPos(2)
+	l.advance() // consume 'r'
+	l.advance() // consume opening '"'
+	var buf strings.Builder
+	closed := false
+	for !l.eof() {
+		ch := l.advance()
+		if ch == '"' {
+			closed = true
+			break
+		}
+		buf.WriteByte(ch)
+	}
+	if !closed {
+		l.diags.ErrorfCode(diagnostic.CodeLexError, startPos, "unterminated raw string literal")
+	}
+	startPos.Length = l.pos - startPos.Offset
+	return token.Token{
+		Kind:          token.STRING,
+		Literal:       buf.String(),
 		Pos:           startPos,
 		NoSpaceBefore: noSpace,
 	}

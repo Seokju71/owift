@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"owift/internal/ast"
+	"owift/internal/diagnostic"
 	"owift/internal/token"
 )
 
@@ -391,6 +392,7 @@ func (c *Checker) checkTypeUse(mod *ModuleInfo, t ast.TypeExpr) {
 					)
 				}
 			}
+			c.checkTypeParamConstraints(n.Pos, mod, obj.TypeParams, obj.TypeConstraints, n.TypeArgs, "object", obj.Name)
 			c.recordGenericObjectInst(mod, canonMod, obj.Name, n.TypeArgs)
 		} else if len(n.TypeArgs) > 0 {
 			c.diags.Errorf(n.Pos, "type '%s' is not generic", n.Name)
@@ -598,6 +600,125 @@ func (c *Checker) resolveGenericObjectCallTypeArgs(mod, declMod *ModuleInfo, obj
 	}
 	c.inferredTypeArgs[call] = resolved
 	return resolved
+}
+
+// checkTypeParamConstraints validates that concrete type arguments satisfy any `T: Proto` constraints.
+func (c *Checker) checkTypeParamConstraints(pos token.Pos, mod *ModuleInfo, typeParams []string, constraints map[string][]string, typeArgs []ast.TypeExpr, kind, name string) {
+	if len(constraints) == 0 {
+		return
+	}
+	for i, tp := range typeParams {
+		if i >= len(typeArgs) {
+			break
+		}
+		protos := constraints[tp]
+		if len(protos) == 0 {
+			continue
+		}
+		arg := typeArgs[i]
+		if containsTypeParam(arg, c.activeTypeParams) {
+			continue
+		}
+		for _, proto := range protos {
+			if !c.typeConformsToProtocol(mod, arg, proto) {
+				c.diags.ErrorWithHintCode(
+					diagnostic.CodeTypeError,
+					arg.Span(),
+					fmt.Sprintf("type '%s' does not conform to protocol '%s' required by generic %s '%s'", FormatType(arg), proto, kind, name),
+					fmt.Sprintf("declare 'class %s : ..., %s { ... }' or pass a type that adopts '%s'", FormatType(arg), proto, proto),
+				)
+			}
+		}
+	}
+}
+
+func (c *Checker) typeConformsToProtocol(mod *ModuleInfo, t ast.TypeExpr, proto string) bool {
+	nt, ok := t.(*ast.NamedType)
+	if !ok {
+		return false
+	}
+	// Resolve owning module for the concrete type.
+	targetMod := mod
+	if nt.Module != "" {
+		mName := nt.Module
+		if mod != nil {
+			if resolved, isAlias := mod.Aliases[nt.Module]; isAlias {
+				mName = resolved
+			}
+		}
+		if m, exists := c.modules.Get(mName); exists {
+			targetMod = m
+		}
+	}
+	if targetMod == nil {
+		return false
+	}
+	sym, found := targetMod.Scope.Lookup(nt.Name)
+	if !found || sym.Kind != SymClass {
+		return false
+	}
+	cls, ok := sym.Decl.(*ast.ClassDecl)
+	if !ok {
+		return false
+	}
+	return c.classConformsToProtocol(targetMod, cls, proto, make(map[string]bool))
+}
+
+func (c *Checker) classConformsToProtocol(mod *ModuleInfo, cls *ast.ClassDecl, want string, visited map[string]bool) bool {
+	if cls == nil || visited[cls.Name] {
+		return false
+	}
+	visited[cls.Name] = true
+	for _, base := range cls.Bases {
+		if base == want {
+			return true
+		}
+		if mod != nil {
+			if sym, ok := mod.Scope.Lookup(base); ok {
+				if pDecl, isProto := sym.Decl.(*ast.ProtocolDecl); isProto {
+					if c.protoInherits(mod, pDecl, want, make(map[string]bool)) {
+						return true
+					}
+				} else if parentCls, isCls := sym.Decl.(*ast.ClassDecl); isCls {
+					if c.classConformsToProtocol(mod, parentCls, want, visited) {
+						return true
+					}
+				}
+			}
+		}
+		if c.bridge != nil {
+			if pInfo, ok := c.bridge.Protocols[base]; ok && pInfo != nil {
+				for _, inh := range pInfo.Inherits {
+					if inh == want {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+func (c *Checker) protoInherits(mod *ModuleInfo, p *ast.ProtocolDecl, want string, visited map[string]bool) bool {
+	if p == nil || visited[p.Name] {
+		return false
+	}
+	visited[p.Name] = true
+	for _, base := range p.Bases {
+		if base == want {
+			return true
+		}
+		if mod != nil {
+			if sym, ok := mod.Scope.Lookup(base); ok {
+				if parent, ok := sym.Decl.(*ast.ProtocolDecl); ok {
+					if c.protoInherits(mod, parent, want, visited) {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
 }
 
 // expandTransitiveGenerics discovers any nested generic object or function instantiations

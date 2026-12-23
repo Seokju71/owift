@@ -37,10 +37,12 @@ type Generator struct {
 	curRetType    ast.TypeExpr
 	blockVars     map[string]bool
 	inoutVars     map[string]bool
-	inCMain       bool
-	inMutatingObj bool
-	TestMode      bool
-	typeSubst     map[string]ast.TypeExpr
+	inCMain         bool
+	inMutatingObj   bool
+	TestMode        bool
+	typeSubst       map[string]ast.TypeExpr
+	tryHoists       []string
+	narrowedValOpts map[string]string
 }
 
 // TestEntry describes a discovered Owift test function for GenerateTestRunner.
@@ -344,6 +346,7 @@ func (g *Generator) GenerateModule(mod *analyzer.ModuleInfo, isEntry bool) *Gene
 		m.writeln("static inline NSArray * _ow_str_split(NSString *s, NSString *sep) { if (!s) return @[]; if (!sep || [sep length] == 0) return @[s]; return [s componentsSeparatedByString:sep]; }")
 		m.writeln("static inline BOOL _ow_str_contains(NSString *s, NSString *sub) { return (s != nil && sub != nil && [sub length] > 0 && [s rangeOfString:sub].location != NSNotFound); }")
 		m.writeln("static inline int64_t _ow_str_index_of(NSString *s, NSString *sub) { if (!s || !sub || [sub length] == 0) return -1; NSRange r = [s rangeOfString:sub]; return r.location == NSNotFound ? (int64_t)-1 : (int64_t)r.location; }")
+		m.writeln("static inline int64_t _ow_str_char_code_at(NSString *s, NSInteger i) { return (s != nil && i >= 0 && i < (NSInteger)[s length]) ? (int64_t)[s characterAtIndex:(NSUInteger)i] : -1; }")
 		m.writeln("static inline _ow_opt_i64 _ow_str_to_int(NSString *s) { _ow_opt_i64 none = { NO, 0 }; if (!s) return none; NSString *t = [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]; if ([t length] == 0) return none; const char *cs = [t UTF8String]; char *end = NULL; errno = 0; long long v = strtoll(cs, &end, 10); if (end == cs || *end != '\\0' || errno == ERANGE) return none; return (_ow_opt_i64){ YES, (int64_t)v }; }")
 		m.writeln("static inline _ow_opt_f64 _ow_str_to_float(NSString *s) { _ow_opt_f64 none = { NO, 0.0 }; if (!s) return none; NSString *t = [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]; if ([t length] == 0) return none; const char *cs = [t UTF8String]; char *end = NULL; errno = 0; double v = strtod(cs, &end); if (end == cs || *end != '\\0' || errno == ERANGE || isnan(v) || isinf(v)) return none; return (_ow_opt_f64){ YES, v }; }")
 		m.writeln("static inline id _ow_arr_get(NSArray *a, NSInteger i) { return (a != nil && i >= 0 && i < (NSInteger)[a count]) ? a[(NSUInteger)i] : nil; }")
@@ -358,6 +361,7 @@ func (g *Generator) GenerateModule(mod *analyzer.ModuleInfo, isEntry bool) *Gene
 		m.writeln("static inline _ow_tuple_opt_String_opt_NSError _ow_io_read_file(NSString *path) { _ow_rt_check(\"readFile\"); if (!path || [path length] == 0) { NSError *e = [NSError errorWithDomain:@\"owift.io\" code:22 userInfo:@{NSLocalizedDescriptionKey: @\"empty or nil path\"}]; return (_ow_tuple_opt_String_opt_NSError){ ._0 = nil, ._1 = e }; } NSError * __autoreleasing err = nil; NSString *s = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:&err]; return (_ow_tuple_opt_String_opt_NSError){ ._0 = s, ._1 = err }; }")
 		m.writeln("static inline _ow_tuple_bool_opt_NSError _ow_io_write_file(NSString *path, NSString *text) { _ow_rt_check(\"writeFile\"); if (!path || [path length] == 0) { NSError *e = [NSError errorWithDomain:@\"owift.io\" code:22 userInfo:@{NSLocalizedDescriptionKey: @\"empty or nil path\"}]; return (_ow_tuple_bool_opt_NSError){ ._0 = NO, ._1 = e }; } NSError * __autoreleasing err = nil; BOOL ok = [(text ?: @\"\") writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:&err]; return (_ow_tuple_bool_opt_NSError){ ._0 = ok, ._1 = err }; }")
 		m.writeln("static inline BOOL _ow_io_file_exists(NSString *path) { return (path != nil && [path length] > 0 && [[NSFileManager defaultManager] fileExistsAtPath:path]); }")
+		m.writeln("static inline NSString * _ow_str_from_cp(int64_t cp) { if (cp < 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return @\"\"; uint32_t u = (uint32_t)cp; return [[NSString alloc] initWithBytes:&u length:4 encoding:NSUTF32LittleEndianStringEncoding] ?: @\"\"; }")
 		m.writeln("")
 	}
 
@@ -608,7 +612,11 @@ func (g *Generator) funcSignature(mod *analyzer.ModuleInfo, fn *ast.FuncDecl, is
 	if len(params) > 0 {
 		paramStr = strings.Join(params, ", ")
 	}
-	return fmt.Sprintf("%s%s %s(%s)", prefix, ret, MangleSymbol(mod.Name, fn.Name), paramStr)
+	symName := MangleSymbol(mod.Name, fn.Name)
+	if fn.ExportName != "" {
+		symName = fn.ExportName
+	}
+	return fmt.Sprintf("%s%s %s(%s)", prefix, ret, symName, paramStr)
 }
 
 func (g *Generator) objectMethodSignature(mod *analyzer.ModuleInfo, objName string, fn *ast.FuncDecl, isStatic bool) string {

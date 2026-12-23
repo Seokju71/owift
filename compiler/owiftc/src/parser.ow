@@ -1,0 +1,216 @@
+// owiftc.parser — Self-hosted recursive-descent Owift parser (Phase 2)
+import owiftc.token as tok
+import owiftc.diagnostic as diag
+import owiftc.lexer as lex
+import owiftc.ast as ast
+
+class Parser* : NSObject {
+    var file: String = "";
+    var tokens: [tok.Token] = [];
+    var pos: i64 = 0;
+    var diags: diag.Bag?;
+
+    fn _cur() -> tok.Token {
+        let n = self.tokens.count as i64;
+        if self.pos >= n {
+            return tok.make_token(tok.TokenKind.eof, "", 1, 1);
+        }
+        return self.tokens[self.pos];
+    }
+
+    fn _advance() -> tok.Token {
+        let t = self._cur();
+        let n = self.tokens.count as i64;
+        if self.pos < n {
+            self.pos = self.pos + 1;
+        }
+        return t;
+    }
+
+    fn _expect(kind: tok.TokenKind, label: String) -> tok.Token {
+        let t = self._cur();
+        if (t.kind as i32) == (kind as i32) {
+            return self._advance();
+        }
+        if let b = self.diags {
+            b.error(self.file, t.line, t.col, "expected ${label}, got '${t.literal}'");
+        }
+        return t;
+    }
+
+    fn _parse_primary() -> ast.AstNode {
+        let t = self._cur();
+        if (t.kind as i32) == (tok.TokenKind.intLit as i32) {
+            let _ = self._advance();
+            return ast.make_node(ast.NodeKind.intLit, t.literal, t.line, t.col);
+        }
+        if (t.kind as i32) == (tok.TokenKind.floatLit as i32) {
+            let _ = self._advance();
+            return ast.make_node(ast.NodeKind.floatLit, t.literal, t.line, t.col);
+        }
+        if (t.kind as i32) == (tok.TokenKind.stringLit as i32) {
+            let _ = self._advance();
+            return ast.make_node(ast.NodeKind.stringLit, t.literal, t.line, t.col);
+        }
+        if (t.kind as i32) == (tok.TokenKind.kwTrue as i32) || (t.kind as i32) == (tok.TokenKind.kwFalse as i32) || (t.kind as i32) == (tok.TokenKind.kwNil as i32) {
+            let _ = self._advance();
+            return ast.make_node(ast.NodeKind.ident, t.literal, t.line, t.col);
+        }
+        if (t.kind as i32) == (tok.TokenKind.lparen as i32) {
+            let _ = self._advance();
+            let inner = self._parse_expr();
+            let _ = self._expect(tok.TokenKind.rparen, "')'");
+            return inner;
+        }
+        let id = self._advance();
+        var node = ast.make_node(ast.NodeKind.ident, id.literal, id.line, id.col);
+        // Optional call: ident(arg1, arg2)
+        while ((self._cur().kind as i32) == (tok.TokenKind.lparen as i32)) || ((self._cur().kind as i32) == (tok.TokenKind.dot as i32)) {
+            if (self._cur().kind as i32) == (tok.TokenKind.dot as i32) {
+                let _ = self._advance();
+                let mem = self._advance();
+                let mNode = ast.make_node(ast.NodeKind.ident, "${node.text}.${mem.literal}", node.line, node.col);
+                node = mNode;
+            } else {
+                let _ = self._advance(); // '('
+                let call = ast.make_node(ast.NodeKind.call, node.text, node.line, node.col);
+                call.children.append(node);
+                while (self._cur().kind as i32) != (tok.TokenKind.rparen as i32) && (self._cur().kind as i32) != (tok.TokenKind.eof as i32) {
+                    call.children.append(self._parse_expr());
+                    if (self._cur().kind as i32) == (tok.TokenKind.comma as i32) {
+                        let _ = self._advance();
+                    } else {
+                        break;
+                    }
+                }
+                let _ = self._expect(tok.TokenKind.rparen, "')'");
+                node = call;
+            }
+        }
+        return node;
+    }
+
+    fn _parse_expr() -> ast.AstNode {
+        var left = self._parse_primary();
+        while true {
+            let k = self._cur().kind as i32;
+            let isOp = k == (tok.TokenKind.plus as i32) ||
+                k == (tok.TokenKind.minus as i32) ||
+                k == (tok.TokenKind.star as i32) ||
+                k == (tok.TokenKind.slash as i32) ||
+                k == (tok.TokenKind.eq as i32) ||
+                k == (tok.TokenKind.neq as i32) ||
+                k == (tok.TokenKind.lt as i32) ||
+                k == (tok.TokenKind.lte as i32) ||
+                k == (tok.TokenKind.gt as i32) ||
+                k == (tok.TokenKind.gte as i32);
+            if !isOp {
+                break;
+            }
+            let op = self._advance();
+            let right = self._parse_primary();
+            let bin = ast.make_node(ast.NodeKind.binary, op.literal, op.line, op.col);
+            bin.children.append(left);
+            bin.children.append(right);
+            left = bin;
+        }
+        return left;
+    }
+
+    fn _parse_stmt() -> ast.AstNode {
+        let t = self._cur();
+        if (t.kind as i32) == (tok.TokenKind.kwLet as i32) || (t.kind as i32) == (tok.TokenKind.kwVar as i32) {
+            let _ = self._advance();
+            let name = self._expect(tok.TokenKind.ident, "variable name");
+            let node = ast.make_node(ast.NodeKind.varDecl, name.literal, t.line, t.col);
+            if (self._cur().kind as i32) == (tok.TokenKind.colon as i32) {
+                let _ = self._advance();
+                let _ = self._advance(); // skip type name
+                if (self._cur().kind as i32) == (tok.TokenKind.question as i32) {
+                    let _ = self._advance();
+                }
+            }
+            if (self._cur().kind as i32) == (tok.TokenKind.assign as i32) {
+                let _ = self._advance();
+                node.children.append(self._parse_expr());
+            }
+            let _ = self._expect(tok.TokenKind.semicolon, "';'");
+            return node;
+        }
+        if (t.kind as i32) == (tok.TokenKind.kwReturn as i32) {
+            let _ = self._advance();
+            let node = ast.make_node(ast.NodeKind.returnStmt, "return", t.line, t.col);
+            if (self._cur().kind as i32) != (tok.TokenKind.semicolon as i32) {
+                node.children.append(self._parse_expr());
+            }
+            let _ = self._expect(tok.TokenKind.semicolon, "';'");
+            return node;
+        }
+        let expr = self._parse_expr();
+        let st = ast.make_node(ast.NodeKind.exprStmt, "", t.line, t.col);
+        st.children.append(expr);
+        if (self._cur().kind as i32) == (tok.TokenKind.semicolon as i32) {
+            let _ = self._advance();
+        }
+        return st;
+    }
+
+    fn _parse_fn_decl() -> ast.AstNode {
+        let start = self._advance(); // 'fn'
+        let name = self._expect(tok.TokenKind.ident, "function name");
+        if (self._cur().kind as i32) == (tok.TokenKind.star as i32) {
+            let _ = self._advance();
+        }
+        let fnNode = ast.make_node(ast.NodeKind.fnDecl, name.literal, start.line, start.col);
+        let _ = self._expect(tok.TokenKind.lparen, "'('");
+        while (self._cur().kind as i32) != (tok.TokenKind.rparen as i32) && (self._cur().kind as i32) != (tok.TokenKind.eof as i32) {
+            let _ = self._advance();
+        }
+        let _ = self._expect(tok.TokenKind.rparen, "')'");
+        if (self._cur().kind as i32) == (tok.TokenKind.arrow as i32) {
+            let _ = self._advance();
+            let _ = self._advance(); // return type
+            if (self._cur().kind as i32) == (tok.TokenKind.question as i32) {
+                let _ = self._advance();
+            }
+        }
+        let _ = self._expect(tok.TokenKind.lbrace, "'{'");
+        while (self._cur().kind as i32) != (tok.TokenKind.rbrace as i32) && (self._cur().kind as i32) != (tok.TokenKind.eof as i32) {
+            fnNode.children.append(self._parse_stmt());
+        }
+        let _ = self._expect(tok.TokenKind.rbrace, "'}'");
+        return fnNode;
+    }
+
+    fn parse_file*() -> ast.AstNode {
+        let root = ast.make_node(ast.NodeKind.file, self.file, 1, 1);
+        while (self._cur().kind as i32) != (tok.TokenKind.eof as i32) {
+            let k = self._cur().kind as i32;
+            if k == (tok.TokenKind.kwFn as i32) {
+                root.children.append(self._parse_fn_decl());
+            } else if k == (tok.TokenKind.kwImport as i32) {
+                while (self._cur().kind as i32) != (tok.TokenKind.eof as i32) {
+                    let cur = self._advance();
+                    if (cur.kind as i32) == (tok.TokenKind.semicolon as i32) || (self._cur().kind as i32) == (tok.TokenKind.kwFn as i32) || (self._cur().kind as i32) == (tok.TokenKind.kwImport as i32) {
+                        break;
+                    }
+                }
+            } else if k == (tok.TokenKind.atKeyword as i32) {
+                let _ = self._advance();
+            } else {
+                let _ = self._advance();
+            }
+        }
+        return root;
+    }
+}
+
+fn parse*(file: String, src: String, diags: diag.Bag) -> ast.AstNode {
+    let l = lex.new_lexer(file, src, diags);
+    let toks = l.tokenize();
+    let p = Parser();
+    p.file = file;
+    p.tokens = toks;
+    p.diags = diags;
+    return p.parse_file();
+}

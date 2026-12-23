@@ -1,9 +1,22 @@
 // macOS version-safe AppKit constants and baseline helpers (10.9+ compatible)
 
 fn window_style*(resizable: bool) -> usize {
-    let base: usize = NSWindowStyleMaskTitled bitor NSWindowStyleMaskClosable bitor NSWindowStyleMaskMiniaturizable;
+    var base: usize = 0;
+    var resBit: usize = 0;
+    if @available(macOS 10.12) {
+        @objc {
+            base = (NSUInteger)(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable);
+            resBit = (NSUInteger)NSWindowStyleMaskResizable;
+        }
+    } else {
+        // Legacy macOS 10.9–10.11 constants (identical bit values, guarded for old SDK clarity)
+        @objc {
+            base = (NSUInteger)(1 | 2 | 4);
+            resBit = (NSUInteger)8;
+        }
+    }
     if resizable {
-        return base bitor NSWindowStyleMaskResizable;
+        return base bitor resBit;
     }
     return base;
 }
@@ -65,9 +78,19 @@ fn is_dark_mode*() -> bool {
 
 fn apply_window_appearance*(win: NSWindow, dark: bool) -> bool {
     var applied: bool = false;
-    @objc {
-        if (@available(macOS 10.14, *)) {
+    if @available(macOS 10.14) {
+        @objc {
             NSAppearanceName name = dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua;
+            NSAppearance *appearance = [NSAppearance appearanceNamed:name];
+            if (appearance != nil) {
+                [win setAppearance:appearance];
+                applied = YES;
+            }
+        }
+    } else if @available(macOS 10.10) {
+        // macOS 10.10–10.13 fallback before NSAppearanceNameDarkAqua
+        @objc {
+            NSString *name = dark ? NSAppearanceNameVibrantDark : NSAppearanceNameAqua;
             NSAppearance *appearance = [NSAppearance appearanceNamed:name];
             if (appearance != nil) {
                 [win setAppearance:appearance];
@@ -80,8 +103,8 @@ fn apply_window_appearance*(win: NSWindow, dark: bool) -> bool {
 
 fn system_symbol_image*(name: String) -> NSImage? {
     var outImg: NSImage? = nil;
-    @objc {
-        if (@available(macOS 11.0, *)) {
+    if @available(macOS 11.0) {
+        @objc {
             if (name != nil && [name length] > 0) {
                 outImg = [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
             }

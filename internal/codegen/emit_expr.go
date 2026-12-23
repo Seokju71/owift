@@ -158,6 +158,20 @@ func (g *Generator) emitExprExpected(mod *analyzer.ModuleInfo, expr ast.Expr, ex
 	switch e := expr.(type) {
 	case *ast.IntLit:
 		lit := strings.ReplaceAll(e.Raw, "_", "")
+		switch {
+		case strings.HasSuffix(lit, "ui64"):
+			return strings.TrimSuffix(lit, "ui64") + "ULL"
+		case strings.HasSuffix(lit, "u64"):
+			return strings.TrimSuffix(lit, "u64") + "ULL"
+		case strings.HasSuffix(lit, "ui32"):
+			return strings.TrimSuffix(lit, "ui32") + "U"
+		case strings.HasSuffix(lit, "u32"):
+			return strings.TrimSuffix(lit, "u32") + "U"
+		case strings.HasSuffix(lit, "i64"):
+			return strings.TrimSuffix(lit, "i64") + "LL"
+		case strings.HasSuffix(lit, "i32"):
+			return strings.TrimSuffix(lit, "i32")
+		}
 		isDecimal := !strings.HasPrefix(lit, "0x") && !strings.HasPrefix(lit, "0X") &&
 			!strings.HasPrefix(lit, "0b") && !strings.HasPrefix(lit, "0B") &&
 			!strings.HasPrefix(lit, "0o") && !strings.HasPrefix(lit, "0O")
@@ -172,6 +186,20 @@ func (g *Generator) emitExprExpected(mod *analyzer.ModuleInfo, expr ast.Expr, ex
 		return lit
 	case *ast.FloatLit:
 		lit := strings.ReplaceAll(e.Raw, "_", "")
+		if strings.HasSuffix(lit, "f32") {
+			base := strings.TrimSuffix(lit, "f32")
+			if !strings.ContainsAny(base, ".eE") {
+				base += ".0"
+			}
+			return base + "f"
+		}
+		if strings.HasSuffix(lit, "f64") {
+			base := strings.TrimSuffix(lit, "f64")
+			if !strings.ContainsAny(base, ".eE") {
+				base += ".0"
+			}
+			return base
+		}
 		if isFloat32Type(expected) && !strings.HasSuffix(lit, "f") && !strings.HasSuffix(lit, "F") {
 			return lit + "f"
 		}
@@ -201,6 +229,11 @@ func (g *Generator) emitExprExpected(mod *analyzer.ModuleInfo, expr ast.Expr, ex
 		}
 		return "self"
 	case *ast.IdentExpr:
+		if g.narrowedValOpts != nil {
+			if alias, ok := g.narrowedValOpts[e.Name]; ok {
+				return alias
+			}
+		}
 		if g.inoutVars != nil && g.inoutVars[e.Name] {
 			return fmt.Sprintf("(*%s)", SafeLocalIdent(e.Name))
 		}
@@ -215,6 +248,9 @@ func (g *Generator) emitExprExpected(mod *analyzer.ModuleInfo, expr ast.Expr, ex
 		if sym, ok := mod.Scope.Lookup(e.Name); ok {
 			if sym.Kind == analyzer.SymExternFunc {
 				return e.Name
+			}
+			if fn, isFn := sym.Decl.(*ast.FuncDecl); isFn && fn.ExportName != "" {
+				return fn.ExportName
 			}
 			return MangleSymbol(mod.Name, e.Name)
 		}
@@ -324,11 +360,39 @@ func (g *Generator) emitExprExpected(mod *analyzer.ModuleInfo, expr ast.Expr, ex
 			}
 			return fmt.Sprintf("(%s + %s)", l, r)
 		case token.EQ:
+			if isNilExpr(e.Right) {
+				if lt := g.inferExprType(mod, e.Left, localTypes); lt != nil {
+					if opt, ok := lt.(*ast.OptionalType); ok && g.isTaggedOptional(mod, opt.Inner) {
+						return fmt.Sprintf("(!(%s).has_value)", l)
+					}
+				}
+			}
+			if isNilExpr(e.Left) {
+				if rt := g.inferExprType(mod, e.Right, localTypes); rt != nil {
+					if opt, ok := rt.(*ast.OptionalType); ok && g.isTaggedOptional(mod, opt.Inner) {
+						return fmt.Sprintf("(!(%s).has_value)", r)
+					}
+				}
+			}
 			if !isNilExpr(e.Left) && !isNilExpr(e.Right) && (g.isStringExpr(mod, e.Left, localTypes) || g.isStringExpr(mod, e.Right, localTypes)) {
 				return fmt.Sprintf("_ow_str_eq(%s, %s)", l, r)
 			}
 			return fmt.Sprintf("(%s == %s)", l, r)
 		case token.NEQ:
+			if isNilExpr(e.Right) {
+				if lt := g.inferExprType(mod, e.Left, localTypes); lt != nil {
+					if opt, ok := lt.(*ast.OptionalType); ok && g.isTaggedOptional(mod, opt.Inner) {
+						return fmt.Sprintf("((%s).has_value)", l)
+					}
+				}
+			}
+			if isNilExpr(e.Left) {
+				if rt := g.inferExprType(mod, e.Right, localTypes); rt != nil {
+					if opt, ok := rt.(*ast.OptionalType); ok && g.isTaggedOptional(mod, opt.Inner) {
+						return fmt.Sprintf("((%s).has_value)", r)
+					}
+				}
+			}
 			if !isNilExpr(e.Left) && !isNilExpr(e.Right) && (g.isStringExpr(mod, e.Left, localTypes) || g.isStringExpr(mod, e.Right, localTypes)) {
 				return fmt.Sprintf("(!_ow_str_eq(%s, %s))", l, r)
 			}
@@ -344,6 +408,26 @@ func (g *Generator) emitExprExpected(mod *analyzer.ModuleInfo, expr ast.Expr, ex
 
 	case *ast.CastExpr:
 		return fmt.Sprintf("((%s)(%s))", g.cType(mod, e.Type), g.emitExprExpected(mod, e.Expr, e.Type, localTypes))
+
+	case *ast.TryExpr:
+		initCode := g.emitExpr(mod, e.Expr, localTypes)
+		tmpName := fmt.Sprintf("_ow_try_%d", g.deferCounter)
+		g.deferCounter++
+		zeroVal := "nil"
+		if retTT, ok := g.curRetType.(*ast.TupleType); ok && len(retTT.Elems) == 2 {
+			zeroVal = g.zeroValueExpr(mod, retTT.Elems[0])
+		}
+		g.tryHoists = append(g.tryHoists, fmt.Sprintf("__auto_type %s = %s;", tmpName, initCode))
+		if g.curRetCType != "" {
+			g.tryHoists = append(g.tryHoists, fmt.Sprintf("if (%s._1 != nil) { return (%s){ ._0 = %s, ._1 = %s._1 }; }", tmpName, g.curRetCType, zeroVal, tmpName))
+		}
+		valExpr := fmt.Sprintf("%s._0", tmpName)
+		if tryTupleT, ok := g.inferExprType(mod, e.Expr, localTypes).(*ast.TupleType); ok && len(tryTupleT.Elems) == 2 {
+			if opt, isOpt := tryTupleT.Elems[0].(*ast.OptionalType); isOpt && g.isTaggedOptional(mod, opt.Inner) {
+				valExpr = fmt.Sprintf("%s._0.value", tmpName)
+			}
+		}
+		return valExpr
 
 	case *ast.MemberExpr:
 		// Module alias or module-qualified symbol: `dsp.render` -> `_ow_audio_dsp_render`
@@ -478,6 +562,9 @@ func (g *Generator) emitExprExpected(mod *analyzer.ModuleInfo, expr ast.Expr, ex
 			}
 			if id.Name == "fileExists" && len(e.Args) == 1 {
 				return fmt.Sprintf("_ow_io_file_exists(%s)", g.emitExpr(mod, e.Args[0].Value, localTypes))
+			}
+			if id.Name == "fromCodePoint" && len(e.Args) == 1 {
+				return fmt.Sprintf("_ow_str_from_cp((int64_t)(%s))", g.emitExpr(mod, e.Args[0].Value, localTypes))
 			}
 			// Built-in pure C math & time helpers (if not shadowed by user declaration)
 			if _, shadowed := mod.Scope.Lookup(id.Name); !shadowed {
@@ -704,6 +791,9 @@ func (g *Generator) emitExprExpected(mod *analyzer.ModuleInfo, expr ast.Expr, ex
 		return fmt.Sprintf("{ %s }", strings.Join(fields, ", "))
 
 	case *ast.ClosureExpr:
+		savedHoists := g.tryHoists
+		g.tryHoists = nil
+		defer func() { g.tryHoists = savedHoists }()
 		ret := g.cType(mod, e.ReturnType)
 		closureTypes := cloneLocalTypes(localTypes)
 		var params []string

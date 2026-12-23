@@ -1,0 +1,248 @@
+// owiftc.lexer — Self-hosted Owift lexer using String.charCodeAt (Phase 1)
+import owiftc.token as tok
+import owiftc.diagnostic as diag
+
+fn _is_space(c: i64) -> bool {
+    return c == 32 || c == 9 || c == 10 || c == 13;
+}
+
+fn _is_digit(c: i64) -> bool {
+    return c >= 48 && c <= 57;
+}
+
+fn _is_ident_start(c: i64) -> bool {
+    return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95;
+}
+
+fn _is_ident_part(c: i64) -> bool {
+    return _is_ident_start(c) || _is_digit(c);
+}
+
+class Lexer* : NSObject {
+    var file: String = "";
+    var src: String = "";
+    var len: i64 = 0;
+    var pos: i64 = 0;
+    var line: i64 = 1;
+    var col: i64 = 1;
+    var diags: diag.Bag?;
+
+    fn _peek() -> i64 {
+        if self.pos >= self.len {
+            return -1;
+        }
+        return self.src.charCodeAt(self.pos);
+    }
+
+    fn _peekAt(off: i64) -> i64 {
+        let idx = self.pos + off;
+        if idx >= self.len {
+            return -1;
+        }
+        return self.src.charCodeAt(idx);
+    }
+
+    fn _advance() -> i64 {
+        let c = self._peek();
+        if c < 0 {
+            return -1;
+        }
+        self.pos = self.pos + 1;
+        if c == 10 {
+            self.line = self.line + 1;
+            self.col = 1;
+        } else {
+            self.col = self.col + 1;
+        }
+        return c;
+    }
+
+    fn _skip_ws_and_comments() -> void {
+        while self.pos < self.len {
+            let c = self._peek();
+            if _is_space(c) {
+                let _ = self._advance();
+            } else if c == 47 && self._peekAt(1) == 47 {
+                // Line comment '//'
+                while self.pos < self.len && self._peek() != 10 {
+                    let _ = self._advance();
+                }
+            } else if c == 47 && self._peekAt(1) == 42 {
+                // Block comment '/* ... */'
+                let _ = self._advance();
+                let _ = self._advance();
+                while self.pos < self.len {
+                    if self._peek() == 42 && self._peekAt(1) == 47 {
+                        let _ = self._advance();
+                        let _ = self._advance();
+                        break;
+                    }
+                    let _ = self._advance();
+                }
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn next_token*() -> tok.Token {
+        self._skip_ws_and_comments();
+        let startLine = self.line;
+        let startCol = self.col;
+        let c = self._peek();
+        if c < 0 {
+            return tok.make_token(tok.TokenKind.eof, "", startLine, startCol);
+        }
+
+        // Identifiers & keywords
+        if _is_ident_start(c) {
+            let start = self.pos;
+            while _is_ident_part(self._peek()) {
+                let _ = self._advance();
+            }
+            let word = self.src.slice(start, self.pos - start);
+            let k = tok.lookup_keyword(word);
+            return tok.make_token(k, word, startLine, startCol);
+        }
+
+        // @ directives
+        if c == 64 {
+            let start = self.pos;
+            let _ = self._advance();
+            while _is_ident_part(self._peek()) {
+                let _ = self._advance();
+            }
+            let lit = self.src.slice(start, self.pos - start);
+            return tok.make_token(tok.TokenKind.atKeyword, lit, startLine, startCol);
+        }
+
+        // Numbers (int / float with optional underscores)
+        if _is_digit(c) {
+            let start = self.pos;
+            var isFloat: bool = false;
+            while _is_digit(self._peek()) || self._peek() == 95 {
+                let _ = self._advance();
+            }
+            if self._peek() == 46 && _is_digit(self._peekAt(1)) {
+                isFloat = true;
+                let _ = self._advance();
+                while _is_digit(self._peek()) || self._peek() == 95 {
+                    let _ = self._advance();
+                }
+            }
+            let lit = self.src.slice(start, self.pos - start);
+            if isFloat {
+                return tok.make_token(tok.TokenKind.floatLit, lit, startLine, startCol);
+            }
+            return tok.make_token(tok.TokenKind.intLit, lit, startLine, startCol);
+        }
+
+        // String literal
+        if c == 34 {
+            let start = self.pos;
+            let _ = self._advance();
+            while self.pos < self.len {
+                let ch = self._advance();
+                if ch == 92 {
+                    let _ = self._advance();
+                } else if ch == 34 {
+                    let lit = self.src.slice(start + 1, self.pos - start - 2);
+                    return tok.make_token(tok.TokenKind.stringLit, lit, startLine, startCol);
+                }
+            }
+            if let b = self.diags {
+                b.error(self.file, startLine, startCol, "unterminated string literal");
+            }
+            return tok.make_token(tok.TokenKind.illegal, "", startLine, startCol);
+        }
+
+        let _ = self._advance();
+        let next = self._peek();
+        if c == 40 { return tok.make_token(tok.TokenKind.lparen, "(", startLine, startCol); }
+        if c == 41 { return tok.make_token(tok.TokenKind.rparen, ")", startLine, startCol); }
+        if c == 123 { return tok.make_token(tok.TokenKind.lbrace, "{", startLine, startCol); }
+        if c == 125 { return tok.make_token(tok.TokenKind.rbrace, "}", startLine, startCol); }
+        if c == 91 { return tok.make_token(tok.TokenKind.lbracket, "[", startLine, startCol); }
+        if c == 93 { return tok.make_token(tok.TokenKind.rbracket, "]", startLine, startCol); }
+        if c == 44 { return tok.make_token(tok.TokenKind.comma, ",", startLine, startCol); }
+        if c == 58 { return tok.make_token(tok.TokenKind.colon, ":", startLine, startCol); }
+        if c == 59 { return tok.make_token(tok.TokenKind.semicolon, ";", startLine, startCol); }
+        if c == 46 { return tok.make_token(tok.TokenKind.dot, ".", startLine, startCol); }
+        if c == 43 { return tok.make_token(tok.TokenKind.plus, "+", startLine, startCol); }
+        if c == 42 { return tok.make_token(tok.TokenKind.star, "*", startLine, startCol); }
+        if c == 47 { return tok.make_token(tok.TokenKind.slash, "/", startLine, startCol); }
+        if c == 37 { return tok.make_token(tok.TokenKind.percent, "%", startLine, startCol); }
+        if c == 45 {
+            if next == 62 {
+                let _ = self._advance();
+                return tok.make_token(tok.TokenKind.arrow, "->", startLine, startCol);
+            }
+            return tok.make_token(tok.TokenKind.minus, "-", startLine, startCol);
+        }
+        if c == 61 {
+            if next == 61 {
+                let _ = self._advance();
+                return tok.make_token(tok.TokenKind.eq, "==", startLine, startCol);
+            }
+            return tok.make_token(tok.TokenKind.assign, "=", startLine, startCol);
+        }
+        if c == 33 {
+            if next == 61 {
+                let _ = self._advance();
+                return tok.make_token(tok.TokenKind.neq, "!=", startLine, startCol);
+            }
+            return tok.make_token(tok.TokenKind.bang, "!", startLine, startCol);
+        }
+        if c == 60 {
+            if next == 61 {
+                let _ = self._advance();
+                return tok.make_token(tok.TokenKind.lte, "<=", startLine, startCol);
+            }
+            return tok.make_token(tok.TokenKind.lt, "<", startLine, startCol);
+        }
+        if c == 62 {
+            if next == 61 {
+                let _ = self._advance();
+                return tok.make_token(tok.TokenKind.gte, ">=", startLine, startCol);
+            }
+            return tok.make_token(tok.TokenKind.gt, ">", startLine, startCol);
+        }
+        if c == 63 {
+            if next == 63 {
+                let _ = self._advance();
+                return tok.make_token(tok.TokenKind.coalesce, "??", startLine, startCol);
+            }
+            return tok.make_token(tok.TokenKind.question, "?", startLine, startCol);
+        }
+        if c == 38 && next == 38 {
+            let _ = self._advance();
+            return tok.make_token(tok.TokenKind.andAnd, "&&", startLine, startCol);
+        }
+        if c == 124 && next == 124 {
+            let _ = self._advance();
+            return tok.make_token(tok.TokenKind.orOr, "||", startLine, startCol);
+        }
+        return tok.make_token(tok.TokenKind.illegal, self.src.slice(self.pos - 1, 1), startLine, startCol);
+    }
+
+    fn tokenize*() -> [tok.Token] {
+        var out: [tok.Token] = [];
+        while true {
+            let t = self.next_token();
+            out.append(t);
+            if t.kind == tok.TokenKind.eof {
+                break;
+            }
+        }
+        return out;
+    }
+}
+
+fn new_lexer*(file: String, src: String, diags: diag.Bag) -> Lexer {
+    let l = Lexer();
+    l.file = file;
+    l.src = src;
+    l.len = src.length() as i64;
+    l.diags = diags;
+    return l;
+}

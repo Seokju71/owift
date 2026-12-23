@@ -1,0 +1,79 @@
+// std.fs — File system, directory, and environment variable helpers
+
+fn exists*(p: String) -> bool {
+    return NSFileManager.defaultManager().fileExistsAtPath(p);
+}
+
+fn isDir*(p: String) -> bool {
+    var out: bool = false;
+    @objc {
+        BOOL dirFlag = NO;
+        BOOL ex = [[NSFileManager defaultManager] fileExistsAtPath:p isDirectory:&dirFlag];
+        out = (ex && dirFlag);
+    }
+    return out;
+}
+
+fn isFile*(p: String) -> bool {
+    var out: bool = false;
+    @objc {
+        BOOL dirFlag = NO;
+        BOOL ex = [[NSFileManager defaultManager] fileExistsAtPath:p isDirectory:&dirFlag];
+        out = (ex && !dirFlag);
+    }
+    return out;
+}
+
+fn readText*(p: String) -> String? {
+    let (s, err) = readFile(p);
+    if err != nil {
+        return nil;
+    }
+    return s;
+}
+
+fn writeText*(p: String, content: String) -> bool {
+    let (ok, err) = writeFile(p, content);
+    return ok && err == nil;
+}
+
+fn mkdir*(p: String) -> bool {
+    let (ok, err) = NSFileManager.defaultManager().createDirectoryAtPath(
+        p,
+        withIntermediateDirectories: true,
+        attributes: nil
+    );
+    return ok && err == nil;
+}
+
+fn remove*(p: String) -> bool {
+    let (ok, err) = NSFileManager.defaultManager().removeItemAtPath(p);
+    return ok && err == nil;
+}
+
+fn move*(src: String, dst: String) -> bool {
+    let (ok, err) = NSFileManager.defaultManager().moveItemAtPath(src, toPath: dst);
+    return ok && err == nil;
+}
+
+fn copy*(src: String, dst: String) -> bool {
+    let (ok, err) = NSFileManager.defaultManager().copyItemAtPath(src, toPath: dst);
+    return ok && err == nil;
+}
+
+fn listDir*(p: String) -> [String]? {
+    let (list, err) = NSFileManager.defaultManager().contentsOfDirectoryAtPath(p);
+    if err != nil {
+        return nil;
+    }
+    return list;
+}
+
+fn cwd*() -> String {
+    return NSFileManager.defaultManager().currentDirectoryPath();
+}
+
+fn env*(name: String) -> String? {
+    let envMap = NSProcessInfo.processInfo().environment();
+    return envMap[name];
+}

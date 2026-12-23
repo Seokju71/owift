@@ -32,6 +32,7 @@ type Checker struct {
 	inferredTypeArgs   map[*ast.CallExpr][]ast.TypeExpr
 	selfPkg            string
 	tainted            map[string]string
+	uninitLets         map[string]token.Pos
 }
 
 // SetSelfPackage sets the current package's name so self-imports of the form
@@ -462,7 +463,13 @@ func (c *Checker) checkFuncDecl(mod *ModuleInfo, fn *ast.FuncDecl, ctx checkCtx)
 		return
 	}
 	prevTainted := c.tainted
+	prevUninit := c.uninitLets
 	c.tainted = make(map[string]string)
+	c.uninitLets = make(map[string]token.Pos)
+	defer func() {
+		c.tainted = prevTainted
+		c.uninitLets = prevUninit
+	}()
 	defer func() { c.tainted = prevTainted }()
 	ss := NewScopeStack()
 	if ctx.selfType != nil {
@@ -555,6 +562,15 @@ func (c *Checker) checkStmt(mod *ModuleInfo, stmt ast.Stmt, ctx checkCtx, ss *Sc
 		if symType == nil {
 			symType = inferredType
 		}
+		if s.IsLet && s.Init == nil && s.Name != "_" {
+			if s.Type == nil {
+				c.diags.ErrorfCode(diagnostic.CodeTypeError, s.NamePos, "delayed-initialized 'let' constant '%s' requires an explicit type annotation", s.Name)
+			}
+			if c.uninitLets == nil {
+				c.uninitLets = make(map[string]token.Pos)
+			}
+			c.uninitLets[s.Name] = s.NamePos
+		}
 		if s.Name != "_" {
 			if existing, ok := ss.Current().Define(&Symbol{Name: s.Name, Kind: SymVar, IsLet: s.IsLet, Type: symType, Pos: s.NamePos}); !ok {
 				c.diags.Errorf(s.NamePos, "duplicate local variable %q (previously declared at %s)", s.Name, existing.Pos.String())
@@ -614,6 +630,26 @@ func (c *Checker) checkStmt(mod *ModuleInfo, stmt ast.Stmt, ctx checkCtx, ss *Sc
 		if ctx.inObject {
 			c.diags.Errorf(s.Pos, "'@objc { ... }' block is forbidden inside pure POD object method")
 		}
+		for _, name := range s.Brw {
+			if ss != nil {
+				if _, found := ss.Current().Lookup(name); !found {
+					c.diags.ErrorfCode(diagnostic.CodeScopeError, s.Pos, "undefined variable '%s' in @objc(brw: ...) contract", name)
+				}
+			}
+		}
+		for _, name := range append(append([]string(nil), s.Mut...), s.Out...) {
+			if ss == nil {
+				continue
+			}
+			sym, found := ss.Current().Lookup(name)
+			if !found {
+				c.diags.ErrorfCode(diagnostic.CodeScopeError, s.Pos, "undefined variable '%s' in @objc contract", name)
+				continue
+			}
+			if sym.IsLet {
+				c.diags.ErrorfCode(diagnostic.CodeImmutableError, s.Pos, "cannot pass immutable 'let' variable '%s' as 'mut'/'out' in @objc contract", name)
+			}
+		}
 
 	case *ast.IfStmt:
 		if s.IfLetName != "" {
@@ -645,6 +681,7 @@ func (c *Checker) checkStmt(mod *ModuleInfo, stmt ast.Stmt, ctx checkCtx, ss *Sc
 				c.diags.Errorf(s.Cond.Span(), "condition in 'if' statement must be 'bool', got '%s'", FormatType(condT))
 			}
 			savedTaint := cloneTaintMap(c.tainted)
+			savedUninit := clonePosMap(c.uninitLets)
 			errName, errOp := extractErrNilCheck(s.Cond)
 			if errName != "" && errOp == token.EQ {
 				c.clearTaintForErr(errName)
@@ -652,7 +689,7 @@ func (c *Checker) checkStmt(mod *ModuleInfo, stmt ast.Stmt, ctx checkCtx, ss *Sc
 			narrowed := false
 			if name, ok := narrowedNilIdent(s.Cond); ok {
 				if sym, found := ss.Current().Lookup(name); found {
-					if opt, isOpt := sym.Type.(*ast.OptionalType); isOpt && !c.isTaggedValueOptional(mod, opt.Inner) {
+					if opt, isOpt := sym.Type.(*ast.OptionalType); isOpt {
 						ss.Push()
 						ss.Current().Define(&Symbol{Name: name, Kind: SymVar, IsLet: sym.IsLet, Type: opt.Inner, Pos: sym.Pos})
 						c.checkBlock(mod, s.Then, ctx, ss)
@@ -664,16 +701,37 @@ func (c *Checker) checkStmt(mod *ModuleInfo, stmt ast.Stmt, ctx checkCtx, ss *Sc
 			if !narrowed {
 				c.checkBlock(mod, s.Then, ctx, ss)
 			}
+			thenExits := blockAlwaysExits(s.Then)
+			afterThenUninit := clonePosMap(c.uninitLets)
 			c.tainted = savedTaint
+			c.uninitLets = clonePosMap(savedUninit)
+			elseExits := false
 			if s.Else != nil {
 				elseSaved := cloneTaintMap(c.tainted)
 				if errName != "" && errOp == token.NEQ {
 					c.clearTaintForErr(errName)
 				}
 				c.checkStmt(mod, s.Else, ctx, ss)
+				elseExits = stmtAlwaysExits(s.Else)
 				c.tainted = elseSaved
 			}
-			if errName != "" && errOp == token.NEQ && blockAlwaysExits(s.Then) {
+			afterElseUninit := clonePosMap(c.uninitLets)
+			// Join definite initialization state across if/else branches
+			if c.uninitLets != nil {
+				joined := make(map[string]token.Pos)
+				if !thenExits {
+					for k, v := range afterThenUninit {
+						joined[k] = v
+					}
+				}
+				if !elseExits {
+					for k, v := range afterElseUninit {
+						joined[k] = v
+					}
+				}
+				c.uninitLets = joined
+			}
+			if errName != "" && errOp == token.NEQ && thenExits {
 				c.clearTaintForErr(errName)
 			}
 		}
@@ -700,7 +758,7 @@ func (c *Checker) checkStmt(mod *ModuleInfo, stmt ast.Stmt, ctx checkCtx, ss *Sc
 			}
 			if name, ok := narrowedNilIdent(s.Cond); ok {
 				if sym, found := ss.Current().Lookup(name); found {
-					if opt, isOpt := sym.Type.(*ast.OptionalType); isOpt && !c.isTaggedValueOptional(mod, opt.Inner) {
+					if opt, isOpt := sym.Type.(*ast.OptionalType); isOpt {
 						ss.Current().Symbols.Set(name, &Symbol{Name: name, Kind: SymVar, IsLet: sym.IsLet, Type: opt.Inner, Pos: sym.Pos})
 					}
 				}
@@ -717,7 +775,7 @@ func (c *Checker) checkStmt(mod *ModuleInfo, stmt ast.Stmt, ctx checkCtx, ss *Sc
 			}
 			if name, ok := narrowedNilIdent(s.Cond); ok {
 				if sym, found := ss.Current().Lookup(name); found {
-					if opt, isOpt := sym.Type.(*ast.OptionalType); isOpt && !c.isTaggedValueOptional(mod, opt.Inner) {
+					if opt, isOpt := sym.Type.(*ast.OptionalType); isOpt {
 						ss.Current().Symbols.Set(name, &Symbol{Name: name, Kind: SymVar, IsLet: sym.IsLet, Type: opt.Inner, Pos: sym.Pos})
 					}
 				}
@@ -771,6 +829,19 @@ func (c *Checker) checkStmt(mod *ModuleInfo, stmt ast.Stmt, ctx checkCtx, ss *Sc
 				}
 			}
 		}
+		if id, ok := s.Target.(*ast.IdentExpr); ok && s.Op == token.ASSIGN && c.uninitLets != nil {
+			if _, isUninit := c.uninitLets[id.Name]; isUninit {
+				c.checkExpr(mod, s.Value, ctx, ss)
+				if targetT := c.inferExprType(mod, s.Target, ss); targetT != nil {
+					c.checkExprAssignable(mod, targetT, s.Value, ss, s.Value.Span(), "assignment")
+				}
+				delete(c.uninitLets, id.Name)
+				break
+			}
+			if sym, found := ss.Current().Lookup(id.Name); found && sym.IsLet {
+				c.diags.ErrorfCode(diagnostic.CodeImmutableError, s.Pos, "cannot reassign immutable 'let' constant '%s'", id.Name)
+			}
+		}
 		c.checkExpr(mod, s.Target, ctx, ss)
 		c.checkExpr(mod, s.Value, ctx, ss)
 		if targetT := c.inferExprType(mod, s.Target, ss); targetT != nil {
@@ -819,6 +890,13 @@ func (c *Checker) checkStmt(mod *ModuleInfo, stmt ast.Stmt, ctx checkCtx, ss *Sc
 
 	case *ast.ExprStmt:
 		c.checkExpr(mod, s.Expr, ctx, ss)
+		if call, isCall := s.Expr.(*ast.CallExpr); isCall {
+			if retT := c.inferExprType(mod, call, ss); retT != nil {
+				if _, isErrTup := isNSErrorTuple(retT); isErrTup {
+					c.diags.WarnfCode(diagnostic.CodeUnusedReturn, s.Pos, "unused error tuple return value (use 'let (_, err) = ...', 'try', or 'else err { ... }')")
+				}
+			}
+		}
 	}
 }
 
@@ -833,6 +911,11 @@ func (c *Checker) checkExpr(mod *ModuleInfo, expr ast.Expr, ctx checkCtx, ss *Sc
 
 	switch e := expr.(type) {
 	case *ast.IdentExpr:
+		if c.uninitLets != nil {
+			if _, isUninit := c.uninitLets[e.Name]; isUninit {
+				c.diags.ErrorfCode(diagnostic.CodeImmutableError, e.Pos, "cannot use 'let' constant '%s' before initialization", e.Name)
+			}
+		}
 		c.checkIdentResolved(mod, e, ss, false)
 	case *ast.StringLit:
 		if ctx.inObject || ctx.inNoARC {
@@ -965,6 +1048,13 @@ func (c *Checker) checkExpr(mod *ModuleInfo, expr ast.Expr, ctx checkCtx, ss *Sc
 		}
 		c.checkExpr(mod, e.Object, ctx, ss)
 	case *ast.CallExpr:
+		for _, arg := range e.Args {
+			if argT := c.inferExprType(mod, arg.Value, ss); argT != nil {
+				if sz := c.estimatePODSize(mod, argT, 0); sz > 64 {
+					c.diags.WarnfCode(diagnostic.CodeLargePODCopy, arg.Pos, "passing large POD object '%s' (~%d bytes) by value (consider 'inout')", FormatType(argT), sz)
+				}
+			}
+		}
 		c.checkCallExpr(mod, e, ctx, ss)
 	}
 }
@@ -973,7 +1063,7 @@ func (c *Checker) checkCallExpr(mod *ModuleInfo, call *ast.CallExpr, ctx checkCt
 	if id, ok := call.Callee.(*ast.IdentExpr); ok {
 		// Forbid ARC print/nslog/args/file I/O inside object methods and @noarc
 		switch id.Name {
-		case "print", "nslog", "args", "readFile", "writeFile", "fileExists":
+		case "print", "nslog", "args", "readFile", "writeFile", "fileExists", "fromCodePoint":
 			if ctx.inObject || ctx.inNoARC {
 				area := "@noarc function"
 				if ctx.inObject {
@@ -1479,6 +1569,51 @@ func narrowedNilIdent(cond ast.Expr) (string, bool) {
 	return "", false
 }
 
+func (c *Checker) estimatePODSize(mod *ModuleInfo, t ast.TypeExpr, depth int) int {
+	if t == nil || depth > 4 {
+		return 0
+	}
+	switch n := t.(type) {
+	case *ast.CArrayType:
+		return c.estimatePODSize(mod, n.Elem, depth+1) * int(n.Len)
+	case *ast.NamedType:
+		switch n.Name {
+		case "i8", "ui8", "bool":
+			return 1
+		case "i16", "ui16":
+			return 2
+		case "i32", "ui32", "f32", "float":
+			return 4
+		case "i64", "ui64", "isize", "usize", "int", "uint", "f64", "double", "@cPtr", "@cStr":
+			return 8
+		}
+		targetMod := mod
+		if n.Module != "" && mod != nil {
+			mName := n.Module
+			if resolved, isAlias := mod.Aliases[n.Module]; isAlias {
+				mName = resolved
+			}
+			if m, ok := c.modules.Get(mName); ok {
+				targetMod = m
+			}
+		}
+		if targetMod != nil {
+			if sym, ok := targetMod.Scope.Lookup(n.Name); ok && sym.Kind == SymObject {
+				if obj, ok := sym.Decl.(*ast.ObjectDecl); ok {
+					total := 0
+					for _, mem := range obj.Members {
+						if vd, ok := mem.(*ast.VarDecl); ok {
+							total += c.estimatePODSize(targetMod, vd.Type, depth+1)
+						}
+					}
+					return total
+				}
+			}
+		}
+	}
+	return 0
+}
+
 func (c *Checker) isTaggedValueOptional(mod *ModuleInfo, inner ast.TypeExpr) bool {
 	if _, isCPtr := inner.(*ast.CPtrType); isCPtr {
 		return false
@@ -1697,4 +1832,27 @@ func cloneTaintMap(src map[string]string) map[string]string {
 		dst[k] = v
 	}
 	return dst
+}
+
+func clonePosMap(src map[string]token.Pos) map[string]token.Pos {
+	dst := make(map[string]token.Pos, len(src))
+	for k, v := range src {
+		dst[k] = v
+	}
+	return dst
+}
+
+func stmtAlwaysExits(s ast.Stmt) bool {
+	if s == nil {
+		return false
+	}
+	switch st := s.(type) {
+	case *ast.BlockStmt:
+		return blockAlwaysExits(st)
+	case *ast.ReturnStmt, *ast.BreakStmt, *ast.ContinueStmt:
+		return true
+	case *ast.IfStmt:
+		return st.Else != nil && blockAlwaysExits(st.Then) && stmtAlwaysExits(st.Else)
+	}
+	return false
 }

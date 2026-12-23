@@ -1,0 +1,35 @@
+// owiftc.compiler — Native Clang build driver written in Owift (Phase 6)
+import owiftc.codegen as cg
+import std.fs as fs
+import std.path as path
+import std.process as proc
+
+fn compile_unit*(unit: cg.GeneratedUnit, buildDir: String, outBin: String, macosMin: String) -> (bool, String) {
+    let _ = fs.mkdir(buildDir);
+    let hPath = path.join(buildDir, "${unit.moduleName}.h");
+    let mPath = path.join(buildDir, "${unit.moduleName}.m");
+    if !fs.writeText(hPath, unit.header) {
+        return (false, "failed to write ${hPath}");
+    }
+    if !fs.writeText(mPath, unit.source) {
+        return (false, "failed to write ${mPath}");
+    }
+    let argv: [String] = [
+        "-fobjc-arc",
+        "-mmacosx-version-min=${macosMin}",
+        "-framework",
+        "Foundation",
+        "-I",
+        buildDir,
+        mPath,
+        "-o",
+        outBin
+    ];
+    guard let res = proc.run("/usr/bin/clang", argv) else {
+        return (false, "failed to invoke /usr/bin/clang");
+    }
+    if !res.ok() {
+        return (false, res.stderr);
+    }
+    return (true, "");
+}
