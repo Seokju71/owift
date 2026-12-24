@@ -1,4 +1,4 @@
-.PHONY: build install pkg test spikes clean
+.PHONY: build install pkg test spikes selfhost clean
 
 build:
 	mkdir -p bin
@@ -16,5 +16,14 @@ test:
 spikes:
 	./testdata/spikes/verify_spikes.sh
 
+selfhost: build
+	OWIFT_HOME="$(CURDIR)" ./scripts/verify_bootstrap.sh
+	OWIFT_HOME="$(CURDIR)" ./compiler/owiftc/dist/owiftc build compiler/owiftc/src/main.ow .owiftc-build/owiftc_s2
+	.owiftc-build/owiftc_s2 version
+	OWIFT_HOME="$(CURDIR)" .owiftc-build/owiftc_s2 build compiler/owiftc/src/main.ow .owiftc-build/owiftc_s3
+	.owiftc-build/owiftc_s3 version
+	OWIFT_HOME="$(CURDIR)" .owiftc-build/owiftc_s3 check compiler/owiftc/src/main.ow
+	@echo "=== PASS: Full self-hosting (Stage 0 -> 1 -> 2 -> 3) ==="
+
 clean:
-	rm -rf bin .owift-build
+	rm -rf bin .owift-build .owiftc-build compiler/owiftc/dist

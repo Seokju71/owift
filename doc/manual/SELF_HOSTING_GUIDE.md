@@ -81,6 +81,16 @@ make build
 
 ## 3. 자동 검증 및 단위 테스트
 
+### 한 번에 실행하기 (`make selfhost`)
+
+레포 루트에서 아래 한 줄로 Stage 0 → 1 → 2 → 3 전체 빌드, `verify_bootstrap.sh` 고정점 검증, `version`/`check` 확인을 한 번에 실행할 수 있습니다.
+
+```bash
+make selfhost
+```
+
+> 결과 바이너리는 `compiler/owiftc/dist/owiftc` (Stage 1), `.owiftc-build/owiftc_s2` (Stage 2), `.owiftc-build/owiftc_s3` (Stage 3)에 생성됩니다. `make clean`으로 정리할 수 있습니다.
+
 ### 한 번에 부트스트랩 검증 (`verify_bootstrap.sh`)
 
 Stage 1 빌드, 버전 및 `otool -l` 최소 macOS 버전(`LC_VERSION_MIN_MACOSX` / `LC_BUILD_VERSION`) 확인, `bootstrap_kernel.ow`의 `s2 == s3` 바이트 동일성 비교, Clang 컴파일 및 실행 확인을 한 번에 수행합니다.
