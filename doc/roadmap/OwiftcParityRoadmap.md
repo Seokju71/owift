@@ -95,6 +95,11 @@
   - `owift.lock`으로 정확한 커밋 해시 고정(재현 가능한 빌드)
   - `owift update` / `owift remove` / `owift list`
   - 기존 `[dependencies]` 3계층(`core`/`vendor`/`user`) 및 `frameworks`/`[c_libs]` 자동 병합 로직을 그대로 재사용
+- [ ] **4-3. 외부 C 라이브러리 자동 래핑 도구 (`owift wrap <header.h>`)**
+  - Apple Clang `clang -Xclang -ast-dump=json -fsyntax-only <header.h>` 기반 AST 추출 (`ffigen`/`bindgen` 스타일)
+  - C 함수 선언(`extern "C" fn`), `enum`, 단순 `#define` 상수, 불투명 포인터(`@cPtr?`), `object` 후보를 `src/<name>.ow` 초안으로 자동 생성
+  - `include_dirs`, `sources`, `frameworks`가 포함된 `owift.toml` 스캐폴딩 자동 생성
+  - 함수 포인터 콜백/가변 인자(`...`)/함수형 매크로는 `// TODO: manual wrapper` 주석으로 표시하고, RAII(`deinit`/`dispose()`)는 수동 보정
 
 ---
 
