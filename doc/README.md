@@ -13,6 +13,7 @@ doc/
 ├── manual/                            # 1. 사용자 매뉴얼 & 라이브러리 API 레퍼런스
 │   ├── MANUAL.md
 │   ├── CORE_LIBS.md
+│   ├── SELF_HOSTING_GUIDE.md
 │   └── WRAPPING_GUIDE.md
 ├── spec/                              # 2. AI용 SPEC & 확정 명세서
 │   ├── owift-SPEC.md
@@ -47,6 +48,7 @@ doc/
 ### 1. 사용자 매뉴얼 (`manual/`)
 - [x] [MANUAL.md](manual/MANUAL.md) — Owift v0.3.0 문법 매뉴얼, CLI, AI 코딩 체크리스트 *(구현 완료 반영)*
 - [x] [CORE_LIBS.md](manual/CORE_LIBS.md) — `libs/core/` 표준 라이브러리(`std.*`) 및 프레임워크 래퍼 API 레퍼런스 *(구현 완료 반영)*
+- [x] [SELF_HOSTING_GUIDE.md](manual/SELF_HOSTING_GUIDE.md) — `owiftc 0.3.0-selfhosted` 부트스트랩(Stage 0 → 1 → 2 → 3) 및 CLI 사용 가이드 *(신규 작성)*
 - [x] [WRAPPING_GUIDE.md](manual/WRAPPING_GUIDE.md) — 프레임워크 / C 라이브러리 래핑 완벽 가이드 (초보자용) *(신규 작성)*
 
 ### 2. AI용 SPEC & 확정 명세서 (`spec/`)
@@ -58,7 +60,7 @@ doc/
 - [x] [FrameworkWrapperPlan.md](roadmap/FrameworkWrapperPlan.md) — 비-Cocoa macOS 프레임워크 래퍼 7종 계획 *(1~5순위, `owift_math`, 예제 6종, 확장 항목 모두 완료)*
 - [x] [IMPROVEMENTS.md](roadmap/IMPROVEMENTS.md) — 통합 개선 로드맵 *(P0~P5 완료)*
 - [x] [LanguageCompletenessPlan.md](roadmap/LanguageCompletenessPlan.md) — 언어 완성도 개선 계획 *(Phase 1~6(P5) 완료)*
-- [x] [SelfHostingPlan.md](roadmap/SelfHostingPlan.md) — Go → Owift 셀프 호스팅 컴파일러 계획 *(**Phase 0~7 베이스라인 완료** — 전체 문법 자기 컴파일은 후속 확장)*
+- [x] [SelfHostingPlan.md](roadmap/SelfHostingPlan.md) — Go → Owift 셀프 호스팅 컴파일러 계획 *(**Stage 0 → 1 → 2 → 3 완전 자기 컴파일 달성!** — 상세 절차는 `manual/SELF_HOSTING_GUIDE.md` 참조)*
 
 ### 4. 개선사항 & 설계 노트 (`improvements/`)
 - [x] [Owift-Improvement-Ideas.md](improvements/Owift-Improvement-Ideas.md) — Topaz/Dmin/Pawift 참고 개선 아이디어 *(전체 구현 완료)*
