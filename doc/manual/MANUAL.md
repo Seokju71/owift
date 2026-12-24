@@ -84,7 +84,8 @@ libs = []
 cocoa_ui = "core/cocoa_ui"
 ```
 - **정합성 규칙:** `arch = "arm64"` 단독 지정 시 `macos_min < "11.0"`이면 에러가 발생합니다. `arch = "universal"`은 `arm64` 슬라이스에 `max(macos_min, "11.0")`을 자동 적용합니다.
-- **`[dependencies]` 3계층 탐색:** 명시적 상대/절대 경로 외에도 프로젝트 로컬 `./vendor/<name>` → 전역 `/usr/local/owift/libs/user/<name>` → `/usr/local/owift/libs/vendor/<name>` (`clap`, `miniaudio`, `stb`, `cjson` 등 사전 내장 C 래퍼) → `/usr/local/owift/libs/core/<name>` (`cocoa_ui`, `owift_db` 등 공식 라이브러리) 순서로 자동 탐색합니다. `core/cocoa_ui`, `vendor/clap`처럼 계층을 직접 지정할 수도 있으며, 각 의존 패키지의 `[c_libs] include_dirs`, `lib_dirs`, `libs`는 해당 패키지 루트 기준 절대 경로로 자동 병합됩니다.
+- **환경변수 오버라이드 (`OWIFT_MACOS_MIN`):** `OWIFT_MACOS_MIN=10.14 owift build` 또는 `OWIFT_MACOS_MIN=10.14 owift test libs/core/cocoa_ui`처럼 설정하면 `owift.toml`을 수정하지 않고도 앱 프로젝트, 단일 파일, **라이브러리 단독 테스트/빌드**, `clang -mmacosx-version-min`, `bridge` 버전 가드, `Info.plist`, `owift lsp` 모두에 동일하게 적용됩니다. (`export OWIFT_MACOS_MIN=10.14`로 셸에 고정 가능.)
+- **`[dependencies]` 3계층 탐색:** 명시적 상대/절대 경로 외에도 프로젝트 로컬 `./vendor/<name>` → 전역 `/usr/local/owift/libs/user/<name>` → `/usr/local/owift/libs/vendor/<name>` (`clap`, `miniaudio`, `stb`, `cjson` 등 사전 내장 C 래퍼) → `/usr/local/owift/libs/core/<name>` (`cocoa_ui`, `owift_db` 등 공식 라이브러리) 순서로 자동 탐색합니다. `core/cocoa_ui`, `vendor/clap`처럼 계층을 직접 지정할 수도 있으며, 각 의존 패키지의 `[build].frameworks` 및 `[c_libs] include_dirs`, `lib_dirs`, `libs`는 중복 없이 자동 병합됩니다(경로는 해당 패키지 루트 기준 절대 경로로 변환).
 - **벤더 의존성은 필요한 것만 명시:** `[dependencies]`에 등록된 모든 패키지는 실제 `import` 여부와 무관하게 함께 컴파일·링크됩니다. 특히 `miniaudio.h`(~4MB)는 첫 빌드 시간을 늘릴 수 있으므로 기본 템플릿에는 주석 예시로만 두고, 실제 사용하는 패키지만 주석을 해제해 추가하세요.
 
 ---

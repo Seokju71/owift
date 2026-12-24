@@ -328,11 +328,13 @@ func cmdClean(root string) error {
 	}
 	if cfg, err := config.LoadFile(filepath.Join(root, "owift.toml")); err == nil {
 		_ = os.Remove(filepath.Join(root, cfg.Package.Name))
+		_ = os.Remove(filepath.Join(root, "dist", cfg.Package.Name))
 		appName := cfg.Bundle.Name
 		if appName == "" {
 			appName = cfg.Package.Name
 		}
 		_ = os.RemoveAll(filepath.Join(root, appName+".app"))
+		_ = os.RemoveAll(filepath.Join(root, "dist", appName+".app"))
 	}
 	fmt.Println("Cleaned .owift-build/ and build outputs")
 	return nil
@@ -876,6 +878,9 @@ func mergeDepCLibs(dst *config.Config, depRoot string) {
 		return
 	}
 	resolveCLibsDirs(depCfg, depRoot)
+	for _, fw := range depCfg.Build.Frameworks {
+		appendUniqueStr(&dst.Build.Frameworks, fw)
+	}
 	for _, inc := range depCfg.CLibs.IncludeDirs {
 		appendUniqueStr(&dst.CLibs.IncludeDirs, inc)
 	}

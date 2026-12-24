@@ -52,6 +52,7 @@ owift --rebuild-cache                     # Rebuild Cocoa .bridgesupport cache
 - **Single-file mode:** Pass a `.ow` file directly (`owift run hello.ow`, `owift check hello.ow`, `owift test foo_test.ow`) without needing `owift.toml`.
 - **Project mode:** Run from a directory containing `owift.toml`. All non-test `.ow` files under `src/` and `[dependencies]` are compiled together. `owift test` additionally discovers `*_test.ow` files and executes all zero-arg `fn test...() -> void` functions.
 - **Compiler:** Prefers Apple Clang (`/usr/bin/clang`); override via `OWIFT_CLANG`.
+- **Environment override (`OWIFT_MACOS_MIN`):** Overrides `[build].macos_min` globally across project builds, single-file runs, standalone library `check`/`test` runs, `clang -mmacosx-version-min`, Cocoa bridge `IntroducedIn` guards, bundle `LSMinimumSystemVersion`, and `owift lsp` (applied in `config.Default()` and `config.Parse()` before `Validate()`).
 - **Build outputs:** `owift run` builds inside `.owift-build/`; `owift build` places the final binary at `./<package.name>`; `owift build --app` creates `./<bundle.name>.app`.
 
 ### 2.2 `owift.toml` Format
@@ -72,7 +73,7 @@ lib_dirs = []
 libs = []
 
 [dependencies]
-cocoa_ui = "core/cocoa_ui"                # Resolves: explicit path -> ./vendor -> ~/.owift/libs/{user,vendor,core}
+cocoa_ui = "core/cocoa_ui"                # Auto-merges [build].frameworks & [c_libs]; resolves explicit -> ./vendor -> global libs/{user,vendor,core}
 
 [bundle]
 name = "MyApp"

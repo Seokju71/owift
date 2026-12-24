@@ -82,6 +82,10 @@ owift build --release              # emit binary to ./dist/<name>
 owift build --app                  # package as macOS ./<AppName>.app
 owift install                      # install owift binary and std libs to /usr/local/owift
 owift version                      # show owift, Apple Clang, and SDK info
+
+# Override macos_min globally (apps, single files, and standalone libraries)
+OWIFT_MACOS_MIN=10.14 owift build
+OWIFT_MACOS_MIN=10.14 owift test libs/core/cocoa_ui
 ```
 
 ---

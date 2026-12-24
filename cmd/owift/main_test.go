@@ -24,13 +24,14 @@ func TestCLIInitBuildRunClean(t *testing.T) {
 		t.Fatalf("run.sh is not executable: mode=%v", runShInfo.Mode())
 	}
 
-	// `owift build` outputs binary directly in project root (`./<pkg>`)
+	// `owift build` outputs binary in `./dist/<pkg>`
 	binPath, err := cmdBuild(dir, false, false, false, false, "")
 	if err != nil {
 		t.Fatalf("cmdBuild failed: %v", err)
 	}
-	if filepath.Dir(binPath) != dir {
-		t.Fatalf("build output should be in project root %s, got %s", dir, binPath)
+	wantDistDir := filepath.Join(dir, "dist")
+	if filepath.Dir(binPath) != wantDistDir {
+		t.Fatalf("build output should be in %s, got %s", wantDistDir, binPath)
 	}
 
 	out, err := exec.Command(binPath).CombinedOutput()
@@ -53,13 +54,13 @@ func TestCLIInitBuildRunClean(t *testing.T) {
 		t.Fatalf("missing Info.plist in .app bundle: %v", err)
 	}
 
-	// `owift run` keeps binary inside `.owift-build/`
+	// `owift run` also emits binary inside `./dist/`
 	runBin, err := cmdBuild(dir, false, false, true, false, "")
 	if err != nil {
 		t.Fatalf("cmdBuild run mode failed: %v", err)
 	}
-	if filepath.Base(filepath.Dir(runBin)) != ".owift-build" {
-		t.Fatalf("run binary should be in .owift-build, got %s", runBin)
+	if filepath.Dir(runBin) != wantDistDir {
+		t.Fatalf("run binary should be in %s, got %s", wantDistDir, runBin)
 	}
 
 	if err := cmdClean(dir); err != nil {

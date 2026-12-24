@@ -42,9 +42,10 @@ type CLibsConfig struct {
 	Libs        []string
 }
 
-// Default returns a Config populated with SPEC §3.1 defaults.
+// Default returns a Config populated with SPEC §3.1 defaults,
+// applying any environment overrides (e.g. OWIFT_MACOS_MIN).
 func Default() *Config {
-	return &Config{
+	cfg := &Config{
 		Package: PackageConfig{
 			Name:  "app",
 			Entry: "src/main.ow",
@@ -55,6 +56,20 @@ func Default() *Config {
 			Frameworks: []string{"Foundation"},
 		},
 		Dependencies: make(map[string]string),
+	}
+	ApplyEnvOverrides(cfg)
+	return cfg
+}
+
+// ApplyEnvOverrides applies runtime environment variable overrides to a Config.
+// Supported variables:
+//   - OWIFT_MACOS_MIN: overrides [build].macos_min for apps, single files, and libraries.
+func ApplyEnvOverrides(c *Config) {
+	if c == nil {
+		return
+	}
+	if v := strings.TrimSpace(os.Getenv("OWIFT_MACOS_MIN")); v != "" {
+		c.Build.MacOSMin = v
 	}
 }
 
@@ -157,6 +172,8 @@ func Parse(src string) (*Config, error) {
 			return nil, err
 		}
 	}
+
+	ApplyEnvOverrides(cfg)
 
 	if err := cfg.Validate(); err != nil {
 		return nil, err

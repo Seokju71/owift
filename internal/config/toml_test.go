@@ -97,3 +97,29 @@ func TestParseValidationErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestEnvOverrideMacOSMin(t *testing.T) {
+	t.Setenv("OWIFT_MACOS_MIN", "10.14")
+
+	def := Default()
+	if def.Build.MacOSMin != "10.14" {
+		t.Fatalf("Default().Build.MacOSMin = %q, want 10.14", def.Build.MacOSMin)
+	}
+
+	cfg, err := Parse("[build]\nmacos_min = \"10.9\"\narch = \"x86_64\"\n")
+	if err != nil {
+		t.Fatalf("Parse unexpected error: %v", err)
+	}
+	if cfg.Build.MacOSMin != "10.14" {
+		t.Fatalf("Parse().Build.MacOSMin = %q, want 10.14", cfg.Build.MacOSMin)
+	}
+
+	t.Setenv("OWIFT_MACOS_MIN", "11.0")
+	armCfg, err := Parse("[build]\nmacos_min = \"10.9\"\narch = \"arm64\"\n")
+	if err != nil {
+		t.Fatalf("Parse with OWIFT_MACOS_MIN=11.0 and arm64 unexpected error: %v", err)
+	}
+	if armCfg.Build.MacOSMin != "11.0" {
+		t.Fatalf("armCfg.Build.MacOSMin = %q, want 11.0", armCfg.Build.MacOSMin)
+	}
+}
