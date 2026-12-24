@@ -80,6 +80,8 @@ case "$ACTION" in
 	build-release) TITLE="Owift Build (Release)" ;;
 	run-app)      TITLE="Owift Build &amp; Run App" ;;
 	check)        TITLE="Owift Check" ;;
+	test)         TITLE="Owift Test" ;;
+	fmt)          TITLE="Owift Format" ;;
 	clean)        TITLE="Owift Clean" ;;
 	*)            TITLE="Owift" ;;
 esac
@@ -191,6 +193,14 @@ case "$ACTION" in
 		;;
 	check)
 		CMD+=("check")
+		[[ -n "$TARGET_ARG" ]] && CMD+=("$TARGET_ARG")
+		;;
+	test)
+		CMD+=("test")
+		[[ -n "$TARGET_ARG" ]] && CMD+=("$TARGET_ARG")
+		;;
+	fmt)
+		CMD+=("fmt")
 		[[ -n "$TARGET_ARG" ]] && CMD+=("$TARGET_ARG")
 		;;
 	clean)
