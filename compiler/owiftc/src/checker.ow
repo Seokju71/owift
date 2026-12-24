@@ -1,4 +1,4 @@
-// owiftc.checker — Self-hosted semantic checker (Phase 4)
+// owiftc.checker — Self-hosted semantic checker
 import owiftc.ast as ast
 import owiftc.diagnostic as diag
 import owiftc.scope as scope
@@ -9,7 +9,7 @@ class Checker* : NSObject {
     fn _check_expr(file: String, node: ast.AstNode, sc: scope.Scope) -> void {
         let k = node.kind as i32;
         if k == (ast.NodeKind.ident as i32) {
-            if node.text == "true" || node.text == "false" || node.text == "nil" {
+            if node.text == "true" || node.text == "false" || node.text == "nil" || node.text == "self" || node.text == "break" || node.text == "continue" {
                 return;
             }
             if node.text.indexOf(".") >= 0 {
@@ -22,7 +22,19 @@ class Checker* : NSObject {
             }
             return;
         }
-        if k == (ast.NodeKind.binary as i32) {
+        if k == (ast.NodeKind.memberExpr as i32) {
+            if (node.children.count as i64) >= 1 {
+                self._check_expr(file, node.children[0], sc);
+            }
+            return;
+        }
+        if k == (ast.NodeKind.castExpr as i32) {
+            if (node.children.count as i64) >= 1 {
+                self._check_expr(file, node.children[0], sc);
+            }
+            return;
+        }
+        if k == (ast.NodeKind.indexExpr as i32) || k == (ast.NodeKind.arrayLit as i32) || k == (ast.NodeKind.binary as i32) || k == (ast.NodeKind.unary as i32) {
             let n = node.children.count as i64;
             var i: i64 = 0;
             while i < n {
@@ -43,27 +55,126 @@ class Checker* : NSObject {
         }
     }
 
-    fn _check_fn(file: String, fnNode: ast.AstNode, modScope: scope.Scope) -> void {
+    fn _check_stmt(file: String, st: ast.AstNode, sc: scope.Scope) -> void {
+        let k = st.kind as i32;
+        if k == (ast.NodeKind.block as i32) {
+            let childScope = scope.new_scope(sc);
+            let bn = st.children.count as i64;
+            var bi: i64 = 0;
+            while bi < bn {
+                let inner: ast.AstNode = st.children[bi];
+                self._check_stmt(file, inner, childScope);
+                bi = bi + 1;
+            }
+            return;
+        }
+        if k == (ast.NodeKind.ifStmt as i32) {
+            if (st.children.count as i64) >= 2 {
+                self._check_expr(file, st.children[0], sc);
+                self._check_stmt(file, st.children[1], sc);
+            }
+            if (st.children.count as i64) >= 3 {
+                self._check_stmt(file, st.children[2], sc);
+            }
+            return;
+        }
+        if k == (ast.NodeKind.ifLetStmt as i32) {
+            if (st.children.count as i64) >= 2 {
+                self._check_expr(file, st.children[0], sc);
+                let thenScope = scope.new_scope(sc);
+                let _ = thenScope.define(st.text, "", true);
+                self._check_stmt(file, st.children[1], thenScope);
+            }
+            if (st.children.count as i64) >= 3 {
+                self._check_stmt(file, st.children[2], sc);
+            }
+            return;
+        }
+        if k == (ast.NodeKind.guardLetStmt as i32) {
+            if (st.children.count as i64) >= 2 {
+                self._check_expr(file, st.children[0], sc);
+                self._check_stmt(file, st.children[1], sc);
+            }
+            let _ = sc.define(st.text, "", true);
+            return;
+        }
+        if k == (ast.NodeKind.whileStmt as i32) {
+            if (st.children.count as i64) >= 2 {
+                self._check_expr(file, st.children[0], sc);
+                self._check_stmt(file, st.children[1], sc);
+            }
+            return;
+        }
+        if k == (ast.NodeKind.forInStmt as i32) {
+            if (st.children.count as i64) >= 2 {
+                self._check_expr(file, st.children[0], sc);
+                let loopScope = scope.new_scope(sc);
+                let _ = loopScope.define(st.text, "", true);
+                self._check_stmt(file, st.children[1], loopScope);
+            }
+            return;
+        }
+        if k == (ast.NodeKind.switchStmt as i32) {
+            let sn = st.children.count as i64;
+            if sn >= 1 {
+                self._check_expr(file, st.children[0], sc);
+            }
+            var si: i64 = 1;
+            while si < sn {
+                let scNode: ast.AstNode = st.children[si];
+                if scNode.text == "case" && (scNode.children.count as i64) >= 2 {
+                    self._check_expr(file, scNode.children[0], sc);
+                    self._check_stmt(file, scNode.children[1], sc);
+                } else if (scNode.children.count as i64) >= 1 {
+                    self._check_stmt(file, scNode.children[0], sc);
+                }
+                si = si + 1;
+            }
+            return;
+        }
+        let cn = st.children.count as i64;
+        var j: i64 = 0;
+        while j < cn {
+            let ch: ast.AstNode = st.children[j];
+            self._check_expr(file, ch, sc);
+            j = j + 1;
+        }
+        if k == (ast.NodeKind.varDecl as i32) {
+            if st.text == "_tuple" {
+                let pn = st.params.count as i64;
+                var pi: i64 = 0;
+                while pi < pn {
+                    let p: ast.AstNode = st.params[pi];
+                    if p.text != "_" {
+                        let _ = sc.define(p.text, "", st.isLet);
+                    }
+                    pi = pi + 1;
+                }
+            } else if st.text != "_" && !sc.define(st.text, st.typeName, st.isLet) {
+                if let b = self.diags {
+                    b.error(file, st.line, st.col, "duplicate variable '${st.text}'");
+                }
+            }
+        }
+    }
+
+    fn _check_fn(file: String, fnNode: ast.AstNode, modScope: scope.Scope, className: String) -> void {
         let fnScope = scope.new_scope(modScope);
+        if className != "" {
+            let _ = fnScope.define("self", className, true);
+        }
+        let pn = fnNode.params.count as i64;
+        var pi: i64 = 0;
+        while pi < pn {
+            let p: ast.AstNode = fnNode.params[pi];
+            let _ = fnScope.define(p.text, p.typeName, true);
+            pi = pi + 1;
+        }
         let n = fnNode.children.count as i64;
         var i: i64 = 0;
         while i < n {
             let st: ast.AstNode = fnNode.children[i];
-            let k = st.kind as i32;
-            let cn = st.children.count as i64;
-            var j: i64 = 0;
-            while j < cn {
-                let ch: ast.AstNode = st.children[j];
-                self._check_expr(file, ch, fnScope);
-                j = j + 1;
-            }
-            if k == (ast.NodeKind.varDecl as i32) {
-                if !fnScope.define(st.text, "auto", true) {
-                    if let b = self.diags {
-                        b.error(file, st.line, st.col, "duplicate variable '${st.text}'");
-                    }
-                }
-            }
+            self._check_stmt(file, st, fnScope);
             i = i + 1;
         }
     }
@@ -74,11 +185,20 @@ class Checker* : NSObject {
         var i: i64 = 0;
         while i < n {
             let d: ast.AstNode = fileNode.children[i];
-            if (d.kind as i32) == (ast.NodeKind.fnDecl as i32) {
+            let dk = d.kind as i32;
+            if dk == (ast.NodeKind.fnDecl as i32) {
                 if !modScope.define(d.text, "fn", true) {
                     if let b = self.diags {
                         b.error(fileNode.text, d.line, d.col, "duplicate function '${d.text}'");
                     }
+                }
+            } else if dk == (ast.NodeKind.enumDecl as i32) {
+                let _ = modScope.define(d.text, "enum", true);
+            } else if dk == (ast.NodeKind.classDecl as i32) {
+                let _ = modScope.define(d.text, "class", true);
+            } else if dk == (ast.NodeKind.importDecl as i32) {
+                if d.typeName != "" {
+                    let _ = modScope.define(d.typeName, "module", true);
                 }
             }
             i = i + 1;
@@ -86,8 +206,19 @@ class Checker* : NSObject {
         var j: i64 = 0;
         while j < n {
             let d: ast.AstNode = fileNode.children[j];
-            if (d.kind as i32) == (ast.NodeKind.fnDecl as i32) {
-                self._check_fn(fileNode.text, d, modScope);
+            let dk = d.kind as i32;
+            if dk == (ast.NodeKind.fnDecl as i32) {
+                self._check_fn(fileNode.text, d, modScope, "");
+            } else if dk == (ast.NodeKind.classDecl as i32) {
+                let mn = d.children.count as i64;
+                var mi: i64 = 0;
+                while mi < mn {
+                    let mem: ast.AstNode = d.children[mi];
+                    if (mem.kind as i32) == (ast.NodeKind.fnDecl as i32) {
+                        self._check_fn(fileNode.text, mem, modScope, d.text);
+                    }
+                    mi = mi + 1;
+                }
             }
             j = j + 1;
         }

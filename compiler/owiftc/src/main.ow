@@ -1,10 +1,12 @@
 // owiftc.main — Self-hosted Owift compiler CLI entrypoint (Phase 6)
+import owiftc.ast as ast
 import owiftc.diagnostic as diag
 import owiftc.parser as parser
 import owiftc.checker as checker
 import owiftc.codegen as cg
 import owiftc.compiler as cc
 import std.fs as fs
+import std.path as path
 import std.process as proc
 
 fn _usage() -> void {
@@ -17,21 +19,92 @@ fn _usage() -> void {
     print("  owiftc run   <file.ow>");
 }
 
-fn _compile_file(filePath: String, outBin: String) -> bool {
+fn _effective_macos_min() -> String {
+    if let v = fs.env("OWIFT_MACOS_MIN") {
+        if !v.isEmpty() {
+            return v;
+        }
+    }
+    let arclite = "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/arc/libarclite_macosx.a";
+    if fs.exists(arclite) {
+        return "10.9";
+    }
+    return "10.11";
+}
+
+class BuildState : NSObject {
+    var visited: Set<String> = Set<String>();
+    var units: [cg.GeneratedUnit] = [];
+}
+
+fn _collect_units(filePath: String, modKey: String, state: BuildState) -> bool {
+    let already = state.visited.contains(filePath);
+    if already {
+        return true;
+    }
+    state.visited.insert(filePath);
     guard let src = fs.readText(filePath) else {
         print("error: cannot read ${filePath}");
         return false;
     }
     let bag = diag.new_bag();
-    let fileNode = parser.parse(filePath, src, bag);
+    let fileNode = parser.parse(modKey, src, bag);
     let chk = checker.new_checker(bag);
     chk.check_file(fileNode);
     if bag.hasErrors() {
         print(bag.render());
         return false;
     }
+    let baseDir = path.dir(filePath);
+    let n = fileNode.children.count as i64;
+    var i: i64 = 0;
+    while i < n {
+        let d: ast.AstNode = fileNode.children[i];
+        if (d.kind as i32) == (ast.NodeKind.importDecl as i32) {
+            let rel = d.text.replace(".", "/") + ".ow";
+            var depPath = path.join(baseDir, rel);
+            var depModKey = rel;
+            if !fs.exists(depPath) && d.text.startsWith("owiftc.") {
+                let localName = d.text.substringFrom(7) + ".ow";
+                let cand = path.join(baseDir, localName);
+                if fs.exists(cand) {
+                    depPath = cand;
+                    depModKey = d.text;
+                }
+            }
+            if !fs.exists(depPath) && d.text.startsWith("std.") {
+                let stdName = d.text.substringFrom(4) + ".ow";
+                var root = ".";
+                if let h = fs.env("OWIFT_HOME") {
+                    if !h.isEmpty() {
+                        root = h;
+                    }
+                }
+                let cand = path.join(root, "libs/core/std/src/" + stdName);
+                if fs.exists(cand) {
+                    depPath = cand;
+                    depModKey = d.text;
+                }
+            }
+            if fs.exists(depPath) {
+                if !_collect_units(depPath, depModKey, state) {
+                    return false;
+                }
+            }
+        }
+        i = i + 1;
+    }
     let unit = cg.generate_module(fileNode);
-    let (ok, errMsg) = cc.compile_unit(unit, ".owiftc-build", outBin, "10.9");
+    state.units.append(unit);
+    return true;
+}
+
+fn _compile_file(filePath: String, outBin: String) -> bool {
+    let state = BuildState();
+    if !_collect_units(filePath, filePath, state) {
+        return false;
+    }
+    let (ok, errMsg) = cc.compile_units(state.units, ".owiftc-build", outBin, _effective_macos_min());
     if !ok {
         print("error: clang failed:\n${errMsg}");
         return false;

@@ -15,3 +15,60 @@ fn test_codegen_header_and_source() -> void {
     assert(unit.source.contains("_ow_hello_answer()"));
     assert(unit.source.contains("printf(\"%s\\n\""));
 }
+
+fn test_codegen_params_if_while_and_precedence() -> void {
+    let src = "fn fib(n: i64) -> i64 {\n    if n <= 1 {\n        return n;\n    }\n    var a: i64 = 0;\n    var b: i64 = 1;\n    var i: i64 = 2;\n    while i <= n {\n        let next: i64 = a + b;\n        a = b;\n        b = next;\n        i = i + 1;\n    }\n    return b;\n}\nfn main() -> void {\n    let x: i64 = 1 + 2 * 3;\n    let y: i64 = fib(10);\n    print(x);\n    print(y);\n}\n";
+    let bag = diag.new_bag();
+    let f = parser.parse("src/fib.ow", src, bag);
+    assert(!bag.hasErrors());
+    let unit = cg.generate_module(f);
+    assert(unit.header.contains("int64_t _ow_fib_fib(int64_t n);"));
+    assert(unit.source.contains("if ((n <= 1))"));
+    assert(unit.source.contains("while ((i <= n))"));
+    assert(unit.source.contains("a = b;"));
+    assert(unit.source.contains("(1 + (2 * 3))"));
+}
+
+fn test_codegen_enum_switch_class_and_array() -> void {
+    let src = "enum Color {\n    case red;\n    case green;\n    case blue;\n}\nclass Counter {\n    var value: i64 = 10;\n    fn add(n: i64) -> i64 {\n        self.value = self.value + n;\n        return self.value;\n    }\n}\nfn label(c: Color) -> i64 {\n    switch c {\n        case Color.red: {\n            return 1;\n        }\n        case Color.green: {\n            return 2;\n        }\n        default: {\n            return 3;\n        }\n    }\n}\nfn main() -> void {\n    let c: Counter = Counter();\n    let v: i64 = c.add(5);\n    let arr: [i64] = [1, 2];\n    arr.append(3);\n    print(v);\n    print(arr.count);\n    print(arr[2]);\n    print(label(Color.green));\n}\n";
+    let bag = diag.new_bag();
+    let f = parser.parse("src/stage2.ow", src, bag);
+    assert(!bag.hasErrors());
+    let unit = cg.generate_module(f);
+    assert(unit.header.contains("typedef enum {"));
+    assert(unit.header.contains("} _ow_stage2_Color;"));
+    assert(unit.header.contains("@interface _ow_stage2_Counter : NSObject"));
+    assert(unit.source.contains("switch (c)"));
+    assert(unit.source.contains("[[_ow_stage2_Counter alloc] init]"));
+    assert(unit.source.contains("addObject:@(3)"));
+    assert(unit.source.contains("count])"));
+    assert(unit.source.contains("longLongValue]"));
+}
+
+fn test_codegen_dict_set_optionals_and_interp() -> void {
+    let interp = "$" + "{name}";
+    let src = "fn check_opt(x: String?) -> i64 {\n    guard let v = x else {\n        return 0;\n    }\n    if let w = x {\n        print(w);\n    }\n    return 1;\n}\nfn main() -> void {\n    let d: Dict<String, i64> = Dict<String, i64>();\n    d[\"a\"] = 42;\n    let s: Set<String> = Set<String>();\n    s.insert(\"ok\");\n    let name: String = \"owift\";\n    let msg: String = \"hi \" + \"${interp}\";\n    print(msg);\n    if s.contains(\"ok\") && d.hasKey(\"a\") {\n        print(check_opt(name));\n    }\n}\n";
+    let bag = diag.new_bag();
+    let f = parser.parse("src/stage2_full.ow", src, bag);
+    assert(!bag.hasErrors());
+    let unit = cg.generate_module(f);
+    assert(unit.source.contains("[[NSMutableDictionary alloc] init]"));
+    assert(unit.source.contains("setObject:@(42) forKey:@\"a\""));
+    assert(unit.source.contains("[[NSMutableSet alloc] init]"));
+    assert(unit.source.contains("addObject:@\"ok\""));
+    assert(unit.source.contains("containsObject:@\"ok\""));
+    assert(unit.source.contains("objectForKey:@\"a\"] != nil"));
+    assert(unit.source.contains("if (v == nil)"));
+    assert(unit.source.contains("if (w != nil)"));
+}
+
+fn test_codegen_for_in_and_import() -> void {
+    let src = "import math_util as m;\nfn main() -> void {\n    let xs: [i64] = [1, 2, 3];\n    var total: i64 = 0;\n    for x in xs {\n        total = total + x;\n    }\n    print(m.double_val(total));\n}\n";
+    let bag = diag.new_bag();
+    let f = parser.parse("src/use_mod.ow", src, bag);
+    assert(!bag.hasErrors());
+    let unit = cg.generate_module(f);
+    assert(unit.source.contains("#import \"math_util.h\""));
+    assert(unit.source.contains("for (id _ow_it_x in xs)"));
+    assert(unit.source.contains("_ow_math_util_double_val(total)"));
+}

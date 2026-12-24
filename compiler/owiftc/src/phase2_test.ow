@@ -22,8 +22,11 @@ fn test_parse_owift_source() -> void {
     let bag = diag.new_bag();
     let fileNode = parser.parse("sample.ow", src, bag);
     assert(!bag.hasErrors());
-    assertEq(fileNode.children.count as i64, 1);
-    let fnNode: ast.AstNode = fileNode.children[0];
+    assertEq(fileNode.children.count as i64, 2);
+    let impNode: ast.AstNode = fileNode.children[0];
+    assertEq(impNode.kind as i32, ast.NodeKind.importDecl as i32);
+    assertEq(impNode.text, "std.path");
+    let fnNode: ast.AstNode = fileNode.children[1];
     assertEq(fnNode.kind as i32, ast.NodeKind.fnDecl as i32);
     assertEq(fnNode.text, "add");
     assertEq(fnNode.children.count as i64, 2);

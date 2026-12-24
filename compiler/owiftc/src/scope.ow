@@ -52,5 +52,7 @@ fn derive_module_name*(path: String) -> String {
     p = p.replace("/", "_");
     p = p.replace("-", "_");
     p = p.replace(".", "_");
+    p = p.replace("@", "_");
+    p = p.replace(" ", "_");
     return p;
 }

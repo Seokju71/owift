@@ -1,4 +1,4 @@
-// owiftc.ast — Self-hosted Owift AST node definitions (Phase 1)
+// owiftc.ast — Self-hosted Owift AST node definitions
 
 enum NodeKind* : i32 {
     case file = 0;
@@ -6,19 +6,43 @@ enum NodeKind* : i32 {
     case varDecl = 2;
     case returnStmt = 3;
     case exprStmt = 4;
+    case assign = 5;
+    case ifStmt = 6;
+    case whileStmt = 7;
+    case block = 8;
+    case param = 9;
     case intLit = 10;
     case floatLit = 11;
     case stringLit = 12;
     case ident = 13;
     case binary = 14;
     case call = 15;
+    case unary = 16;
+    case enumDecl = 17;
+    case enumCase = 18;
+    case classDecl = 19;
+    case switchStmt = 20;
+    case switchCase = 21;
+    case arrayLit = 22;
+    case indexExpr = 23;
+    case memberExpr = 24;
+    case ifLetStmt = 25;
+    case guardLetStmt = 26;
+    case dictLit = 27;
+    case ctorCall = 28;
+    case forInStmt = 29;
+    case importDecl = 30;
+    case castExpr = 31;
 }
 
 class AstNode* : NSObject {
     var kind*: NodeKind = NodeKind.ident;
     var text*: String = "";
+    var typeName*: String = "";
+    var isLet*: bool = true;
     var line*: i64 = 1;
     var col*: i64 = 1;
+    var params*: [AstNode] = [];
     var children*: [AstNode] = [];
 }
 
@@ -26,8 +50,11 @@ fn make_node*(kind: NodeKind, text: String, line: i64, col: i64) -> AstNode {
     let n = AstNode();
     n.kind = kind;
     n.text = text;
+    n.typeName = "";
+    n.isLet = true;
     n.line = line;
     n.col = col;
+    n.params = [];
     n.children = [];
     return n;
 }
