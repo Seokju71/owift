@@ -106,11 +106,16 @@ class Parser* : NSObject {
     fn _parse_primary() -> ast.AstNode {
         let t = self._cur();
         let k = t.kind as i32;
-        if k == (tok.TokenKind.minus as i32) || k == (tok.TokenKind.bang as i32) {
+        if k == (tok.TokenKind.minus as i32) || k == (tok.TokenKind.bang as i32) || (k == (tok.TokenKind.atKeyword as i32) && t.literal == "&") {
             let op = self._advance();
             let u = ast.make_node(ast.NodeKind.unary, op.literal, op.line, op.col);
             u.children.append(self._parse_primary());
             return u;
+        }
+        if k == (tok.TokenKind.dot as i32) {
+            let _ = self._advance();
+            let mem = self._expect(tok.TokenKind.ident, "enum case");
+            return ast.make_node(ast.NodeKind.ident, "." + mem.literal, t.line, t.col);
         }
         if k == (tok.TokenKind.intLit as i32) {
             let _ = self._advance();
@@ -118,6 +123,9 @@ class Parser* : NSObject {
         }
         if k == (tok.TokenKind.floatLit as i32) {
             let _ = self._advance();
+            if (self._cur().kind as i32) == (tok.TokenKind.ident as i32) && (self._cur().literal == "f32" || self._cur().literal == "f64") {
+                let _ = self._advance();
+            }
             return ast.make_node(ast.NodeKind.floatLit, t.literal, t.line, t.col);
         }
         if k == (tok.TokenKind.stringLit as i32) {
@@ -292,6 +300,18 @@ class Parser* : NSObject {
                 castNode.typeName = targetType;
                 castNode.children.append(left);
                 left = castNode;
+            } else if (self._cur().kind as i32) == (tok.TokenKind.ident as i32) && (self._cur().literal == "bitand" || self._cur().literal == "bitor" || self._cur().literal == "xor" || self._cur().literal == "shl" || self._cur().literal == "shr") {
+                let op = self._advance();
+                let right = self._parse_primary();
+                var cop = "&";
+                if op.literal == "bitor" { cop = "|"; }
+                else if op.literal == "xor" { cop = "^"; }
+                else if op.literal == "shl" { cop = "<<"; }
+                else if op.literal == "shr" { cop = ">>"; }
+                let bin = ast.make_node(ast.NodeKind.binary, cop, op.line, op.col);
+                bin.children.append(left);
+                bin.children.append(right);
+                left = bin;
             } else {
                 let prec = self._precedence(self._cur().kind as i32);
                 if prec < minPrec {
@@ -380,6 +400,10 @@ class Parser* : NSObject {
     fn _parse_stmt() -> ast.AstNode {
         let t = self._cur();
         let k = t.kind as i32;
+        if k == (tok.TokenKind.rawBlock as i32) {
+            let rt = self._advance();
+            return ast.make_node(ast.NodeKind.rawBlock, rt.literal, rt.line, rt.col);
+        }
         if k == (tok.TokenKind.kwLet as i32) || k == (tok.TokenKind.kwVar as i32) {
             let _ = self._advance();
             if (self._cur().kind as i32) == (tok.TokenKind.lparen as i32) {
@@ -631,7 +655,7 @@ class Parser* : NSObject {
                 root.children.append(self._parse_fn_decl());
             } else if k == (tok.TokenKind.kwEnum as i32) {
                 root.children.append(self._parse_enum_decl());
-            } else if k == (tok.TokenKind.kwClass as i32) {
+            } else if k == (tok.TokenKind.kwClass as i32) || k == (tok.TokenKind.kwObject as i32) {
                 root.children.append(self._parse_class_decl());
             } else if k == (tok.TokenKind.kwImport as i32) {
                 let it = self._advance();
@@ -641,7 +665,7 @@ class Parser* : NSObject {
                 while (self._cur().kind as i32) != (tok.TokenKind.eof as i32) {
                     let cur = self._cur();
                     let ck = cur.kind as i32;
-                    if ck == (tok.TokenKind.semicolon as i32) || ck == (tok.TokenKind.kwFn as i32) || ck == (tok.TokenKind.kwEnum as i32) || ck == (tok.TokenKind.kwClass as i32) || ck == (tok.TokenKind.kwImport as i32) || ck == (tok.TokenKind.atKeyword as i32) {
+                    if ck == (tok.TokenKind.semicolon as i32) || ck == (tok.TokenKind.kwFn as i32) || ck == (tok.TokenKind.kwEnum as i32) || ck == (tok.TokenKind.kwClass as i32) || ck == (tok.TokenKind.kwImport as i32) || ck == (tok.TokenKind.atKeyword as i32) || ck == (tok.TokenKind.rawBlock as i32) {
                         if ck == (tok.TokenKind.semicolon as i32) {
                             let _ = self._advance();
                         }

@@ -4,7 +4,7 @@ import std.fs as fs
 import std.path as path
 import std.process as proc
 
-fn compile_units*(units: [cg.GeneratedUnit], buildDir: String, outBin: String, macosMin: String) -> (bool, String) {
+fn compile_units_ex*(units: [cg.GeneratedUnit], buildDir: String, outBin: String, macosMin: String, frameworks: [String], extraArgs: [String]) -> (bool, String) {
     let _ = fs.mkdir(buildDir);
     var argv: [String] = [
         "-fobjc-arc",
@@ -15,6 +15,25 @@ fn compile_units*(units: [cg.GeneratedUnit], buildDir: String, outBin: String, m
         "-I",
         buildDir
     ];
+    let fnCount = frameworks.count as i64;
+    var fi: i64 = 0;
+    while fi < fnCount {
+        let fw = frameworks[fi];
+        if fw != "" && fw != "Foundation" {
+            argv.append("-framework");
+            argv.append(fw);
+        }
+        fi = fi + 1;
+    }
+    let eaCount = extraArgs.count as i64;
+    var ei: i64 = 0;
+    while ei < eaCount {
+        let ea = extraArgs[ei];
+        if ea != "" {
+            argv.append(ea);
+        }
+        ei = ei + 1;
+    }
     let n = units.count as i64;
     var i: i64 = 0;
     while i < n {
@@ -39,6 +58,12 @@ fn compile_units*(units: [cg.GeneratedUnit], buildDir: String, outBin: String, m
         return (false, res.stderr);
     }
     return (true, "");
+}
+
+fn compile_units*(units: [cg.GeneratedUnit], buildDir: String, outBin: String, macosMin: String) -> (bool, String) {
+    let emptyFws: [String] = [];
+    let emptyArgs: [String] = [];
+    return compile_units_ex(units, buildDir, outBin, macosMin, emptyFws, emptyArgs);
 }
 
 fn compile_unit*(unit: cg.GeneratedUnit, buildDir: String, outBin: String, macosMin: String) -> (bool, String) {

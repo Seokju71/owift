@@ -1,5 +1,6 @@
 // owiftc.main — Self-hosted Owift compiler CLI entrypoint (Phase 6)
 import owiftc.ast as ast
+import owiftc.config as cfg
 import owiftc.diagnostic as diag
 import owiftc.parser as parser
 import owiftc.checker as checker
@@ -15,8 +16,17 @@ fn _usage() -> void {
     print("  owiftc version");
     print("  owiftc check <file.ow>");
     print("  owiftc emit  <file.ow> <out_dir>");
-    print("  owiftc build <file.ow> [output]");
+    print("  owiftc build <file.ow | project_dir> [output]");
     print("  owiftc run   <file.ow>");
+}
+
+fn _owift_home() -> String {
+    if let h = fs.env("OWIFT_HOME") {
+        if !h.isEmpty() {
+            return h;
+        }
+    }
+    return ".";
 }
 
 fn _effective_macos_min() -> String {
@@ -35,6 +45,88 @@ fn _effective_macos_min() -> String {
 class BuildState : NSObject {
     var visited: Set<String> = Set<String>();
     var units: [cg.GeneratedUnit] = [];
+    var fwSeen: Set<String> = Set<String>();
+    var frameworks: [String] = [];
+    var argSeen: Set<String> = Set<String>();
+    var extraArgs: [String] = [];
+}
+
+fn _add_framework(state: BuildState, fw: String) -> void {
+    if fw.isEmpty() {
+        return;
+    }
+    let already = state.fwSeen.contains(fw);
+    if !already {
+        state.fwSeen.insert(fw);
+        state.frameworks.append(fw);
+    }
+}
+
+fn _add_extra_arg(state: BuildState, arg: String) -> void {
+    if arg.isEmpty() {
+        return;
+    }
+    let already = state.argSeen.contains(arg);
+    if !already {
+        state.argSeen.insert(arg);
+        state.extraArgs.append(arg);
+    }
+}
+
+fn _merge_cfg_flags(c: cfg.Config, baseDir: String, state: BuildState) -> void {
+    let fwn = c.frameworks.count as i64;
+    var fi: i64 = 0;
+    while fi < fwn {
+        let fw: String = c.frameworks[fi];
+        _add_framework(state, fw);
+        fi = fi + 1;
+    }
+    let incn = c.includeDirs.count as i64;
+    var ii: i64 = 0;
+    while ii < incn {
+        let inc: String = c.includeDirs[ii];
+        let fullInc = path.join(baseDir, inc);
+        state.extraArgs.append("-I");
+        state.extraArgs.append(fullInc);
+        ii = ii + 1;
+    }
+    let sn = c.cSources.count as i64;
+    var si: i64 = 0;
+    while si < sn {
+        let src: String = c.cSources[si];
+        let fullSrc = path.join(baseDir, src);
+        _add_extra_arg(state, fullSrc);
+        si = si + 1;
+    }
+    let ln = c.cLibs.count as i64;
+    var li: i64 = 0;
+    while li < ln {
+        let lib: String = c.cLibs[li];
+        _add_extra_arg(state, "-l" + lib);
+        li = li + 1;
+    }
+    let fln = c.cFlags.count as i64;
+    var fli: i64 = 0;
+    while fli < fln {
+        let fl: String = c.cFlags[fli];
+        _add_extra_arg(state, fl);
+        fli = fli + 1;
+    }
+}
+
+fn _resolve_dep_dir(projectDir: String, spec: String) -> String {
+    let home = _owift_home();
+    if spec.startsWith("core/") || spec.startsWith("vendor/") || spec.startsWith("user/") {
+        let cand = path.join(home, "libs/" + spec);
+        if fs.exists(cand) {
+            return cand;
+        }
+    }
+    let rel = path.join(projectDir, spec);
+    if fs.exists(rel) {
+        return rel;
+    }
+    return spec;
 }
 
 fn _collect_units(filePath: String, modKey: String, state: BuildState) -> bool {
@@ -74,13 +166,7 @@ fn _collect_units(filePath: String, modKey: String, state: BuildState) -> bool {
             }
             if !fs.exists(depPath) && d.text.startsWith("std.") {
                 let stdName = d.text.substringFrom(4) + ".ow";
-                var root = ".";
-                if let h = fs.env("OWIFT_HOME") {
-                    if !h.isEmpty() {
-                        root = h;
-                    }
-                }
-                let cand = path.join(root, "libs/core/std/src/" + stdName);
+                let cand = path.join(_owift_home(), "libs/core/std/src/" + stdName);
                 if fs.exists(cand) {
                     depPath = cand;
                     depModKey = d.text;
@@ -104,12 +190,72 @@ fn _compile_file(filePath: String, outBin: String) -> bool {
     if !_collect_units(filePath, filePath, state) {
         return false;
     }
-    let (ok, errMsg) = cc.compile_units(state.units, ".owiftc-build", outBin, _effective_macos_min());
+    let (ok, errMsg) = cc.compile_units_ex(state.units, ".owiftc-build", outBin, _effective_macos_min(), state.frameworks, state.extraArgs);
     if !ok {
         print("error: clang failed:\n${errMsg}");
         return false;
     }
     return true;
+}
+
+fn _compile_project(projectDir: String, outOverride: String) -> (bool, String) {
+    let tomlPath = path.join(projectDir, "owift.toml");
+    guard let raw = fs.readText(tomlPath) else {
+        print("error: cannot read ${tomlPath}");
+        return (false, "");
+    }
+    let projCfg = cfg.parse_config(raw);
+    let state = BuildState();
+    _merge_cfg_flags(projCfg, projectDir, state);
+
+    let depKeys = projCfg.dependencies.keys();
+    let dn = depKeys.count as i64;
+    var di: i64 = 0;
+    while di < dn {
+        let dk: String = depKeys[di];
+        let dspec: String = projCfg.dependencies[dk] ?? "";
+        let depDir = _resolve_dep_dir(projectDir, dspec);
+        let depToml = path.join(depDir, "owift.toml");
+        if let dRaw = fs.readText(depToml) {
+            let dCfg = cfg.parse_config(dRaw);
+            _merge_cfg_flags(dCfg, depDir, state);
+        }
+        di = di + 1;
+    }
+
+    let entryPath = path.join(projectDir, projCfg.entry);
+    if !_collect_units(entryPath, entryPath, state) {
+        return (false, "");
+    }
+
+    var outBin = outOverride;
+    if outBin.isEmpty() {
+        let distDir = path.join(projectDir, "dist");
+        let _ = fs.mkdir(distDir);
+        var binName = projCfg.name;
+        if binName.isEmpty() {
+            binName = "a.out";
+        }
+        outBin = path.join(distDir, binName);
+    }
+
+    var minVer = projCfg.macosMin;
+    if let envMin = fs.env("OWIFT_MACOS_MIN") {
+        if !envMin.isEmpty() {
+            minVer = envMin;
+        }
+    }
+    let arclite = "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/arc/libarclite_macosx.a";
+    if minVer == "10.9" && !fs.exists(arclite) {
+        minVer = "10.11";
+    }
+
+    let (ok, errMsg) = cc.compile_units_ex(state.units, ".owiftc-build", outBin, minVer, state.frameworks, state.extraArgs);
+    if !ok {
+        print("error: clang failed:\n${errMsg}");
+        return (false, "");
+    }
+    return (true, outBin);
 }
 
 fn main() -> void {
@@ -169,9 +315,26 @@ fn main() -> void {
     }
     if cmd == "build" && argc >= 3 {
         let fp = argv[2];
-        var outBin: String = "a.out";
+        var outBin: String = "";
         if argc >= 4 {
             outBin = argv[3];
+        }
+        if fs.isDir(fp) {
+            let (ok, builtPath) = _compile_project(fp, outBin);
+            if ok {
+                print("Built: ${builtPath}");
+            }
+            return;
+        }
+        if fp.endsWith("owift.toml") {
+            let (ok, builtPath) = _compile_project(path.dir(fp), outBin);
+            if ok {
+                print("Built: ${builtPath}");
+            }
+            return;
+        }
+        if outBin.isEmpty() {
+            outBin = "a.out";
         }
         if _compile_file(fp, outBin) {
             print("Built: ${outBin}");

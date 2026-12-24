@@ -23,6 +23,7 @@ doc/
 │   ├── IMPROVEMENTS.md
 │   ├── LanguageCompletenessPlan.md
 │   ├── SelfHostingPlan.md
+│   ├── OwiftcParityRoadmap.md
 │   └── FrameworkWrapperPlan.md
 ├── improvements/                      # 4. 개선사항 아이디어 & 실전 검증 노트
 │   ├── Owift-Improvement-Ideas.md
@@ -61,6 +62,7 @@ doc/
 - [x] [IMPROVEMENTS.md](roadmap/IMPROVEMENTS.md) — 통합 개선 로드맵 *(P0~P5 완료)*
 - [x] [LanguageCompletenessPlan.md](roadmap/LanguageCompletenessPlan.md) — 언어 완성도 개선 계획 *(Phase 1~6(P5) 완료)*
 - [x] [SelfHostingPlan.md](roadmap/SelfHostingPlan.md) — Go → Owift 셀프 호스팅 컴파일러 계획 *(**Stage 0 → 1 → 2 → 3 완전 자기 컴파일 달성!** — 상세 절차는 `manual/SELF_HOSTING_GUIDE.md` 참조)*
+- [ ] [OwiftcParityRoadmap.md](roadmap/OwiftcParityRoadmap.md) — `owiftc` 완성도 확장 로드맵 *(1단계 `owift.toml`/의존성, 2단계 핵심 언어 동등화, 3단계 도구 포팅)*
 
 ### 4. 개선사항 & 설계 노트 (`improvements/`)
 - [x] [Owift-Improvement-Ideas.md](improvements/Owift-Improvement-Ideas.md) — Topaz/Dmin/Pawift 참고 개선 아이디어 *(전체 구현 완료)*

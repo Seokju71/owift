@@ -7,6 +7,10 @@ class Config* : NSObject {
     var arch*: String = "x86_64";
     var frameworks*: [String] = [];
     var dependencies*: Dict<String, String> = Dict<String, String>{};
+    var includeDirs*: [String] = [];
+    var cSources*: [String] = [];
+    var cLibs*: [String] = [];
+    var cFlags*: [String] = [];
     var bundleName*: String = "";
 }
 
@@ -44,6 +48,10 @@ fn parse_config*(text: String) -> Config {
     let cfg = Config();
     cfg.frameworks = [];
     cfg.dependencies = Dict<String, String>{};
+    cfg.includeDirs = [];
+    cfg.cSources = [];
+    cfg.cLibs = [];
+    cfg.cFlags = [];
     var section: String = "";
     let lines = text.split("\n");
     for rawLine in lines {
@@ -83,6 +91,16 @@ fn parse_config*(text: String) -> Config {
             }
         } else if section == "dependencies" {
             cfg.dependencies[key] = _strip_quotes(val);
+        } else if section == "c_libs" {
+            if key == "include_dirs" {
+                cfg.includeDirs = _parse_string_array(val);
+            } else if key == "sources" {
+                cfg.cSources = _parse_string_array(val);
+            } else if key == "libs" {
+                cfg.cLibs = _parse_string_array(val);
+            } else if key == "flags" {
+                cfg.cFlags = _parse_string_array(val);
+            }
         } else if section == "bundle" {
             if key == "name" {
                 cfg.bundleName = _strip_quotes(val);

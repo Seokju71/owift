@@ -157,10 +157,23 @@ class Lexer* : NSObject {
             return tok.make_token(tok.TokenKind.atKeyword, lit, startLine, startCol);
         }
 
-        // Numbers (int / float with optional underscores)
+        // Numbers (hex / int / float with optional underscores)
         if _is_digit(c) {
             let start = self.pos;
             var isFloat: bool = false;
+            if c == 48 && (self._peekAt(1) == 120 || self._peekAt(1) == 88) {
+                let _ = self._advance();
+                let _ = self._advance();
+                while self.pos < self.len {
+                    let hc = self._peek();
+                    if _is_digit(hc) || (hc >= 97 && hc <= 102) || (hc >= 65 && hc <= 70) || hc == 95 {
+                        let _ = self._advance();
+                    } else {
+                        break;
+                    }
+                }
+                return tok.make_token(tok.TokenKind.intLit, self.src.slice(start, self.pos - start), startLine, startCol);
+            }
             while _is_digit(self._peek()) || self._peek() == 95 {
                 let _ = self._advance();
             }
@@ -258,6 +271,9 @@ class Lexer* : NSObject {
         if c == 38 && next == 38 {
             let _ = self._advance();
             return tok.make_token(tok.TokenKind.andAnd, "&&", startLine, startCol);
+        }
+        if c == 38 {
+            return tok.make_token(tok.TokenKind.atKeyword, "&", startLine, startCol);
         }
         if c == 124 && next == 124 {
             let _ = self._advance();

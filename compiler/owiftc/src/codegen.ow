@@ -93,7 +93,7 @@ fn _is_str_expr(ctx: CodegenCtx, node: ast.AstNode) -> bool {
     }
     if k == (ast.NodeKind.call as i32) {
         let fnm = node.text;
-        if fnm == "join" || fnm == "slice" || fnm == "substringFrom" || fnm == "replace" || fnm == "trim" || fnm == "toString" || fnm == "readText" || fnm == "dir" || fnm == "base" || fnm == "ext" || fnm == "stem" || fnm == "clean" || fnm == "derive_module_name" || fnm == "render" || fnm == "_emit_expr" || fnm == "_box_expr" || fnm == "_c_type" || fnm == "_fn_sig" || fnm == "_objc_method_sig" {
+        if fnm == "join" || fnm == "slice" || fnm == "substringFrom" || fnm == "replace" || fnm == "trim" || fnm == "toString" || fnm == "readText" || fnm == "dir" || fnm == "base" || fnm == "ext" || fnm == "stem" || fnm == "clean" || fnm == "derive_module_name" || fnm == "render" || fnm == "_emit_expr" || fnm == "_box_expr" || fnm == "_c_type" || fnm == "_fn_sig" || fnm == "_objc_method_sig" || fnm == "_strip_quotes" {
             return true;
         }
     }
@@ -332,8 +332,11 @@ fn _emit_expr(ctx: CodegenCtx, node: ast.AstNode) -> String {
             if ft.startsWith("[") && ft != "[i64]" && ft != "[i32]" && ft != "[f64]" && ft != "[f32]" && ft != "[bool]" {
                 return "${_emit_expr(ctx, obj)}[(NSUInteger)(${_emit_expr(ctx, idx)})]";
             }
-            if obj.text == "children" || obj.text == "params" || obj.text == "tokens" || obj.text == "items" || obj.text == "units" {
+            if obj.text == "children" || obj.text == "params" || obj.text == "tokens" || obj.text == "items" || obj.text == "units" || obj.text == "frameworks" || obj.text == "includeDirs" || obj.text == "cSources" || obj.text == "cLibs" || obj.text == "cFlags" {
                 return "${_emit_expr(ctx, obj)}[(NSUInteger)(${_emit_expr(ctx, idx)})]";
+            }
+            if obj.text == "dependencies" || obj.text == "symbols" || obj.text == "imports" || obj.text == "fieldTypes" {
+                return "[${_emit_expr(ctx, obj)} objectForKey:${_box_expr(ctx, idx)}]";
             }
         }
         return "[${_emit_expr(ctx, obj)}[(NSUInteger)(${_emit_expr(ctx, idx)})] longLongValue]";
@@ -438,6 +441,15 @@ fn _emit_expr(ctx: CodegenCtx, node: ast.AstNode) -> String {
             if mName == "replace" && n >= 3 {
                 return "_ow_str_replace(${_emit_expr(ctx, recv)}, ${_emit_expr(ctx, node.children[1])}, ${_emit_expr(ctx, node.children[2])})";
             }
+            if mName == "keys" && n == 1 {
+                return "[[${_emit_expr(ctx, recv)} allKeys] mutableCopy]";
+            }
+            if mName == "values" && n == 1 {
+                return "[[${_emit_expr(ctx, recv)} allValues] mutableCopy]";
+            }
+            if mName == "split" && n >= 2 {
+                return "_ow_str_split(${_emit_expr(ctx, recv)}, ${_emit_expr(ctx, node.children[1])})";
+            }
             if mName == "startsWith" && n >= 2 {
                 return "[${_emit_expr(ctx, recv)} hasPrefix:${_emit_expr(ctx, node.children[1])}]";
             }
@@ -529,6 +541,10 @@ fn _emit_expr(ctx: CodegenCtx, node: ast.AstNode) -> String {
 
 fn _emit_stmt(m: sb.StringBuilder, ctx: CodegenCtx, st: ast.AstNode, pad: String, isMain: bool) -> void {
     let sk = st.kind as i32;
+    if sk == (ast.NodeKind.rawBlock as i32) {
+        m.appendLine("${pad}${st.text}");
+        return;
+    }
     if sk == (ast.NodeKind.block as i32) {
         let bn = st.children.count as i64;
         var bi: i64 = 0;
@@ -661,11 +677,11 @@ fn _emit_stmt(m: sb.StringBuilder, ctx: CodegenCtx, st: ast.AstNode, pad: String
                     ctx.dictVars.insert(st.text);
                     ctx.objVars.insert(st.text);
                 }
-                if rhs.text == "args" {
+                if rhs.text == "args" || rhs.text == "split" || rhs.text == "keys" || rhs.text == "values" {
                     ctx.objArrVars.insert(st.text);
                     ctx.objVars.insert(st.text);
                 }
-                if rhs.text == "make_token" || rhs.text == "make_node" || rhs.text == "next_token" || rhs.text == "new_bag" || rhs.text == "new_scope" || rhs.text == "new_lexer" || rhs.text == "new_checker" || rhs.text == "builder" || rhs.text == "generate_module" || rhs.text == "args" || rhs.text.startsWith("_parse_") || rhs.text == "_advance" || rhs.text == "_expect" || rhs.text == "_cur" {
+                if rhs.text == "make_token" || rhs.text == "make_node" || rhs.text == "next_token" || rhs.text == "new_bag" || rhs.text == "new_scope" || rhs.text == "new_lexer" || rhs.text == "new_checker" || rhs.text == "builder" || rhs.text == "generate_module" || rhs.text == "parse_config" || rhs.text == "args" || rhs.text.startsWith("_parse_") || rhs.text == "_advance" || rhs.text == "_expect" || rhs.text == "_cur" {
                     ctx.objVars.insert(st.text);
                 }
             }
@@ -759,7 +775,13 @@ fn _emit_stmt(m: sb.StringBuilder, ctx: CodegenCtx, st: ast.AstNode, pad: String
         if (iterExpr.kind as i32) == (ast.NodeKind.ident as i32) {
             let inSet = ctx.setVars.contains(iterExpr.text);
             let inObjArr = ctx.objArrVars.contains(iterExpr.text);
-            if inSet || inObjArr { isObj = true; }
+            if inSet || inObjArr {
+                isObj = true;
+                if inObjArr {
+                    elemCType = "NSString *";
+                    ctx.strVars.insert(st.text);
+                }
+            }
         }
         if (iterExpr.kind as i32) == (ast.NodeKind.memberExpr as i32) {
             isObj = true;
@@ -966,6 +988,7 @@ fn generate_module*(fileNode: ast.AstNode) -> GeneratedUnit {
     m.appendLine("static inline NSString *_ow_str_sub_from(NSString *s, int64_t start) { if (s == nil || start <= 0) return s ?: @\"\"; if ((NSUInteger)start >= [s length]) return @\"\"; return [s substringFromIndex:(NSUInteger)start]; }");
     m.appendLine("static inline int64_t _ow_str_index_of(NSString *s, NSString *sub) { if (s == nil || sub == nil) return -1; NSRange r = [s rangeOfString:sub]; return r.location == NSNotFound ? -1 : (int64_t)r.location; }");
     m.appendLine("static inline NSString *_ow_str_replace(NSString *s, NSString *a, NSString *b) { return s ? [s stringByReplacingOccurrencesOfString:(a ?: @\"\") withString:(b ?: @\"\")] : @\"\"; }");
+    m.appendLine("static inline NSMutableArray *_ow_str_split(NSString *s, NSString *sep) { if (s == nil) return [NSMutableArray array]; return [[s componentsSeparatedByString:(sep ?: @\"\")] mutableCopy]; }");
     m.appendLine("");
 
     // Register extern "C" functions & emit prototypes
