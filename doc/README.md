@@ -12,7 +12,8 @@ doc/
 ├── README.md                          # 문서 분류 안내 & 구현/미구현 체크리스트 (현재 파일)
 ├── manual/                            # 1. 사용자 매뉴얼 & 라이브러리 API 레퍼런스
 │   ├── MANUAL.md
-│   └── CORE_LIBS.md
+│   ├── CORE_LIBS.md
+│   └── WRAPPING_GUIDE.md
 ├── spec/                              # 2. AI용 SPEC & 확정 명세서
 │   ├── owift-SPEC.md
 │   ├── Owift-Module-Alias-Spec.md
@@ -45,7 +46,8 @@ doc/
 
 ### 1. 사용자 매뉴얼 (`manual/`)
 - [x] [MANUAL.md](manual/MANUAL.md) — Owift v0.3.0 문법 매뉴얼, CLI, AI 코딩 체크리스트 *(구현 완료 반영)*
-- [x] [CORE_LIBS.md](manual/CORE_LIBS.md) — `libs/core/` 표준 라이브러리(`std.*`) 및 프레임워크 래퍼 8종 API 레퍼런스 *(구현 완료 반영)*
+- [x] [CORE_LIBS.md](manual/CORE_LIBS.md) — `libs/core/` 표준 라이브러리(`std.*`) 및 프레임워크 래퍼 API 레퍼런스 *(구현 완료 반영)*
+- [x] [WRAPPING_GUIDE.md](manual/WRAPPING_GUIDE.md) — 프레임워크 / C 라이브러리 래핑 완벽 가이드 (초보자용) *(신규 작성)*
 
 ### 2. AI용 SPEC & 확정 명세서 (`spec/`)
 - [x] [owift-SPEC.md](spec/owift-SPEC.md) — v0.3.0 통합 언어 명세서 & AI 참조 스펙 *(구현 검증 완료)*

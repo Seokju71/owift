@@ -32,7 +32,14 @@ import cocoa_ui.app as app
         [pi setMinValue:minVal];
         [pi setMaxValue:maxVal];
         [pi setDoubleValue:val];
-        [pi setStyle:NSProgressIndicatorBarStyle];
+        #if defined(__MAC_10_14) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_10_14
+        if (@available(macOS 10.14, *)) {
+            [pi setStyle:NSProgressIndicatorBarStyle];
+        } else
+        #endif
+        {
+            [pi setStyle:(NSProgressIndicatorStyle)0];
+        }
         if (parent != nil) [parent addSubview:pi];
         return pi;
     }

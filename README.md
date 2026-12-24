@@ -139,6 +139,7 @@ fn main() -> void {
 - **User Manuals (`doc/manual/`):**
   - [doc/manual/MANUAL.md](doc/manual/MANUAL.md) — Language syntax, built-in APIs, CLI usage, and AI coding guide
   - [doc/manual/CORE_LIBS.md](doc/manual/CORE_LIBS.md) — `libs/core/` standard library (`std.*`) and framework wrapper API reference (v0.3.0)
+  - [doc/manual/WRAPPING_GUIDE.md](doc/manual/WRAPPING_GUIDE.md) — Beginner-friendly guide to wrapping macOS frameworks and C libraries
 - **AI Specifications (`doc/spec/`):**
   - [doc/spec/owift-SPEC.md](doc/spec/owift-SPEC.md) — Complete, implementation-verified language specification
   - [doc/spec/Owift-Module-Alias-Spec.md](doc/spec/Owift-Module-Alias-Spec.md) — Module alias (`import ... as ...`) specification (v1.0)
