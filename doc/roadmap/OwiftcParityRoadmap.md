@@ -78,6 +78,26 @@
 
 ---
 
+## 4단계 — 범용/서버용 표준 라이브러리 강화 & 경량 패키지 매니저 (장기)
+
+> **목표:** macOS 네이티브의 강점(초경량·시스템 프레임워크 직결)을 유지하면서 범용 CLI·서버·라이브러리 배포 생태계를 확장.
+
+- [ ] **4-1. 범용/서버용 `std.*` 강화**
+  - `std.http` 확장: 경량 HTTP 서버(GCD / POSIX 소켓 기반, 라우팅·정적 파일·JSON 응답) 및 TLS/HTTPS 클라이언트 보강
+  - `std.crypto`: macOS `CommonCrypto` / `Security.framework` 래핑 (SHA-256, HMAC, AES-GCM, 난수 생성)
+  - `std.compress` / `std.archive`: macOS 기본 `zlib` / `libcompression` 기반 gzip/zlib 압축·해제 및 tar/zip 아카이브
+  - `std.async` / 동시성 헬퍼: GCD(`dispatch_async`, `dispatch_group`, `dispatch_semaphore`, 직렬/병렬 큐)를 안전한 Owift API로 래핑
+  - `std.sql` / `std.db`: `owift_db`(SQLite)와의 표준 인터페이스 통일
+  - `std.cli`: `std.args` 확장 (플래그/서브커맨드/자동 도움말 파서)
+- [ ] **4-2. 경량 Git 기반 패키지 매니저 (`owift pkg` / `owift add`)**
+  - `owift.toml`의 `[dependencies]`에 Git URL + 태그/커밋 지원 (예: `my_lib = { git = "https://...", tag = "v1.0.0" }`)
+  - `owift add <git_url>[@tag]` → `$OWIFT_HOME/libs/user/` 또는 `.owift-packages/`로 `git clone --depth 1`
+  - `owift.lock`으로 정확한 커밋 해시 고정(재현 가능한 빌드)
+  - `owift update` / `owift remove` / `owift list`
+  - 기존 `[dependencies]` 3계층(`core`/`vendor`/`user`) 및 `frameworks`/`[c_libs]` 자동 병합 로직을 그대로 재사용
+
+---
+
 ## 작업 시 지켜야 할 원칙
 
 1. **항상 `make selfhost` 통과 유지:** 기능 하나를 붙일 때마다 Stage 0 → 1 → 2 → 3 자기 컴파일이 깨지지 않는지 확인.
