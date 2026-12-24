@@ -1,0 +1,20 @@
+import stb.image as img
+
+fn test_stb_png_roundtrip() -> void {
+    let path = "/tmp/owift_stb_test.png";
+    let (ok, wErr) = img.write_solid_png(path, 16, 8, 30, 144, 255, 255);
+    assert(ok && wErr == nil, "write solid png");
+
+    let (infoOpt, iErr) = img.info(path);
+    assert(iErr == nil, "read png info");
+    if let info = infoOpt {
+        assertEq(info.width, 16);
+        assertEq(info.height, 8);
+        assertEq(info.channels, 4);
+    } else {
+        assert(false, "image info should not be nil");
+    }
+
+    let (bad, badErr) = img.info("/nonexistent/image.png");
+    assert(bad == nil && badErr != nil, "missing image should fail");
+}

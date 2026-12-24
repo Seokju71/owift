@@ -1,0 +1,11 @@
+import cjson.cjson as cj
+
+fn test_cjson_basic() -> void {
+    let ver = cj.version();
+    assert(!ver.isEmpty(), "cJSON version non-empty");
+    assert(cj.is_valid("{\"lang\":\"owift\",\"v\":3}"));
+    assert(!cj.is_valid("{broken json"));
+    assertEq(cj.minify("{ \"a\" : 1 , \"b\" : 2 }") ?? "", "{\"a\":1,\"b\":2}");
+    assertEq(cj.get_string("{\"name\":\"owift\"}", "name") ?? "", "owift");
+    assert(cj.get_string("{\"name\":\"owift\"}", "missing") == nil);
+}

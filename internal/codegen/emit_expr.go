@@ -563,6 +563,18 @@ func (g *Generator) emitExprExpected(mod *analyzer.ModuleInfo, expr ast.Expr, ex
 			if id.Name == "fileExists" && len(e.Args) == 1 {
 				return fmt.Sprintf("_ow_io_file_exists(%s)", g.emitExpr(mod, e.Args[0].Value, localTypes))
 			}
+			if id.Name == "isDirectory" && len(e.Args) == 1 {
+				return fmt.Sprintf("_ow_io_is_dir(%s)", g.emitExpr(mod, e.Args[0].Value, localTypes))
+			}
+			if id.Name == "isRegularFile" && len(e.Args) == 1 {
+				return fmt.Sprintf("_ow_io_is_file(%s)", g.emitExpr(mod, e.Args[0].Value, localTypes))
+			}
+			if id.Name == "makeError" && len(e.Args) == 3 {
+				return fmt.Sprintf("_ow_make_error(%s, (int64_t)(%s), %s)",
+					g.emitExpr(mod, e.Args[0].Value, localTypes),
+					g.emitExpr(mod, e.Args[1].Value, localTypes),
+					g.emitExpr(mod, e.Args[2].Value, localTypes))
+			}
 			if id.Name == "fromCodePoint" && len(e.Args) == 1 {
 				return fmt.Sprintf("_ow_str_from_cp((int64_t)(%s))", g.emitExpr(mod, e.Args[0].Value, localTypes))
 			}

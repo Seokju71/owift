@@ -1,0 +1,21 @@
+// std.log — Pure Owift leveled logging helpers (0 @objc)
+
+fn _emit(level: String, msg: String) -> void {
+    print("[${level}] ${msg}");
+}
+
+fn debug*(msg: String) -> void {
+    _emit("DEBUG", msg);
+}
+
+fn info*(msg: String) -> void {
+    _emit("INFO", msg);
+}
+
+fn warn*(msg: String) -> void {
+    _emit("WARN", msg);
+}
+
+fn error*(msg: String) -> void {
+    _emit("ERROR", msg);
+}

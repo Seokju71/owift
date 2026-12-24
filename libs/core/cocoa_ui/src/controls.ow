@@ -1,5 +1,161 @@
 import cocoa_ui.app as app
 
+@objc {
+    void _ow_ctrl_set_placeholder_legacy(NSTextField *tf, NSString *placeholder) {
+        if (tf == nil) return;
+        [(NSTextFieldCell *)[tf cell] setPlaceholderString:placeholder];
+    }
+
+    BOOL _ow_ctrl_imageview_load(NSImageView *iv, NSString *path) {
+        if (iv != nil && path != nil && [path length] > 0) {
+            NSImage *img = [[NSImage alloc] initWithContentsOfFile:path];
+            if (img != nil) {
+                [iv setImage:img];
+                return YES;
+            }
+        }
+        return NO;
+    }
+
+    void _ow_ctrl_setup_checkbox(NSButton *rawBtn, NSString *title, BOOL checked, id target) {
+        if (rawBtn == nil) return;
+        [rawBtn setButtonType:NSSwitchButton];
+        [rawBtn setTitle:title];
+        [rawBtn setState:checked ? 1 : 0];
+        [rawBtn setTarget:target];
+        [rawBtn setAction:@selector(_handleToggle:)];
+    }
+
+    id _ow_ctrl_make_progress(double x, double y, double w, double h, double minVal, double maxVal, double val, NSView *parent) {
+        NSProgressIndicator *pi = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(x, y, w, h)];
+        [pi setIndeterminate:NO];
+        [pi setMinValue:minVal];
+        [pi setMaxValue:maxVal];
+        [pi setDoubleValue:val];
+        [pi setStyle:NSProgressIndicatorBarStyle];
+        if (parent != nil) [parent addSubview:pi];
+        return pi;
+    }
+
+    void _ow_ctrl_progress_set_double(id raw, double v) {
+        if (raw != nil) [(NSProgressIndicator *)raw setDoubleValue:v];
+    }
+
+    double _ow_ctrl_progress_get_double(id raw) {
+        return raw != nil ? [(NSProgressIndicator *)raw doubleValue] : 0.0;
+    }
+
+    void _ow_ctrl_progress_set_indeterminate(id raw, BOOL flag) {
+        if (raw == nil) return;
+        NSProgressIndicator *pi = (NSProgressIndicator *)raw;
+        [pi setIndeterminate:flag];
+        if (flag) {
+            [pi startAnimation:nil];
+        } else {
+            [pi stopAnimation:nil];
+        }
+    }
+
+    id _ow_ctrl_make_popup(double x, double y, double w, double h, NSArray *items, id target, NSView *parent) {
+        NSPopUpButton *pb = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(x, y, w, h) pullsDown:NO];
+        if (items != nil) {
+            for (id item in items) {
+                if ([item isKindOfClass:[NSString class]]) {
+                    [pb addItemWithTitle:(NSString *)item];
+                }
+            }
+        }
+        [pb setTarget:target];
+        [pb setAction:@selector(_handleSelect:)];
+        if (parent != nil) [parent addSubview:pb];
+        return pb;
+    }
+
+    int64_t _ow_ctrl_popup_selected_index(id raw) {
+        return raw != nil ? (int64_t)[(NSPopUpButton *)raw indexOfSelectedItem] : -1;
+    }
+
+    NSString *_ow_ctrl_popup_selected_title(id raw) {
+        if (raw == nil) return @"";
+        NSString *t = [(NSPopUpButton *)raw titleOfSelectedItem];
+        return t != nil ? t : @"";
+    }
+
+    void _ow_ctrl_popup_select_index(id raw, int64_t idx) {
+        if (raw != nil && idx >= 0) [(NSPopUpButton *)raw selectItemAtIndex:(NSInteger)idx];
+    }
+
+    void _ow_ctrl_popup_add_item(id raw, NSString *title) {
+        if (raw != nil && title != nil) [(NSPopUpButton *)raw addItemWithTitle:title];
+    }
+
+    id _ow_ctrl_make_textview(double x, double y, double w, double h, NSView *parent, id *outTextView) {
+        NSScrollView *sv = [[NSScrollView alloc] initWithFrame:NSMakeRect(x, y, w, h)];
+        [sv setHasVerticalScroller:YES];
+        [sv setBorderType:NSBezelBorder];
+        NSTextView *tv = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, w, h)];
+        [tv setVerticallyResizable:YES];
+        [tv setHorizontallyResizable:NO];
+        [tv setFont:[NSFont systemFontOfSize:13.0]];
+        [sv setDocumentView:tv];
+        if (parent != nil) [parent addSubview:sv];
+        if (outTextView) *outTextView = tv;
+        return sv;
+    }
+
+    void _ow_ctrl_textview_set_text(id rawTv, NSString *text) {
+        if (rawTv != nil) [(NSTextView *)rawTv setString:(text ?: @"")];
+    }
+
+    NSString *_ow_ctrl_textview_get_text(id rawTv) {
+        if (rawTv == nil) return @"";
+        NSString *s = [(NSTextView *)rawTv string];
+        return s != nil ? s : @"";
+    }
+
+    void _ow_ctrl_textview_set_editable(id rawTv, BOOL editable) {
+        if (rawTv != nil) [(NSTextView *)rawTv setEditable:editable];
+    }
+
+    void _ow_ctrl_textview_set_font_size(id rawTv, double size) {
+        if (rawTv != nil) [(NSTextView *)rawTv setFont:[NSFont systemFontOfSize:(CGFloat)size]];
+    }
+
+    id _ow_ctrl_textview_create_pair(double x, double y, double w, double h, NSView *parent) {
+        id tv = nil;
+        id sv = _ow_ctrl_make_textview(x, y, w, h, parent, &tv);
+        return @[sv, tv];
+    }
+
+    id _ow_ctrl_pair_first(id pair) {
+        return (pair != nil && [pair isKindOfClass:[NSArray class]] && [(NSArray *)pair count] > 0) ? ((NSArray *)pair)[0] : nil;
+    }
+
+    id _ow_ctrl_pair_second(id pair) {
+        return (pair != nil && [pair isKindOfClass:[NSArray class]] && [(NSArray *)pair count] > 1) ? ((NSArray *)pair)[1] : nil;
+    }
+}
+
+extern "C" fn _ow_ctrl_set_placeholder_legacy(tf: NSTextField?, placeholder: String) -> void;
+extern "C" fn _ow_ctrl_imageview_load(iv: NSImageView?, path: String) -> bool;
+extern "C" fn _ow_ctrl_setup_checkbox(rawBtn: NSButton?, title: String, checked: bool, target: NSObject?) -> void;
+extern "C" fn _ow_ctrl_make_progress(x: f64, y: f64, w: f64, h: f64, minVal: f64, maxVal: f64, val: f64, parent: NSObject?) -> NSObject?;
+extern "C" fn _ow_ctrl_progress_set_double(raw: NSObject?, v: f64) -> void;
+extern "C" fn _ow_ctrl_progress_get_double(raw: NSObject?) -> f64;
+extern "C" fn _ow_ctrl_progress_set_indeterminate(raw: NSObject?, flag: bool) -> void;
+extern "C" fn _ow_ctrl_make_popup(x: f64, y: f64, w: f64, h: f64, items: NSObject?, target: NSObject?, parent: NSObject?) -> NSObject?;
+extern "C" fn _ow_ctrl_popup_selected_index(raw: NSObject?) -> i64;
+extern "C" fn _ow_ctrl_popup_selected_title(raw: NSObject?) -> String;
+extern "C" fn _ow_ctrl_popup_select_index(raw: NSObject?, idx: i64) -> void;
+extern "C" fn _ow_ctrl_popup_add_item(raw: NSObject?, title: String) -> void;
+extern "C" fn _ow_ctrl_textview_create_pair(x: f64, y: f64, w: f64, h: f64, parent: NSObject?) -> NSObject?;
+extern "C" fn _ow_ctrl_pair_first(pair: NSObject?) -> NSObject?;
+extern "C" fn _ow_ctrl_pair_second(pair: NSObject?) -> NSObject?;
+extern "C" fn _ow_ctrl_textview_set_text(rawTv: NSObject?, text: String) -> void;
+extern "C" fn _ow_ctrl_textview_get_text(rawTv: NSObject?) -> String;
+extern "C" fn _ow_ctrl_textview_set_editable(rawTv: NSObject?, editable: bool) -> void;
+extern "C" fn _ow_ctrl_textview_set_font_size(rawTv: NSObject?, size: f64) -> void;
+
 class Label* : NSObject {
     var raw: NSTextField?;
 
@@ -77,9 +233,7 @@ class TextField* : NSObject, NSTextFieldDelegate {
         if @available(macOS 10.10) {
             self.raw.setPlaceholderString(placeholder);
         } else {
-            @objc {
-                [(NSTextFieldCell *)[self.raw cell] setPlaceholderString:placeholder];
-            }
+            _ow_ctrl_set_placeholder_legacy(self.raw, placeholder);
         }
     }
 
@@ -175,17 +329,7 @@ class ImageView* : NSObject {
     var raw: NSImageView?;
 
     fn loadFile*(path: String) -> bool {
-        var ok: bool = false;
-        @objc {
-            if (path != nil && [path length] > 0) {
-                NSImage *img = [[NSImage alloc] initWithContentsOfFile:path];
-                if (img != nil) {
-                    [self.raw setImage:img];
-                    ok = YES;
-                }
-            }
-        }
-        return ok;
+        return _ow_ctrl_imageview_load(self.raw, path);
     }
 
     fn clearImage*() -> void {
@@ -231,9 +375,7 @@ fn text_field*(win: app.AppWindow, placeholder: String, x: f64, y: f64, w: f64, 
     if @available(macOS 10.10) {
         tf.setPlaceholderString(placeholder);
     } else {
-        @objc {
-            [(NSTextFieldCell *)[tf cell] setPlaceholderString:placeholder];
-        }
+        _ow_ctrl_set_placeholder_legacy(tf, placeholder);
     }
     tf.setBezeled(true);
     tf.setDrawsBackground(true);
@@ -252,13 +394,7 @@ fn text_field*(win: app.AppWindow, placeholder: String, x: f64, y: f64, w: f64, 
 fn checkbox*(win: app.AppWindow, title: String, checked: bool, x: f64, y: f64, w: f64, h: f64) -> Checkbox {
     let cb = Checkbox();
     let rawBtn = NSButton(frame: NSMakeRect(x, y, w, h));
-    @objc {
-        [rawBtn setButtonType:NSSwitchButton];
-        [rawBtn setTitle:title];
-        [rawBtn setState:checked ? 1 : 0];
-        [rawBtn setTarget:cb];
-        [rawBtn setAction:@selector(_handleToggle:)];
-    }
+    _ow_ctrl_setup_checkbox(rawBtn, title, checked, cb);
     win.raw.contentView().addSubview(rawBtn);
 
     cb.raw = rawBtn;
@@ -289,4 +425,95 @@ fn image_view*(win: app.AppWindow, x: f64, y: f64, w: f64, h: f64) -> ImageView 
     iv.raw = rawIv;
     win.keep(iv);
     return iv;
+}
+
+class ProgressBar* : NSObject {
+    var raw: NSObject?;
+
+    fn value*() -> f64 {
+        return _ow_ctrl_progress_get_double(self.raw);
+    }
+
+    fn setValue*(v: f64) -> void {
+        _ow_ctrl_progress_set_double(self.raw, v);
+    }
+
+    fn setIndeterminate*(flag: bool) -> void {
+        _ow_ctrl_progress_set_indeterminate(self.raw, flag);
+    }
+}
+
+fn progress_bar*(win: app.AppWindow, minVal: f64, maxVal: f64, value: f64, x: f64, y: f64, w: f64, h: f64) -> ProgressBar {
+    let pb = ProgressBar();
+    pb.raw = _ow_ctrl_make_progress(x, y, w, h, minVal, maxVal, value, win.raw.contentView() as NSObject?);
+    win.keep(pb);
+    return pb;
+}
+
+class PopupButton* : NSObject {
+    var raw: NSObject?;
+    var onChangeCb: ((i64, String) -> void)?;
+
+    fn selectedIndex*() -> i64 {
+        return _ow_ctrl_popup_selected_index(self.raw);
+    }
+
+    fn selectedTitle*() -> String {
+        return _ow_ctrl_popup_selected_title(self.raw);
+    }
+
+    fn selectIndex*(idx: i64) -> void {
+        _ow_ctrl_popup_select_index(self.raw, idx);
+    }
+
+    fn addItem*(title: String) -> void {
+        _ow_ctrl_popup_add_item(self.raw, title);
+    }
+
+    fn onChange*(cb: (i64, String) -> void) -> void {
+        self.onChangeCb = cb;
+    }
+
+    fn _handleSelect*(sender: NSObject?) -> void {
+        if self.onChangeCb != nil {
+            self.onChangeCb(self.selectedIndex(), self.selectedTitle());
+        }
+    }
+}
+
+fn popup_button*(win: app.AppWindow, items: [String], x: f64, y: f64, w: f64, h: f64) -> PopupButton {
+    let pb = PopupButton();
+    pb.raw = _ow_ctrl_make_popup(x, y, w, h, items as NSObject?, pb, win.raw.contentView() as NSObject?);
+    win.keep(pb);
+    return pb;
+}
+
+class TextView* : NSObject {
+    var scrollView: NSObject?;
+    var raw: NSObject?;
+
+    fn setText*(text: String) -> void {
+        _ow_ctrl_textview_set_text(self.raw, text);
+    }
+
+    fn text*() -> String {
+        return _ow_ctrl_textview_get_text(self.raw);
+    }
+
+    fn setEditable*(editable: bool) -> void {
+        _ow_ctrl_textview_set_editable(self.raw, editable);
+    }
+
+    fn setFontSize*(size: f64) -> void {
+        _ow_ctrl_textview_set_font_size(self.raw, size);
+    }
+}
+
+fn text_view*(win: app.AppWindow, x: f64, y: f64, w: f64, h: f64) -> TextView {
+    let tv = TextView();
+    let pair = _ow_ctrl_textview_create_pair(x, y, w, h, win.raw.contentView() as NSObject?);
+    tv.scrollView = _ow_ctrl_pair_first(pair);
+    tv.raw = _ow_ctrl_pair_second(pair);
+    win.keep(tv);
+    return tv;
 }

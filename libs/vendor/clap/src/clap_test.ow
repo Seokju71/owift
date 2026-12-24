@@ -1,0 +1,29 @@
+import clap.clap as clap
+
+fn test_clap_version_and_paths() -> void {
+    assertEq(clap.version_major(), 1, "CLAP major == 1");
+    assert(clap.version_minor() >= 2, "CLAP minor >= 2");
+    assert(clap.is_version_compatible(1, 2, 0), "CLAP 1.2.0 compatible");
+    assert(!clap.is_version_compatible(0, 20, 0), "CLAP 0.20.0 incompatible");
+
+    let paths = clap.default_search_paths();
+    assert(paths.count as i64 >= 1, "at least system CLAP dir");
+    assertEq(paths[0], "/Library/Audio/Plug-Ins/CLAP");
+}
+
+fn test_clap_loopback_host_and_plugin() -> void {
+    let infos = clap.loopback_plugin_infos();
+    assertEq(infos.count as i64, 1, "1 loopback plugin");
+    let info = infos[0];
+    assertEq(info.pluginId, "org.owift.clap.loopback-gain");
+    assertEq(info.name, "Owift Loopback Gain");
+    assertEq(info.vendor, "Owift");
+
+    let out = clap.loopback_process_gain(0.8f32, 0.5f32);
+    assert(out > 0.399f32 && out < 0.401f32, "gain 0.8 * 0.5 == 0.4");
+}
+
+fn test_clap_invalid_bundle() -> void {
+    let (b, err) = clap.load_bundle("/nonexistent/plugin.clap/Contents/MacOS/plugin");
+    assert(b == nil && err != nil, "invalid bundle should return error");
+}

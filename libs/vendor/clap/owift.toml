@@ -1,0 +1,12 @@
+# Official CLAP 1.2.11 (MIT) vendor headers + Owift host/plugin wrapper (macOS 10.9+)
+[package]
+name = "clap"
+entry = "src/clap.ow"
+
+[build]
+macos_min = "10.9"
+arch = "x86_64"
+frameworks = ["Foundation"]
+
+[c_libs]
+include_dirs = ["include"]

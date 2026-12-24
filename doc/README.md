@@ -91,9 +91,11 @@ doc/
 - [x] 내장 테스트 러너 (`owift test`, `assert`/`assertEq`)
 - [x] 코드 포매터 (`owift fmt [--check | --stdout]`)
 - [x] 언어 서버 (`owift lsp`) 및 VS Code 확장 연동
-- [x] `std.*` 자동 해석 (`path`, `fs`, `json` 순수 Owift 0 `@objc`, `regex`, `process`, `http`, `cf`)
-- [x] `cocoa_ui` P0~P3 (`app.on_main`, `AppWindow`, 컨트롤, `dialog`, `layout`, `compat`, `-Werror=unguarded-availability`)
-- [x] 비-Cocoa 래퍼 7종 (`owift_math`, `owift_audio`, `owift_net`, `owift_gfx`, `owift_sec`, `owift_metal`, `owift_io`) 및 데모 예제 6종
+- [x] `std.*` 자동 해석 (`path`, `fs`, `json`, `rt`, `log`, `args` 순수 Owift 0 `@objc`, `regex`, `process`, `http`, `cf`, `strbuf`, `time`, `encoding`)
+- [x] `cocoa_ui` P0~P4 (`app.on_main`/`Timer`, `AppWindow`, `ProgressBar`/`PopupButton`/`TextView`, `clipboard`, `menu`, `dialog` 0 `@objc`, `layout` 0 `@objc`, `compat`, `-Werror=unguarded-availability`)
+- [x] 비-Cocoa 코어 래퍼 8종 (`owift_db`, `owift_math`, `owift_audio`, `owift_net`, `owift_gfx`, `owift_sec`, `owift_metal`, `owift_io`) 및 데모 예제 (`profile_window` 포함)
+- [x] 사전 내장 서드파티 벤더 패키지 4종 (`libs/vendor/`: `clap`, `miniaudio`, `stb`, `cjson` — `[c_libs]` 자동 병합, opt-in 사용)
+- [x] 내장 헬퍼 추가 (`makeError`, `isDirectory`, `isRegularFile`) 및 `libs/core/` 전체 `@objc` 단일 shim 통일 (파일당 ≤ 1)
 
 #### `improvements/Owift-Improvement-Ideas.md` 중 실제 코드에 이미 반영된 항목
 - [x] 구조화된 진단 코드 상수 정의 (`internal/diagnostic/codes.go`: `E1xxx`~`E6xxx`, `W2001`~`W2003`)

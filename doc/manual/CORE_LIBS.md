@@ -3,37 +3,46 @@
 > **기준 버전:** Owift **v0.3.0**  
 > **관련 문서:** [owift-SPEC.md](owift-SPEC.md), [MANUAL.md](MANUAL.md), [IMPROVEMENTS.md](IMPROVEMENTS.md)
 
-`libs/core/`에는 별도 설정 없이 자동 해석되는 표준 라이브러리(`std.*`)와, `owift.toml`의 `[dependencies]`로 연결해 사용하는 macOS 프레임워크 래퍼 패키지 8종이 포함되어 있습니다.
+`libs/core/`에는 별도 설정 없이 자동 해석되는 표준 라이브러리(`std.*`)와, `owift.toml`의 `[dependencies]`로 연결해 사용하는 macOS 프레임워크 래퍼 패키지 9종이 포함되어 있으며, `libs/vendor/`에는 `.pkg` 배포 시 함께 설치되는 서드파티 C 래퍼 4종이 기본 내장되어 있습니다.
 
 ---
 
 ## 1. 패키지 요약 및 의존성 설정
 
-| 패키지 | 경로 | 최소 macOS | 주요 프레임워크 | `@objc` 블록 수 | 비고 |
+| 패키지 | 경로 | 최소 macOS | 주요 프레임워크 / 링크 | `@objc` 블록 수 | 비고 |
 | :--- | :--- | :---: | :--- | :---: | :--- |
-| **`std`** | `libs/core/std/` | 10.9+ | `Foundation` | 17 (`cf` 8 포함) | 자동 해석 (`owift.toml` 불필요) |
-| **`cocoa_ui`** | `libs/core/cocoa_ui/` | 10.9+ | `Foundation`, `AppKit` | 17 | `controls` 4, `dialog` 1, `layout` 0 |
+| **`std`** | `libs/core/std/` | 10.9+ | `Foundation` | 7 (파일당 ≤ 1) | `fs`/`path`/`json`/`rt`/`log`/`args`는 `0 @objc`, `time`/`encoding` 추가 |
+| **`cocoa_ui`** | `libs/core/cocoa_ui/` | 10.9+ | `Foundation`, `AppKit` | 5 (파일당 ≤ 1) | `dialog`/`layout` `0 @objc`; `ProgressBar`/`PopupButton`/`TextView`/`clipboard`/`menu`/`Timer` 추가 |
+| **`owift_db`** | `libs/core/owift_db/` | 10.9+ | `Foundation`, `-lsqlite3` | 1 (단일 shim) | macOS 내장 SQLite3 래퍼 (`open`, `exec`, `query_rows`, `close`) |
 | **`owift_math`** | `libs/core/owift_math/` | 10.9+ | `Accelerate` (`vDSP`, `math.h`) | 1 | `@noarc` 순수 C/SIMD |
-| **`owift_audio`** | `libs/core/owift_audio/` | 10.9+ | `AudioToolbox`, `CoreAudio`, `CoreMIDI` | 10 | `midi` 2 (`std.cf`), `devices` 1 |
-| **`owift_net`** | `libs/core/owift_net/` | 10.9+ / 10.14+ | `Network` (10.14+), POSIX (10.9+) | 13 | `posix_tcp` 2 (`@cArray`) |
-| **`owift_gfx`** | `libs/core/owift_gfx/` | 10.9+ | `CoreGraphics`, `CoreImage`, `ImageIO` | 8 | `canvas` 2 (`std.cf.CFHandle`) |
-| **`owift_sec`** | `libs/core/owift_sec/` | 10.9+ | `Security` | 2 | 공개 API 4종 순수 Owift (`@cArray`) |
-| **`owift_metal`** | `libs/core/owift_metal/` | 10.11+ | `Metal` | 8 (단일 shim 격리) | GPU 컴퓨트 파이프라인 |
+| **`owift_audio`** | `libs/core/owift_audio/` | 10.9+ | `AudioToolbox`, `AudioUnit`, `CoreAudio`, `CoreMIDI` | 3 (파일당 1) | `out`/`midi`/`devices` 각 1 shim |
+| **`owift_net`** | `libs/core/owift_net/` | 10.9+ / 10.14+ | `Network` (10.14+), POSIX (10.9+) | 2 (파일당 1) | `tcp`/`posix_tcp` 각 1 shim |
+| **`owift_gfx`** | `libs/core/owift_gfx/` | 10.9+ | `CoreGraphics`, `CoreImage`, `ImageIO` | 2 (파일당 1) | `canvas`/`image` 각 1 shim |
+| **`owift_sec`** | `libs/core/owift_sec/` | 10.9+ | `Security` | 1 (단일 shim) | 공개 API 4종 순수 Owift (`@cArray` + `makeError`) |
+| **`owift_metal`** | `libs/core/owift_metal/` | 10.11+ | `Metal` | 1 (단일 shim) | GPU 컴퓨트 파이프라인 |
 | **`owift_io`** | `libs/core/owift_io/` | 10.9+ | `IOKit` | 1 (단일 shim) | 공개 API 4종 순수 Owift (`@cArray`+`defer`) |
 
-### `owift.toml` 의존성 예시
+### `owift.toml` 의존성 예시 (필요한 것만 선택 추가)
 ```toml
 [dependencies]
+# [dependencies]에 적은 패키지는 모두 컴파일·링크되므로 실제로 import하는 것만 활성화하세요.
 cocoa_ui    = "core/cocoa_ui"
-owift_math  = "core/owift_math"
-owift_audio = "core/owift_audio"
-owift_net   = "core/owift_net"
-owift_gfx   = "core/owift_gfx"
-owift_sec   = "core/owift_sec"
-owift_metal = "core/owift_metal"
-owift_io    = "core/owift_io"
+owift_db    = "core/owift_db"
+# owift_math  = "core/owift_math"
+# owift_audio = "core/owift_audio"
+# owift_net   = "core/owift_net"
+# owift_gfx   = "core/owift_gfx"
+# owift_sec   = "core/owift_sec"
+# owift_metal = "core/owift_metal"
+# owift_io    = "core/owift_io"
+#
+# 사전 내장 벤더 패키지 (별도 다운로드 불필요)
+# clap      = "vendor/clap"
+# miniaudio = "vendor/miniaudio"
+# stb       = "vendor/stb"
+# cjson     = "vendor/cjson"
 ```
-> `std.*` (`path`, `fs`, `json`, `regex`, `process`, `http`, `cf`)는 `[dependencies]` 선언 없이 단일 파일 및 프로젝트에서 바로 `import std.<mod>`로 사용할 수 있습니다.
+> `std.*` (`path`, `fs`, `json`, `regex`, `process`, `http`, `cf`, `rt`, `strbuf`, `time`, `encoding`, `log`, `args`)는 `[dependencies]` 선언 없이 단일 파일 및 프로젝트에서 바로 `import std.<mod>`로 사용할 수 있습니다.
 
 ---
 
@@ -52,7 +61,7 @@ owift_io    = "core/owift_io"
 | `clean*(p: String) -> String` | 경로 정규화 (`stringByStandardizingPath`) |
 | `isAbs*(p: String) -> bool` | 절대 경로 여부 |
 
-### 2.2 `std.fs` (`@objc` 2)
+### 2.2 `std.fs` (순수 Owift, `@objc` 0)
 `import std.fs as fs`
 
 | 함수 | 설명 |
@@ -282,9 +291,30 @@ owift_io    = "core/owift_io"
 
 ---
 
-## 11. 테스트 실행 방법
+## 11. `owift_db` — SQLite3 (`libs/core/owift_db/`, macOS 10.9+)
+- **`class Database*`**: `exec*(sql: String) -> (bool, NSError?)`, `query_rows*(sql: String) -> ([[String]]?, NSError?)`, `close*() -> void` (`deinit` 자동 해제)
+- `open*(path: String) -> (Database?, NSError?)` (`":memory:"` 및 파일 경로 지원, `[c_libs] libs = ["sqlite3"]` 자동 병합)
+
+---
+
+## 12. 사전 내장 서드파티 벤더 패키지 (`libs/vendor/`)
+
+`.pkg` 설치 시 `/usr/local/owift/libs/vendor/`에 자동 포함되며, 각 패키지의 `[c_libs] include_dirs`, `lib_dirs`, `libs`는 빌드/테스트 시 패키지 루트 기준 절대 경로로 자동 병합됩니다. **불필요한 컴파일·링크(특히 `miniaudio.h` ~4MB)를 피하려면 실제 사용하는 패키지만 `owift.toml`의 `[dependencies]`에 추가하세요.**
+
+| 패키지 | 경로 | 라이선스 | 주요 API |
+| :--- | :--- | :--- | :--- |
+| **`clap`** | `libs/vendor/clap/` | MIT | CLAP 1.2.11: `version_string`, `is_version_compatible`, `default_search_paths`, `load_bundle`, `scan_bundle_plugins`, `loopback_plugin_infos`, `loopback_process_gain` |
+| **`miniaudio`** | `libs/vendor/miniaudio/` | MIT-0 / PD | `version_string`, `file_info`, `write_sine_wav` (`CoreAudio`/`AudioToolbox`/`AudioUnit` 자동 링크) |
+| **`stb`** | `libs/vendor/stb/` | MIT / PD | `info`, `write_solid_png` (`stb_image` / `stb_image_write`) |
+| **`cjson`** | `libs/vendor/cjson/` | MIT | `version`, `is_valid`, `minify`, `pretty`, `get_string` (`cJSON`) |
+
+---
+
+## 13. 테스트 실행 방법
 
 ```bash
+owift test libs/core/std
+owift test libs/core/owift_db
 owift test libs/core/owift_audio
 owift test libs/core/owift_gfx
 owift test libs/core/owift_io
@@ -292,9 +322,11 @@ owift test libs/core/owift_math
 owift test libs/core/owift_metal
 owift test libs/core/owift_net
 owift test libs/core/owift_sec
+owift test libs/vendor/clap
+owift test libs/vendor/miniaudio
+owift test libs/vendor/stb
+owift test libs/vendor/cjson
 
-# cocoa_ui / std 는 check 또는 예제 앱 테스트 사용
-(cd libs/core/cocoa_ui && owift check)
-(cd libs/core/std && owift check)
-(cd examples/counter_app && OWIFT_HOME=. owift test)
+# cocoa_ui 예제 앱 테스트
+(cd examples/counter_app && owift test)
 ```

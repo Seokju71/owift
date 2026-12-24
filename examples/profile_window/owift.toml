@@ -1,0 +1,16 @@
+# owift.toml for Owift Profile Window Example
+[package]
+name = "profile_window"
+entry = "src/main.ow"
+
+[build]
+macos_min = "10.9"
+arch = "x86_64"
+frameworks = ["Foundation", "AppKit"]
+
+[dependencies]
+cocoa_ui = "core/cocoa_ui"
+
+[bundle]
+name = "OwiftProfileWindow"
+identifier = "com.owift.profile_window"

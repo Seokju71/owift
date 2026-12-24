@@ -1,0 +1,88 @@
+// miniaudio — Single-header audio decoder/engine wrapper (macOS 10.9+, 1 @objc shim)
+// Public API is pure Owift returning `(T?, NSError?)` via built-in `makeError`.
+
+@objc {
+#define MINIAUDIO_IMPLEMENTATION
+#define MA_NO_RUNTIME_LINKING
+#include <miniaudio.h>
+
+    NSString *_ow_ma_version_string(void) {
+        return [NSString stringWithUTF8String:ma_version_string()];
+    }
+
+    int32_t _ow_ma_get_file_info(const char *path, int32_t *outChannels, int32_t *outSampleRate, int64_t *outFrames) {
+        if (!path || path[0] == '\0') return -1;
+        ma_decoder dec;
+        ma_result rc = ma_decoder_init_file(path, NULL, &dec);
+        if (rc != MA_SUCCESS) return (int32_t)rc;
+        ma_uint64 frames = 0;
+        ma_decoder_get_length_in_pcm_frames(&dec, &frames);
+        if (outChannels) *outChannels = (int32_t)dec.outputChannels;
+        if (outSampleRate) *outSampleRate = (int32_t)dec.outputSampleRate;
+        if (outFrames) *outFrames = (int64_t)frames;
+        ma_decoder_uninit(&dec);
+        return 0;
+    }
+
+    int32_t _ow_ma_write_sine_wav(const char *path, double freqHz, double durationSec, int32_t sampleRate) {
+        if (!path || sampleRate <= 0 || durationSec <= 0.0) return -1;
+        ma_encoder_config cfg = ma_encoder_config_init(ma_encoding_format_wav, ma_format_s16, 1, (ma_uint32)sampleRate);
+        ma_encoder enc;
+        ma_result rc = ma_encoder_init_file(path, &cfg, &enc);
+        if (rc != MA_SUCCESS) return (int32_t)rc;
+        ma_uint64 totalFrames = (ma_uint64)(durationSec * (double)sampleRate);
+        ma_waveform_config wfCfg = ma_waveform_config_init(ma_format_s16, 1, (ma_uint32)sampleRate, ma_waveform_type_sine, 0.25, freqHz);
+        ma_waveform wf;
+        ma_waveform_init(&wfCfg, &wf);
+        int16_t buf[512];
+        ma_uint64 written = 0;
+        while (written < totalFrames) {
+            ma_uint64 chunk = totalFrames - written;
+            if (chunk > 512) chunk = 512;
+            ma_uint64 gen = 0;
+            ma_waveform_read_pcm_frames(&wf, buf, chunk, &gen);
+            if (gen == 0) break;
+            ma_encoder_write_pcm_frames(&enc, buf, gen, NULL);
+            written += gen;
+        }
+        ma_encoder_uninit(&enc);
+        return 0;
+    }
+}
+
+extern "C" fn _ow_ma_version_string() -> String;
+extern "C" fn _ow_ma_get_file_info(path: @cStr, outChannels: @cPtr<i32>, outSampleRate: @cPtr<i32>, outFrames: @cPtr<i64>) -> i32;
+extern "C" fn _ow_ma_write_sine_wav(path: @cStr, freqHz: f64, durationSec: f64, sampleRate: i32) -> i32;
+
+class AudioFileInfo* : NSObject {
+    var channels*: i32 = 0;
+    var sampleRate*: i32 = 0;
+    var totalFrames*: i64 = 0;
+}
+
+fn version_string*() -> String {
+    return _ow_ma_version_string();
+}
+
+fn file_info*(path: String) -> (AudioFileInfo?, NSError?) {
+    var ch: i32 = 0;
+    var sr: i32 = 0;
+    var frames: i64 = 0;
+    let rc = _ow_ma_get_file_info(path.UTF8String(), &ch, &sr, &frames);
+    if rc != 0 {
+        return (nil, makeError("owift.miniaudio", rc as i64, "Failed to decode audio file"));
+    }
+    let info = AudioFileInfo();
+    info.channels = ch;
+    info.sampleRate = sr;
+    info.totalFrames = frames;
+    return (info, nil);
+}
+
+fn write_sine_wav*(path: String, freqHz: f64, durationSec: f64, sampleRate: i32) -> (bool, NSError?) {
+    let rc = _ow_ma_write_sine_wav(path.UTF8String(), freqHz, durationSec, sampleRate);
+    if rc == 0 {
+        return (true, nil);
+    }
+    return (false, makeError("owift.miniaudio", rc as i64, "Failed to write WAV file"));
+}

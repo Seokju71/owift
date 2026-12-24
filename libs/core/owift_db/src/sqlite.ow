@@ -1,0 +1,144 @@
+// owift_db.sqlite — macOS built-in libsqlite3 wrapper (macOS 10.9+, 1 @objc shim)
+// Public API is pure Owift returning `(T?, NSError?)` via built-in `makeError`.
+
+@link("sqlite3")
+
+@objc {
+#include <sqlite3.h>
+
+    void _ow_db_close(void *rawDb) {
+        if (rawDb) {
+            sqlite3_close((sqlite3 *)rawDb);
+        }
+    }
+
+    int32_t _ow_db_exec(void *rawDb, const char *sql, void *errBuf, int32_t errCap) {
+        if (!rawDb || !sql) return -1;
+        char *errMsg = NULL;
+        int rc = sqlite3_exec((sqlite3 *)rawDb, sql, NULL, NULL, &errMsg);
+        if (rc != SQLITE_OK) {
+            if (errBuf && errCap > 0 && errMsg) {
+                strlcpy((char *)errBuf, errMsg, (size_t)errCap);
+            }
+            if (errMsg) sqlite3_free(errMsg);
+        }
+        return (int32_t)rc;
+    }
+
+    NSString *_ow_db_errmsg(void *rawDb) {
+        if (!rawDb) return @"Database is closed";
+        const char *em = sqlite3_errmsg((sqlite3 *)rawDb);
+        return em ? [NSString stringWithUTF8String:em] : @"SQLite error";
+    }
+
+    void *_ow_db_open_simple(const char *path, int32_t *outCode) {
+        sqlite3 *db = NULL;
+        int rc = sqlite3_open(path ? path : ":memory:", &db);
+        if (outCode) *outCode = (int32_t)rc;
+        if (rc != SQLITE_OK) {
+            if (db) sqlite3_close(db);
+            return NULL;
+        }
+        return (void *)db;
+    }
+
+    NSArray *_ow_db_query_rows(void *rawDb, const char *sql, int32_t *outCode) {
+        if (!rawDb || !sql) {
+            if (outCode) *outCode = -1;
+            return nil;
+        }
+        sqlite3_stmt *stmt = NULL;
+        int rc = sqlite3_prepare_v2((sqlite3 *)rawDb, sql, -1, &stmt, NULL);
+        if (rc != SQLITE_OK || !stmt) {
+            if (outCode) *outCode = (int32_t)rc;
+            return nil;
+        }
+        NSMutableArray *rows = [NSMutableArray array];
+        int colCount = sqlite3_column_count(stmt);
+        while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+            NSMutableArray *row = [NSMutableArray arrayWithCapacity:(NSUInteger)colCount];
+            for (int c = 0; c < colCount; c++) {
+                const unsigned char *txt = sqlite3_column_text(stmt, c);
+                if (txt != NULL) {
+                    NSString *s = [NSString stringWithUTF8String:(const char *)txt];
+                    [row addObject:(s != nil ? s : @"")];
+                } else {
+                    [row addObject:@""];
+                }
+            }
+            [rows addObject:row];
+        }
+        sqlite3_finalize(stmt);
+        if (rc != SQLITE_DONE) {
+            if (outCode) *outCode = (int32_t)rc;
+            return nil;
+        }
+        if (outCode) *outCode = 0;
+        return rows;
+    }
+}
+
+extern "C" fn _ow_db_open_simple(path: @cStr, outCode: @cPtr<i32>) -> @cPtr;
+extern "C" fn _ow_db_close(rawDb: @cPtr) -> void;
+extern "C" fn _ow_db_exec(rawDb: @cPtr, sql: @cStr, errBuf: @cPtr, errCap: i32) -> i32;
+extern "C" fn _ow_db_errmsg(rawDb: @cPtr) -> String;
+extern "C" fn _ow_db_query_rows(rawDb: @cPtr, sql: @cStr, outCode: @cPtr<i32>) -> NSObject?;
+
+class Database* : NSObject {
+    var _raw: @cPtr;
+    var _closed: bool;
+
+    deinit {
+        self.close();
+    }
+
+    fn exec*(sql: String) -> (bool, NSError?) {
+        if self._closed || self._raw == nil {
+            return (false, makeError("owift.db", -1, "Database is closed"));
+        }
+        var errBuf: @cArray<i8, 1024>;
+        let rc = _ow_db_exec(self._raw, sql.UTF8String(), errBuf.ptr, errBuf.count as i32);
+        if rc == 0 {
+            return (true, nil);
+        }
+        if let s = NSString.stringWithUTF8String(errBuf.asCStr()) {
+            return (false, makeError("owift.db", rc as i64, s));
+        }
+        return (false, makeError("owift.db", rc as i64, "SQLite exec failed"));
+    }
+
+    fn query_rows*(sql: String) -> ([[String]]?, NSError?) {
+        if self._closed || self._raw == nil {
+            return (nil, makeError("owift.db", -1, "Database is closed"));
+        }
+        var code: i32 = 0;
+        let obj = _ow_db_query_rows(self._raw, sql.UTF8String(), &code);
+        if code != 0 || obj == nil {
+            return (nil, makeError("owift.db", code as i64, _ow_db_errmsg(self._raw)));
+        }
+        return (obj as [[String]], nil);
+    }
+
+    fn close*() -> void {
+        if self._closed {
+            return;
+        }
+        self._closed = true;
+        if self._raw != nil {
+            _ow_db_close(self._raw);
+            self._raw = nil;
+        }
+    }
+}
+
+fn open*(path: String) -> (Database?, NSError?) {
+    var code: i32 = 0;
+    let raw = _ow_db_open_simple(path.UTF8String(), &code);
+    if raw == nil || code != 0 {
+        return (nil, makeError("owift.db", code as i64, "sqlite3_open failed"));
+    }
+    let db = Database();
+    db._raw = raw;
+    db._closed = false;
+    return (db, nil);
+}

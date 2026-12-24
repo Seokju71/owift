@@ -1,0 +1,68 @@
+// stb.image — stb_image / stb_image_write wrapper (macOS 10.9+, 1 @objc shim)
+// Public API is pure Owift returning `(T?, NSError?)` via built-in `makeError`.
+
+@objc {
+#define STB_IMAGE_IMPLEMENTATION
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include <stb_image.h>
+#include <stb_image_write.h>
+#include <stdlib.h>
+
+    int32_t _ow_stb_info(const char *path, int32_t *outW, int32_t *outH, int32_t *outCh) {
+        if (!path || path[0] == '\0') return -1;
+        int w = 0, h = 0, ch = 0;
+        if (!stbi_info(path, &w, &h, &ch)) return -2;
+        if (outW) *outW = (int32_t)w;
+        if (outH) *outH = (int32_t)h;
+        if (outCh) *outCh = (int32_t)ch;
+        return 0;
+    }
+
+    int32_t _ow_stb_write_solid_png(const char *path, int32_t w, int32_t h, int32_t r, int32_t g, int32_t b, int32_t a) {
+        if (!path || w <= 0 || h <= 0) return -1;
+        size_t n = (size_t)w * (size_t)h * 4;
+        unsigned char *buf = (unsigned char *)malloc(n);
+        if (!buf) return -2;
+        for (size_t i = 0; i < (size_t)w * (size_t)h; i++) {
+            buf[i * 4 + 0] = (unsigned char)(r & 0xFF);
+            buf[i * 4 + 1] = (unsigned char)(g & 0xFF);
+            buf[i * 4 + 2] = (unsigned char)(b & 0xFF);
+            buf[i * 4 + 3] = (unsigned char)(a & 0xFF);
+        }
+        int ok = stbi_write_png(path, w, h, 4, buf, w * 4);
+        free(buf);
+        return ok ? 0 : -3;
+    }
+}
+
+extern "C" fn _ow_stb_info(path: @cStr, outW: @cPtr<i32>, outH: @cPtr<i32>, outCh: @cPtr<i32>) -> i32;
+extern "C" fn _ow_stb_write_solid_png(path: @cStr, w: i32, h: i32, r: i32, g: i32, b: i32, a: i32) -> i32;
+
+class ImageInfo* : NSObject {
+    var width*: i32 = 0;
+    var height*: i32 = 0;
+    var channels*: i32 = 0;
+}
+
+fn info*(path: String) -> (ImageInfo?, NSError?) {
+    var w: i32 = 0;
+    var h: i32 = 0;
+    var ch: i32 = 0;
+    let rc = _ow_stb_info(path.UTF8String(), &w, &h, &ch);
+    if rc != 0 {
+        return (nil, makeError("owift.stb", rc as i64, "Failed to inspect image"));
+    }
+    let out = ImageInfo();
+    out.width = w;
+    out.height = h;
+    out.channels = ch;
+    return (out, nil);
+}
+
+fn write_solid_png*(path: String, width: i32, height: i32, r: i32, g: i32, b: i32, a: i32) -> (bool, NSError?) {
+    let rc = _ow_stb_write_solid_png(path.UTF8String(), width, height, r, g, b, a);
+    if rc == 0 {
+        return (true, nil);
+    }
+    return (false, makeError("owift.stb", rc as i64, "Failed to write PNG"));
+}

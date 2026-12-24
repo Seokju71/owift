@@ -683,10 +683,12 @@ func analyzeProject(root, singleFile string) (*analyzer.Result, *config.Config, 
 			return nil, nil, "", nil, nil, nil, "", err
 		}
 		entryModName = analyzer.DeriveModuleName(cfg.Package.Entry)
+		resolveCLibsDirs(cfg, root)
 
 		// Collect shared dependency modules from [dependencies]
 		for depName, depRel := range cfg.Dependencies {
 			depRoot := resolveDependencyRoot(root, depName, depRel)
+			mergeDepCLibs(cfg, depRoot)
 			depSrc := filepath.Join(depRoot, "src")
 			if _, err := os.Stat(depSrc); err != nil {
 				return nil, nil, "", nil, nil, nil, "", fmt.Errorf("dependency %q src directory not found at %s", depName, depSrc)
@@ -803,8 +805,18 @@ func cmdBuild(root string, release, verbose, isRun, appBundle bool, singleFile s
 
 	buildDir := filepath.Join(root, ".owift-build")
 	outBin := filepath.Join(buildDir, cfg.Package.Name)
-	if !isRun && !appBundle {
-		outBin = filepath.Join(root, cfg.Package.Name)
+	if singleFile != "" && !appBundle {
+		srcDir := filepath.Dir(singleFile)
+		outBin = filepath.Join(srcDir, cfg.Package.Name)
+		if abs, aErr := filepath.Abs(outBin); aErr == nil {
+			outBin = abs
+		}
+	} else if !appBundle {
+		distDir := filepath.Join(root, "dist")
+		if mkErr := os.MkdirAll(distDir, 0o755); mkErr != nil {
+			return "", mkErr
+		}
+		outBin = filepath.Join(distDir, cfg.Package.Name)
 	}
 	res, err := compiler.Build(units, compiler.Options{
 		BuildDir:  buildDir,
@@ -830,4 +842,47 @@ func cmdBuild(root string, release, verbose, isRun, appBundle bool, singleFile s
 		return compiler.CreateAppBundle(root, outBin, cfg)
 	}
 	return outBin, nil
+}
+
+func appendUniqueStr(dst *[]string, val string) {
+	for _, cur := range *dst {
+		if cur == val {
+			return
+		}
+	}
+	*dst = append(*dst, val)
+}
+
+func resolveCLibsDirs(cfg *config.Config, baseDir string) {
+	absBase, err := filepath.Abs(baseDir)
+	if err != nil {
+		absBase = baseDir
+	}
+	for i, inc := range cfg.CLibs.IncludeDirs {
+		if !filepath.IsAbs(inc) {
+			cfg.CLibs.IncludeDirs[i] = filepath.Join(absBase, inc)
+		}
+	}
+	for i, dir := range cfg.CLibs.LibDirs {
+		if !filepath.IsAbs(dir) {
+			cfg.CLibs.LibDirs[i] = filepath.Join(absBase, dir)
+		}
+	}
+}
+
+func mergeDepCLibs(dst *config.Config, depRoot string) {
+	depCfg, err := config.LoadFile(filepath.Join(depRoot, "owift.toml"))
+	if err != nil {
+		return
+	}
+	resolveCLibsDirs(depCfg, depRoot)
+	for _, inc := range depCfg.CLibs.IncludeDirs {
+		appendUniqueStr(&dst.CLibs.IncludeDirs, inc)
+	}
+	for _, dir := range depCfg.CLibs.LibDirs {
+		appendUniqueStr(&dst.CLibs.LibDirs, dir)
+	}
+	for _, lib := range depCfg.CLibs.Libs {
+		appendUniqueStr(&dst.CLibs.Libs, lib)
+	}
 }

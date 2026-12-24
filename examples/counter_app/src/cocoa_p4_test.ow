@@ -1,0 +1,47 @@
+import cocoa_ui.app as app
+import cocoa_ui.controls as ui
+import cocoa_ui.clipboard as clip
+import cocoa_ui.menu as menu
+
+fn test_progress_popup_textview*() -> void {
+    let win = app.window("P4 Widgets", 400.0, 300.0);
+
+    let pb = ui.progress_bar(win, 0.0, 100.0, 25.0, 20.0, 250.0, 200.0, 20.0);
+    assertEq(pb.value(), 25.0, "progress initial value");
+    pb.setValue(75.0);
+    assertEq(pb.value(), 75.0, "progress updated value");
+    pb.setIndeterminate(true);
+    pb.setIndeterminate(false);
+
+    let popup = ui.popup_button(win, ["Alpha", "Beta"], 20.0, 210.0, 160.0, 26.0);
+    assertEq(popup.selectedIndex(), 0, "popup initial index");
+    assertEq(popup.selectedTitle(), "Alpha", "popup initial title");
+    popup.addItem("Gamma");
+    popup.selectIndex(2);
+    assertEq(popup.selectedIndex(), 2, "popup selected index 2");
+    assertEq(popup.selectedTitle(), "Gamma", "popup selected title Gamma");
+
+    let tv = ui.text_view(win, 20.0, 20.0, 360.0, 170.0);
+    tv.setText("Hello\nMultiline");
+    assertEq(tv.text(), "Hello\nMultiline", "textview text");
+    tv.setFontSize(14.0);
+    tv.setEditable(false);
+}
+
+fn test_clipboard_menu_timer*() -> void {
+    clip.set_text("owift-clipboard-check");
+    // General pasteboard daemon may be restricted in headless/sandboxed runs.
+    if let got = clip.get_text() {
+        assertEq(got, "owift-clipboard-check", "clipboard round-trip");
+    }
+    clip.clear();
+
+    menu.install_default_menu("OwiftTest");
+
+    var ticks: i32 = 0;
+    let t = app.every(500, () -> void {
+        ticks += 1;
+    });
+    t.stop();
+    t.stop();
+}

@@ -1,0 +1,12 @@
+# cJSON (MIT) vendor library + Owift wrapper (macOS 10.9+)
+[package]
+name = "cjson"
+entry = "src/cjson.ow"
+
+[build]
+macos_min = "10.9"
+arch = "x86_64"
+frameworks = ["Foundation"]
+
+[c_libs]
+include_dirs = ["include"]

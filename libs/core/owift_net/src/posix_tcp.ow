@@ -56,10 +56,6 @@
     void _ow_posix_close(int32_t fd) {
         if (fd >= 0) close(fd);
     }
-
-    static NSError *_ow_posix_err(int32_t code, NSString *msg) {
-        return [NSError errorWithDomain:@"owift.net.posix" code:(NSInteger)code userInfo:@{NSLocalizedDescriptionKey: msg}];
-    }
 }
 
 extern "C" fn _ow_posix_connect(host: @cStr, port: i32) -> i32;
@@ -68,9 +64,7 @@ extern "C" fn _ow_posix_recv(fd: i32, buf: @cPtr, maxBytes: i32) -> i32;
 extern "C" fn _ow_posix_close(fd: i32) -> void;
 
 fn _posix_err(code: i32, msg: String) -> NSError {
-    var outErr: NSError? = nil;
-    @objc { outErr = _ow_posix_err(code, msg); }
-    return outErr!;
+    return makeError("owift.net.posix", code as i64, msg);
 }
 
 class PosixTcpClient* : NSObject {

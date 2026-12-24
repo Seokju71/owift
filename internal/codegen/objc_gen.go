@@ -373,6 +373,9 @@ func (g *Generator) GenerateModule(mod *analyzer.ModuleInfo, isEntry bool) *Gene
 		m.writeln("static inline _ow_tuple_opt_String_opt_NSError _ow_io_read_file(NSString *path) { _ow_rt_check(\"readFile\"); if (!path || [path length] == 0) { NSError *e = [NSError errorWithDomain:@\"owift.io\" code:22 userInfo:@{NSLocalizedDescriptionKey: @\"empty or nil path\"}]; return (_ow_tuple_opt_String_opt_NSError){ ._0 = nil, ._1 = e }; } NSError * __autoreleasing err = nil; NSString *s = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:&err]; return (_ow_tuple_opt_String_opt_NSError){ ._0 = s, ._1 = err }; }")
 		m.writeln("static inline _ow_tuple_bool_opt_NSError _ow_io_write_file(NSString *path, NSString *text) { _ow_rt_check(\"writeFile\"); if (!path || [path length] == 0) { NSError *e = [NSError errorWithDomain:@\"owift.io\" code:22 userInfo:@{NSLocalizedDescriptionKey: @\"empty or nil path\"}]; return (_ow_tuple_bool_opt_NSError){ ._0 = NO, ._1 = e }; } NSError * __autoreleasing err = nil; BOOL ok = [(text ?: @\"\") writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:&err]; return (_ow_tuple_bool_opt_NSError){ ._0 = ok, ._1 = err }; }")
 		m.writeln("static inline BOOL _ow_io_file_exists(NSString *path) { return (path != nil && [path length] > 0 && [[NSFileManager defaultManager] fileExistsAtPath:path]); }")
+		m.writeln("static inline BOOL _ow_io_is_dir(NSString *path) { if (!path || [path length] == 0) return NO; BOOL dirFlag = NO; BOOL ex = [[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&dirFlag]; return (ex && dirFlag); }")
+		m.writeln("static inline BOOL _ow_io_is_file(NSString *path) { if (!path || [path length] == 0) return NO; BOOL dirFlag = NO; BOOL ex = [[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&dirFlag]; return (ex && !dirFlag); }")
+		m.writeln("static inline NSError * _ow_make_error(NSString *domain, int64_t code, NSString *msg) { return [NSError errorWithDomain:(domain ?: @\"owift\") code:(NSInteger)code userInfo:@{NSLocalizedDescriptionKey: (msg ?: @\"\")}]; }")
 		m.writeln("static inline NSString * _ow_str_from_cp(int64_t cp) { if (cp < 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return @\"\"; uint32_t u = (uint32_t)cp; return [[NSString alloc] initWithBytes:&u length:4 encoding:NSUTF32LittleEndianStringEncoding] ?: @\"\"; }")
 		m.writeln("")
 	}
@@ -1373,6 +1376,14 @@ func (g *Generator) inferExprType(mod *analyzer.ModuleInfo, expr ast.Expr, local
 				}}
 			case "fileExists":
 				return &ast.NamedType{Name: "bool"}
+			case "isDirectory", "isRegularFile":
+				if _, shadowed := mod.Scope.Lookup(cal.Name); !shadowed {
+					return &ast.NamedType{Name: "bool"}
+				}
+			case "makeError":
+				if _, shadowed := mod.Scope.Lookup(cal.Name); !shadowed {
+					return &ast.NamedType{Name: "NSError"}
+				}
 			case "nowMs":
 				if _, shadowed := mod.Scope.Lookup(cal.Name); !shadowed {
 					return &ast.NamedType{Name: "i64"}

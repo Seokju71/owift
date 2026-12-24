@@ -1,0 +1,12 @@
+# Owift SQLite3 Wrapper Package (macOS 10.9+ Baseline)
+[package]
+name = "owift_db"
+entry = "src/sqlite.ow"
+
+[build]
+macos_min = "10.9"
+arch = "x86_64"
+frameworks = ["Foundation"]
+
+[c_libs]
+libs = ["sqlite3"]

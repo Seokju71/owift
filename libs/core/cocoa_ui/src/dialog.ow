@@ -1,13 +1,7 @@
 // cocoa_ui.dialog — macOS 10.9+ compatible file panels and alerts
 
 fn _dialog_err(code: i64, msg: String) -> NSError {
-    var outErr: NSError? = nil;
-    @objc {
-        outErr = [NSError errorWithDomain:@"owift.cocoa_ui.dialog"
-                                     code:(NSInteger)code
-                                 userInfo:@{NSLocalizedDescriptionKey: msg}];
-    }
-    return outErr!;
+    return makeError("owift.cocoa_ui.dialog", code, msg);
 }
 
 fn open_file*(title: String) -> (String?, NSError?) {

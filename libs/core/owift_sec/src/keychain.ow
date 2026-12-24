@@ -71,10 +71,6 @@
         out[numBytes * 2] = '\0';
         return 0;
     }
-
-    static NSError *_ow_sec_err(NSString *domain, int32_t code, NSString *msg) {
-        return [NSError errorWithDomain:domain code:(NSInteger)code userInfo:@{NSLocalizedDescriptionKey: msg}];
-    }
 }
 
 extern "C" fn _ow_sec_set_c(service: @cStr, account: @cStr, value: @cStr) -> i32;
@@ -83,9 +79,7 @@ extern "C" fn _ow_sec_delete_c(service: @cStr, account: @cStr) -> i32;
 extern "C" fn _ow_sec_random_hex_c(numBytes: i32, buf: @cPtr, cap: i32) -> i32;
 
 fn _make_err(code: i32, msg: String) -> NSError {
-    var outErr: NSError? = nil;
-    @objc { outErr = _ow_sec_err(@"owift.sec", code, msg); }
-    return outErr!;
+    return makeError("owift.sec", code as i64, msg);
 }
 
 fn set*(service: String, account: String, value: String) -> (bool, NSError?) {

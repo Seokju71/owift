@@ -1,0 +1,43 @@
+// cocoa_ui.clipboard — macOS NSPasteboard text helpers (macOS 10.9+)
+
+@objc {
+    static NSString *_ow_pb_string_type(void) {
+        #if defined(__MAC_10_13) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_10_13
+        if (@available(macOS 10.13, *)) {
+            return NSPasteboardTypeString;
+        }
+        #endif
+        return NSStringPboardType;
+    }
+
+    NSString *_ow_pb_get_text(void) {
+        NSPasteboard *pb = [NSPasteboard generalPasteboard];
+        return [pb stringForType:_ow_pb_string_type()];
+    }
+
+    void _ow_pb_set_text(NSString *text) {
+        NSPasteboard *pb = [NSPasteboard generalPasteboard];
+        [pb clearContents];
+        [pb setString:(text ?: @"") forType:_ow_pb_string_type()];
+    }
+
+    void _ow_pb_clear(void) {
+        [[NSPasteboard generalPasteboard] clearContents];
+    }
+}
+
+extern "C" fn _ow_pb_get_text() -> String?;
+extern "C" fn _ow_pb_set_text(text: String) -> void;
+extern "C" fn _ow_pb_clear() -> void;
+
+fn get_text*() -> String? {
+    return _ow_pb_get_text();
+}
+
+fn set_text*(text: String) -> void {
+    _ow_pb_set_text(text);
+}
+
+fn clear*() -> void {
+    _ow_pb_clear();
+}

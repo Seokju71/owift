@@ -1,0 +1,435 @@
+// clap — Official CLAP 1.2.11 (CLever Audio Plugin) wrapper for Owift (macOS 10.9+)
+// Low-level C ABI / dlopen / clap_plugin_entry_t live in 1 internal @objc shim.
+// Public API is pure Owift returning `(T?, NSError?)` via built-in `makeError`.
+
+@objc {
+#include <dlfcn.h>
+#include <stdlib.h>
+#include <string.h>
+#include <clap/clap.h>
+
+    int32_t _ow_clap_ver_major(void) { return (int32_t)CLAP_VERSION_MAJOR; }
+    int32_t _ow_clap_ver_minor(void) { return (int32_t)CLAP_VERSION_MINOR; }
+    int32_t _ow_clap_ver_rev(void) { return (int32_t)CLAP_VERSION_REVISION; }
+
+    BOOL _ow_clap_ver_compatible(int32_t major, int32_t minor, int32_t rev) {
+        clap_version_t v = { (uint32_t)major, (uint32_t)minor, (uint32_t)rev };
+        return clap_version_is_compatible(v) ? YES : NO;
+    }
+
+    // ---- Host side: dlopen + clap_entry + clap_plugin_factory ----
+
+    void *_ow_clap_dlopen_bundle(const char *path) {
+        if (!path || path[0] == '\0') return NULL;
+        return dlopen(path, RTLD_LOCAL | RTLD_LAZY);
+    }
+
+    void *_ow_clap_entry_from_handle(void *handle) {
+        if (!handle) return NULL;
+        return dlsym(handle, "clap_entry");
+    }
+
+    void _ow_clap_dlclose(void *handle) {
+        if (handle) dlclose(handle);
+    }
+
+    BOOL _ow_clap_entry_init(void *rawEntry, const char *pluginPath) {
+        if (!rawEntry || !pluginPath) return NO;
+        const clap_plugin_entry_t *entry = (const clap_plugin_entry_t *)rawEntry;
+        if (!entry->init || !clap_version_is_compatible(entry->clap_version)) return NO;
+        return entry->init(pluginPath) ? YES : NO;
+    }
+
+    void _ow_clap_entry_deinit(void *rawEntry) {
+        if (!rawEntry) return;
+        const clap_plugin_entry_t *entry = (const clap_plugin_entry_t *)rawEntry;
+        if (entry->deinit) entry->deinit();
+    }
+
+    int32_t _ow_clap_factory_plugin_count(void *rawEntry) {
+        if (!rawEntry) return 0;
+        const clap_plugin_entry_t *entry = (const clap_plugin_entry_t *)rawEntry;
+        if (!entry->get_factory) return 0;
+        const clap_plugin_factory_t *factory =
+            (const clap_plugin_factory_t *)entry->get_factory(CLAP_PLUGIN_FACTORY_ID);
+        if (!factory || !factory->get_plugin_count) return 0;
+        return (int32_t)factory->get_plugin_count(factory);
+    }
+
+    static const clap_plugin_descriptor_t *_ow_clap_get_desc(void *rawEntry, int32_t idx) {
+        if (!rawEntry || idx < 0) return NULL;
+        const clap_plugin_entry_t *entry = (const clap_plugin_entry_t *)rawEntry;
+        if (!entry->get_factory) return NULL;
+        const clap_plugin_factory_t *factory =
+            (const clap_plugin_factory_t *)entry->get_factory(CLAP_PLUGIN_FACTORY_ID);
+        if (!factory || !factory->get_plugin_descriptor) return NULL;
+        return factory->get_plugin_descriptor(factory, (uint32_t)idx);
+    }
+
+    NSString *_ow_clap_desc_field(void *rawEntry, int32_t idx, int32_t fieldId) {
+        const clap_plugin_descriptor_t *d = _ow_clap_get_desc(rawEntry, idx);
+        if (!d) return @"";
+        const char *cs = NULL;
+        switch (fieldId) {
+            case 0: cs = d->id; break;
+            case 1: cs = d->name; break;
+            case 2: cs = d->vendor; break;
+            case 3: cs = d->url; break;
+            case 4: cs = d->version; break;
+            case 5: cs = d->description; break;
+            default: cs = NULL; break;
+        }
+        return cs ? [NSString stringWithUTF8String:cs] : @"";
+    }
+
+    // ---- In-process loopback self-test plugin (demonstrates plugin + host ABI) ----
+
+    typedef struct {
+        clap_plugin_t plugin;
+        const clap_host_t *host;
+        double sample_rate;
+        float gain;
+        bool active;
+        bool processing;
+    } _OwLoopbackPlugin;
+
+    static const clap_plugin_descriptor_t _ow_loopback_desc = {
+        .clap_version = CLAP_VERSION_INIT,
+        .id = "org.owift.clap.loopback-gain",
+        .name = "Owift Loopback Gain",
+        .vendor = "Owift",
+        .url = "https://github.com/owift",
+        .manual_url = "",
+        .support_url = "",
+        .version = "0.1.0",
+        .description = "Minimal real-time stereo gain plugin for CLAP ABI verification",
+        .features = (const char *const[]){ CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, CLAP_PLUGIN_FEATURE_UTILITY, NULL },
+    };
+
+    static bool _ow_lb_init(const clap_plugin_t *plugin) { (void)plugin; return true; }
+    static void _ow_lb_destroy(const clap_plugin_t *plugin) {
+        _OwLoopbackPlugin *p = (_OwLoopbackPlugin *)plugin->plugin_data;
+        free(p);
+    }
+    static bool _ow_lb_activate(const clap_plugin_t *plugin, double sr, uint32_t minF, uint32_t maxF) {
+        (void)minF; (void)maxF;
+        _OwLoopbackPlugin *p = (_OwLoopbackPlugin *)plugin->plugin_data;
+        p->sample_rate = sr;
+        p->active = true;
+        return true;
+    }
+    static void _ow_lb_deactivate(const clap_plugin_t *plugin) {
+        _OwLoopbackPlugin *p = (_OwLoopbackPlugin *)plugin->plugin_data;
+        p->active = false;
+    }
+    static bool _ow_lb_start_proc(const clap_plugin_t *plugin) {
+        _OwLoopbackPlugin *p = (_OwLoopbackPlugin *)plugin->plugin_data;
+        p->processing = true;
+        return true;
+    }
+    static void _ow_lb_stop_proc(const clap_plugin_t *plugin) {
+        _OwLoopbackPlugin *p = (_OwLoopbackPlugin *)plugin->plugin_data;
+        p->processing = false;
+    }
+    static void _ow_lb_reset(const clap_plugin_t *plugin) { (void)plugin; }
+    static clap_process_status _ow_lb_process(const clap_plugin_t *plugin, const clap_process_t *proc) {
+        _OwLoopbackPlugin *p = (_OwLoopbackPlugin *)plugin->plugin_data;
+        if (!p || !proc || proc->audio_inputs_count < 1 || proc->audio_outputs_count < 1) {
+            return CLAP_PROCESS_ERROR;
+        }
+        uint32_t frames = proc->frames_count;
+        uint32_t chCount = proc->audio_inputs[0].channel_count;
+        if (proc->audio_outputs[0].channel_count < chCount) {
+            chCount = proc->audio_outputs[0].channel_count;
+        }
+        for (uint32_t ch = 0; ch < chCount; ch++) {
+            float *inBuf = proc->audio_inputs[0].data32[ch];
+            float *outBuf = proc->audio_outputs[0].data32[ch];
+            if (!inBuf || !outBuf) continue;
+            for (uint32_t i = 0; i < frames; i++) {
+                outBuf[i] = inBuf[i] * p->gain;
+            }
+        }
+        return CLAP_PROCESS_CONTINUE;
+    }
+    static const void *_ow_lb_get_ext(const clap_plugin_t *plugin, const char *id) {
+        (void)plugin; (void)id; return NULL;
+    }
+    static void _ow_lb_on_main_thread(const clap_plugin_t *plugin) { (void)plugin; }
+
+    static const clap_plugin_t *_ow_lb_create_plugin(const clap_plugin_factory_t *factory, const clap_host_t *host, const char *plugin_id) {
+        (void)factory;
+        if (!plugin_id || strcmp(plugin_id, _ow_loopback_desc.id) != 0) return NULL;
+        _OwLoopbackPlugin *p = (_OwLoopbackPlugin *)calloc(1, sizeof(_OwLoopbackPlugin));
+        if (!p) return NULL;
+        p->host = host;
+        p->gain = 0.5f;
+        p->plugin.desc = &_ow_loopback_desc;
+        p->plugin.plugin_data = p;
+        p->plugin.init = _ow_lb_init;
+        p->plugin.destroy = _ow_lb_destroy;
+        p->plugin.activate = _ow_lb_activate;
+        p->plugin.deactivate = _ow_lb_deactivate;
+        p->plugin.start_processing = _ow_lb_start_proc;
+        p->plugin.stop_processing = _ow_lb_stop_proc;
+        p->plugin.reset = _ow_lb_reset;
+        p->plugin.process = _ow_lb_process;
+        p->plugin.get_extension = _ow_lb_get_ext;
+        p->plugin.on_main_thread = _ow_lb_on_main_thread;
+        return &p->plugin;
+    }
+
+    static uint32_t _ow_lb_factory_count(const clap_plugin_factory_t *f) { (void)f; return 1; }
+    static const clap_plugin_descriptor_t *_ow_lb_factory_desc(const clap_plugin_factory_t *f, uint32_t idx) {
+        (void)f;
+        return idx == 0 ? &_ow_loopback_desc : NULL;
+    }
+
+    static const clap_plugin_factory_t _ow_lb_factory = {
+        .get_plugin_count = _ow_lb_factory_count,
+        .get_plugin_descriptor = _ow_lb_factory_desc,
+        .create_plugin = _ow_lb_create_plugin,
+    };
+
+    static bool _ow_lb_entry_init(const char *path) { (void)path; return true; }
+    static void _ow_lb_entry_deinit(void) {}
+    static const void *_ow_lb_entry_get_factory(const char *fid) {
+        if (fid && strcmp(fid, CLAP_PLUGIN_FACTORY_ID) == 0) return &_ow_lb_factory;
+        return NULL;
+    }
+
+    static const clap_plugin_entry_t _ow_lb_entry = {
+        .clap_version = CLAP_VERSION_INIT,
+        .init = _ow_lb_entry_init,
+        .deinit = _ow_lb_entry_deinit,
+        .get_factory = _ow_lb_entry_get_factory,
+    };
+
+    void *_ow_clap_loopback_entry(void) {
+        return (void *)&_ow_lb_entry;
+    }
+
+    static const void *_ow_host_get_ext(const clap_host_t *h, const char *id) { (void)h; (void)id; return NULL; }
+    static void _ow_host_nop(const clap_host_t *h) { (void)h; }
+
+    float _ow_clap_run_loopback_gain(float sample, float gain) {
+        static const clap_host_t host = {
+            .clap_version = CLAP_VERSION_INIT,
+            .host_data = NULL,
+            .name = "OwiftHost",
+            .vendor = "Owift",
+            .url = "https://github.com/owift",
+            .version = "0.1.0",
+            .get_extension = _ow_host_get_ext,
+            .request_restart = _ow_host_nop,
+            .request_process = _ow_host_nop,
+            .request_callback = _ow_host_nop,
+        };
+        const clap_plugin_factory_t *factory =
+            (const clap_plugin_factory_t *)_ow_lb_entry.get_factory(CLAP_PLUGIN_FACTORY_ID);
+        const clap_plugin_t *pl = factory->create_plugin(factory, &host, _ow_loopback_desc.id);
+        if (!pl) return -1.0f;
+        ((_OwLoopbackPlugin *)pl->plugin_data)->gain = gain;
+        if (!pl->init(pl)) { pl->destroy(pl); return -2.0f; }
+        if (!pl->activate(pl, 48000.0, 64, 512)) { pl->destroy(pl); return -3.0f; }
+        if (!pl->start_processing(pl)) { pl->deactivate(pl); pl->destroy(pl); return -4.0f; }
+
+        float inL[4] = { sample, sample, sample, sample };
+        float outL[4] = { 0, 0, 0, 0 };
+        float *inPtrs[1] = { inL };
+        float *outPtrs[1] = { outL };
+        clap_audio_buffer_t inBus = { .data32 = inPtrs, .data64 = NULL, .channel_count = 1, .latency = 0, .constant_mask = 0 };
+        clap_audio_buffer_t outBus = { .data32 = outPtrs, .data64 = NULL, .channel_count = 1, .latency = 0, .constant_mask = 0 };
+        clap_process_t proc = {
+            .steady_time = 0,
+            .frames_count = 4,
+            .transport = NULL,
+            .audio_inputs = &inBus,
+            .audio_outputs = &outBus,
+            .audio_inputs_count = 1,
+            .audio_outputs_count = 1,
+            .in_events = NULL,
+            .out_events = NULL,
+        };
+        clap_process_status st = pl->process(pl, &proc);
+        float result = (st == CLAP_PROCESS_CONTINUE) ? outL[0] : -5.0f;
+
+        pl->stop_processing(pl);
+        pl->deactivate(pl);
+        pl->destroy(pl);
+        return result;
+    }
+}
+
+extern "C" fn _ow_clap_ver_major() -> i32;
+extern "C" fn _ow_clap_ver_minor() -> i32;
+extern "C" fn _ow_clap_ver_rev() -> i32;
+extern "C" fn _ow_clap_ver_compatible(major: i32, minor: i32, rev: i32) -> bool;
+extern "C" fn _ow_clap_dlopen_bundle(path: @cStr) -> @cPtr;
+extern "C" fn _ow_clap_entry_from_handle(handle: @cPtr) -> @cPtr;
+extern "C" fn _ow_clap_dlclose(handle: @cPtr) -> void;
+extern "C" fn _ow_clap_entry_init(rawEntry: @cPtr, pluginPath: @cStr) -> bool;
+extern "C" fn _ow_clap_entry_deinit(rawEntry: @cPtr) -> void;
+extern "C" fn _ow_clap_factory_plugin_count(rawEntry: @cPtr) -> i32;
+extern "C" fn _ow_clap_desc_field(rawEntry: @cPtr, idx: i32, fieldId: i32) -> String;
+extern "C" fn _ow_clap_loopback_entry() -> @cPtr;
+extern "C" fn _ow_clap_run_loopback_gain(sample: f32, gain: f32) -> f32;
+
+fn version_major*() -> i32 {
+    return _ow_clap_ver_major();
+}
+
+fn version_minor*() -> i32 {
+    return _ow_clap_ver_minor();
+}
+
+fn version_revision*() -> i32 {
+    return _ow_clap_ver_rev();
+}
+
+fn version_string*() -> String {
+    let maj = version_major();
+    let min = version_minor();
+    let rev = version_revision();
+    return "${maj}.${min}.${rev}";
+}
+
+fn is_version_compatible*(major: i32, minor: i32, rev: i32) -> bool {
+    return _ow_clap_ver_compatible(major, minor, rev);
+}
+
+fn default_search_paths*() -> [String] {
+    var paths: [String] = ["/Library/Audio/Plug-Ins/CLAP"];
+    if let home = NSProcessInfo.processInfo().environment()["HOME"] {
+        paths.append("${home}/Library/Audio/Plug-Ins/CLAP");
+    }
+    return paths;
+}
+
+class PluginInfo* : NSObject {
+    var pluginId*: String = "";
+    var name*: String = "";
+    var vendor*: String = "";
+    var url*: String = "";
+    var version*: String = "";
+    var summary*: String = "";
+}
+
+fn _read_plugin_info(rawEntry: @cPtr, idx: i32) -> PluginInfo {
+    let info = PluginInfo();
+    info.pluginId = _ow_clap_desc_field(rawEntry, idx, 0);
+    info.name = _ow_clap_desc_field(rawEntry, idx, 1);
+    info.vendor = _ow_clap_desc_field(rawEntry, idx, 2);
+    info.url = _ow_clap_desc_field(rawEntry, idx, 3);
+    info.version = _ow_clap_desc_field(rawEntry, idx, 4);
+    info.summary = _ow_clap_desc_field(rawEntry, idx, 5);
+    return info;
+}
+
+class ClapBundle* : NSObject {
+    var _handle: @cPtr;
+    var _entry: @cPtr;
+    var _initialized: bool;
+    var _closed: bool;
+
+    deinit {
+        self.close();
+    }
+
+    fn plugin_count*() -> i32 {
+        if self._closed || self._entry == nil {
+            return 0;
+        }
+        return _ow_clap_factory_plugin_count(self._entry);
+    }
+
+    fn plugin_info*(index: i32) -> PluginInfo? {
+        if self._closed || self._entry == nil || index < 0 || index >= self.plugin_count() {
+            return nil;
+        }
+        return _read_plugin_info(self._entry, index);
+    }
+
+    fn list_plugins*() -> [PluginInfo] {
+        var out: [PluginInfo] = [];
+        let n = self.plugin_count();
+        var i: i32 = 0;
+        while i < n {
+            if let info = self.plugin_info(i) {
+                out.append(info);
+            }
+            i = i + 1;
+        }
+        return out;
+    }
+
+    fn close*() -> void {
+        if self._closed {
+            return;
+        }
+        self._closed = true;
+        if self._initialized && self._entry != nil {
+            _ow_clap_entry_deinit(self._entry);
+            self._initialized = false;
+        }
+        if self._handle != nil {
+            _ow_clap_dlclose(self._handle);
+            self._handle = nil;
+        }
+        self._entry = nil;
+    }
+}
+
+fn load_bundle*(binaryPath: String) -> (ClapBundle?, NSError?) {
+    if binaryPath.isEmpty() {
+        return (nil, makeError("owift.clap", -1, "Empty CLAP bundle binary path"));
+    }
+    let handle = _ow_clap_dlopen_bundle(binaryPath.UTF8String());
+    if handle == nil {
+        return (nil, makeError("owift.clap", -2, "dlopen failed for CLAP bundle"));
+    }
+    let entry = _ow_clap_entry_from_handle(handle);
+    if entry == nil {
+        _ow_clap_dlclose(handle);
+        return (nil, makeError("owift.clap", -3, "Missing clap_entry symbol"));
+    }
+    if !_ow_clap_entry_init(entry, binaryPath.UTF8String()) {
+        _ow_clap_dlclose(handle);
+        return (nil, makeError("owift.clap", -4, "clap_entry->init failed"));
+    }
+    let b = ClapBundle();
+    b._handle = handle;
+    b._entry = entry;
+    b._initialized = true;
+    b._closed = false;
+    return (b, nil);
+}
+
+fn scan_bundle_plugins*(binaryPath: String) -> ([PluginInfo]?, NSError?) {
+    let (bundleOpt, err) = load_bundle(binaryPath);
+    if err != nil {
+        return (nil, err);
+    }
+    guard let b = bundleOpt else {
+        return (nil, makeError("owift.clap", -1, "CLAP bundle is nil"));
+    }
+    let list = b.list_plugins();
+    b.close();
+    return (list, nil);
+}
+
+fn loopback_plugin_infos*() -> [PluginInfo] {
+    let entry = _ow_clap_loopback_entry();
+    let n = _ow_clap_factory_plugin_count(entry);
+    var out: [PluginInfo] = [];
+    var i: i32 = 0;
+    while i < n {
+        out.append(_read_plugin_info(entry, i));
+        i = i + 1;
+    }
+    return out;
+}
+
+fn loopback_process_gain*(sample: f32, gain: f32) -> f32 {
+    return _ow_clap_run_loopback_gain(sample, gain);
+}

@@ -1,0 +1,23 @@
+import miniaudio.miniaudio as ma
+
+fn test_miniaudio_version_and_wav_roundtrip() -> void {
+    let ver = ma.version_string();
+    assert(!ver.isEmpty(), "miniaudio version non-empty");
+
+    let path = "/tmp/owift_miniaudio_test.wav";
+    let (ok, wErr) = ma.write_sine_wav(path, 440.0, 0.1, 44100);
+    assert(ok && wErr == nil, "write sine wav");
+
+    let (infoOpt, rErr) = ma.file_info(path);
+    assert(rErr == nil, "read wav info");
+    if let info = infoOpt {
+        assertEq(info.channels, 1);
+        assertEq(info.sampleRate, 44100);
+        assert(info.totalFrames >= 4400, "approx 0.1s frames");
+    } else {
+        assert(false, "info should not be nil");
+    }
+
+    let (badInfo, badErr) = ma.file_info("/nonexistent/audio.wav");
+    assert(badInfo == nil && badErr != nil, "missing file should fail");
+}

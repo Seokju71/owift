@@ -1,0 +1,50 @@
+// std.args — Pure Owift CLI flag & option parsing helpers (0 @objc)
+
+fn all*() -> [String] {
+    let raw = args();
+    var out: [String] = [];
+    var i: i64 = 1;
+    let n = raw.count as i64;
+    while i < n {
+        out.append(raw[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn has_flag_in*(argv: [String], flag: String) -> bool {
+    var i: i64 = 0;
+    let n = argv.count as i64;
+    while i < n {
+        if argv[i] == flag {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn has_flag*(flag: String) -> bool {
+    return has_flag_in(all(), flag);
+}
+
+fn get_option_in*(argv: [String], name: String) -> String? {
+    let prefix = "${name}=";
+    var i: i64 = 0;
+    let n = argv.count as i64;
+    while i < n {
+        let item = argv[i];
+        if item.hasPrefix(prefix) {
+            return item.substringFromIndex(prefix.length());
+        }
+        if item == name && i + 1 < n {
+            return argv[i + 1];
+        }
+        i = i + 1;
+    }
+    return nil;
+}
+
+fn get_option*(name: String) -> String? {
+    return get_option_in(all(), name);
+}

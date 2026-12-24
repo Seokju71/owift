@@ -4,6 +4,10 @@ import std.json as json
 import std.regex as regex
 import std.process as proc
 import std.rt as rt
+import std.time as time
+import std.encoding as enc
+import std.log as log
+import std.args as cli
 
 fn test_path() -> void {
     let joined = path.join("/tmp/owift", "hello.ow");
@@ -136,4 +140,23 @@ fn test_rt_utilities() -> void {
     assertEq(fs64.byte_at(1) as i64, 66);
     fs64.clear();
     assertEq(fs64.len(), 0);
+}
+
+fn test_time_encoding_log_args() -> void {
+    assert(time.now_ms() > 0);
+    assertEq(time.format_epoch_utc(0.0, "yyyy-MM-dd'T'HH:mm:ss'Z'"), "1970-01-01T00:00:00Z");
+
+    let b64 = enc.base64_encode("owift");
+    assertEq(b64, "b3dpZnQ=");
+    assertEq(enc.base64_decode(b64) ?? "", "owift");
+    assertEq(enc.sha256_hex("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+
+    log.info("std.log smoke");
+
+    let argv: [String] = ["-v", "--port=8080", "--host", "localhost"];
+    assert(cli.has_flag_in(argv, "-v"));
+    assert(!cli.has_flag_in(argv, "-q"));
+    assertEq(cli.get_option_in(argv, "--port") ?? "", "8080");
+    assertEq(cli.get_option_in(argv, "--host") ?? "", "localhost");
+    assert(cli.get_option_in(argv, "--missing") == nil);
 }

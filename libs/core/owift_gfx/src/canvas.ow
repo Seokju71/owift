@@ -67,10 +67,6 @@ object Rect* {
         CGImageRelease(img);
         return ok ? 0 : -4;
     }
-
-    static NSError *_ow_gfx_err(int32_t code, NSString *msg) {
-        return [NSError errorWithDomain:@"owift.gfx" code:(NSInteger)code userInfo:@{NSLocalizedDescriptionKey: msg}];
-    }
 }
 
 extern "C" fn _ow_cg_create_bitmap(width: i32, height: i32) -> @cPtr;
@@ -79,9 +75,7 @@ extern "C" fn _ow_cg_stroke_rect(ctx: @cPtr, x: f64, y: f64, w: f64, h: f64, lw:
 extern "C" fn _ow_cg_save_png(ctx: @cPtr, cpath: @cStr) -> i32;
 
 fn _gfx_err(code: i32, msg: String) -> NSError {
-    var outErr: NSError? = nil;
-    @objc { outErr = _ow_gfx_err(code, msg); }
-    return outErr!;
+    return makeError("owift.gfx", code as i64, msg);
 }
 
 class Bitmap* : NSObject {

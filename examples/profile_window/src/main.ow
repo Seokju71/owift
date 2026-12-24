@@ -1,0 +1,92 @@
+// Pure Owift macOS GUI example — 0 @objc blocks
+import cocoa_ui.app as app
+import cocoa_ui.controls as ui
+import cocoa_ui.dialog as dialog
+
+fn main() -> void {
+    let win = app.window("Owift Profile", 460.0, 340.0);
+
+    // Header
+    let title = ui.label(win, "Welcome to Owift", 30.0, 282.0, 400.0, 36.0);
+    title.setFontSize(22.0);
+    title.alignCenter();
+
+    let subtitle = ui.label(win, "Pure Owift + Cocoa UI (0 @objc)", 30.0, 256.0, 400.0, 22.0);
+    subtitle.setFontSize(12.0);
+    subtitle.alignCenter();
+    subtitle.setColor(0.45, 0.45, 0.48, 1.0);
+
+    // Live greeting preview
+    let greeting = ui.label(win, "Hello, Owift!", 30.0, 204.0, 400.0, 36.0);
+    greeting.setFontSize(18.0);
+    greeting.alignCenter();
+    greeting.setColor(0.10, 0.40, 0.85, 1.0);
+
+    // Name input
+    let nameCaption = ui.label(win, "Name:", 30.0, 162.0, 70.0, 22.0);
+    nameCaption.setFontSize(13.0);
+    nameCaption.alignLeft();
+
+    let nameField = ui.text_field(win, "Enter your name", 105.0, 158.0, 325.0, 28.0);
+    nameField.onChange((text: String) -> void {
+        if text.isEmpty() {
+            greeting.setText("Hello, Owift!");
+        } else {
+            greeting.setText("Hello, ${text}!");
+        }
+    });
+
+    // Font size slider
+    let sizeCaption = ui.label(win, "Font Size: 18", 30.0, 118.0, 110.0, 22.0);
+    sizeCaption.setFontSize(13.0);
+    sizeCaption.alignLeft();
+
+    let sizeSlider = ui.slider(win, 12.0, 30.0, 18.0, 145.0, 116.0, 285.0, 24.0);
+    sizeSlider.onChange((v: f64) -> void {
+        let pt = v as i32;
+        greeting.setFontSize(v);
+        sizeCaption.setText("Font Size: ${pt}");
+    });
+
+    // Accent color checkbox
+    let accentCheck = ui.checkbox(win, "Use Accent Blue Color", true, 30.0, 76.0, 260.0, 24.0);
+    accentCheck.onToggle((checked: bool) -> void {
+        if checked {
+            greeting.setColor(0.10, 0.40, 0.85, 1.0);
+        } else {
+            greeting.setColor(0.15, 0.15, 0.15, 1.0);
+        }
+    });
+
+    // Action buttons
+    ui.button(win, "Apply", 110.0, 24.0, 110.0, 34.0, () -> void {
+        let name = nameField.text();
+        var display = name;
+        if display.isEmpty() {
+            display = "Owift";
+        }
+        dialog.alert("Applied", "Greeting updated for ${display}!");
+    });
+
+    let resetBtn = ui.button(win, "Reset", 240.0, 24.0, 110.0, 34.0, () -> void {
+        nameField.setText("");
+        greeting.setText("Hello, Owift!");
+        sizeSlider.setValue(18.0);
+        greeting.setFontSize(18.0);
+        sizeCaption.setText("Font Size: 18");
+        accentCheck.setChecked(true);
+        greeting.setColor(0.10, 0.40, 0.85, 1.0);
+    });
+
+    // Optional smoke-test hook for headless verification
+    if NSProcessInfo.processInfo().environment()["OWIFT_GUI_SMOKE"] != nil {
+        nameField.setText("Developer");
+        greeting.setText("Hello, Developer!");
+        print("Greeting: ${greeting.text()}");
+        resetBtn._handleTap(nil);
+        print("After reset: ${greeting.text()}");
+        return;
+    }
+
+    app.run(win);
+}

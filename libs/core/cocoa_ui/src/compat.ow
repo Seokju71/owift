@@ -1,26 +1,100 @@
 // macOS version-safe AppKit constants and baseline helpers (10.9+ compatible)
+// All SDK/runtime availability guards live in 1 internal shim.
 
-fn window_style*(resizable: bool) -> usize {
-    var base: usize = 0;
-    var resBit: usize = 0;
-    @objc {
-        #if defined(__MAC_10_12) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_10_12
-        if (@available(macOS 10.12, *)) {
-            base = (NSUInteger)(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable);
-            resBit = (NSUInteger)NSWindowStyleMaskResizable;
-        } else {
-            base = (NSUInteger)(1 | 2 | 4);
-            resBit = (NSUInteger)8;
-        }
-        #else
+@objc {
+NSUInteger _ow_cocoa_window_style(BOOL resizable) {
+    NSUInteger base = 0;
+    NSUInteger resBit = 0;
+    #if defined(__MAC_10_12) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_10_12
+    if (@available(macOS 10.12, *)) {
+        base = (NSUInteger)(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable);
+        resBit = (NSUInteger)NSWindowStyleMaskResizable;
+    } else {
         base = (NSUInteger)(1 | 2 | 4);
         resBit = (NSUInteger)8;
-        #endif
     }
-    if resizable {
-        return base bitor resBit;
+    #else
+    base = (NSUInteger)(1 | 2 | 4);
+    resBit = (NSUInteger)8;
+    #endif
+    return resizable ? (base | resBit) : base;
+}
+
+BOOL _ow_cocoa_macos_at_least(int64_t major, int64_t minor) {
+    #if defined(__MAC_10_10) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_10_10
+    if (@available(macOS 10.10, *)) {
+        NSOperatingSystemVersion v;
+        v.majorVersion = (NSInteger)major;
+        v.minorVersion = (NSInteger)minor;
+        v.patchVersion = 0;
+        return [[NSProcessInfo processInfo] isOperatingSystemAtLeastVersion:v];
     }
-    return base;
+    #endif
+    return (major < 10) || (major == 10 && minor <= 9);
+}
+
+BOOL _ow_cocoa_is_dark_mode(void) {
+    #if defined(__MAC_10_14) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_10_14
+    if (@available(macOS 10.14, *)) {
+        NSAppearance *app = [NSApp effectiveAppearance];
+        if (app != nil) {
+            NSAppearanceName match = [app bestMatchFromAppearancesWithNames:@[
+                NSAppearanceNameAqua,
+                NSAppearanceNameDarkAqua
+            ]];
+            return [match isEqualToString:NSAppearanceNameDarkAqua];
+        }
+    }
+    #endif
+    return NO;
+}
+
+BOOL _ow_cocoa_apply_appearance(NSWindow *win, BOOL dark) {
+    if (win == nil) return NO;
+    #if defined(__MAC_10_14) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_10_14
+    if (@available(macOS 10.14, *)) {
+        NSAppearanceName name = dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua;
+        NSAppearance *appearance = [NSAppearance appearanceNamed:name];
+        if (appearance != nil) {
+            [win setAppearance:appearance];
+            return YES;
+        }
+        return NO;
+    }
+    #endif
+    #if defined(__MAC_10_10) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_10_10
+    if (@available(macOS 10.10, *)) {
+        NSString *name = dark ? NSAppearanceNameVibrantDark : NSAppearanceNameAqua;
+        NSAppearance *appearance = [NSAppearance appearanceNamed:name];
+        if (appearance != nil) {
+            [win setAppearance:appearance];
+            return YES;
+        }
+    }
+    #endif
+    return NO;
+}
+
+NSImage *_ow_cocoa_system_symbol(NSString *name) {
+    #if defined(__MAC_11_0) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_11_0
+    if (@available(macOS 11.0, *)) {
+        if (name != nil && [name length] > 0) {
+            return [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
+        }
+    }
+    #endif
+    return nil;
+}
+}
+
+extern "C" fn _ow_cocoa_window_style(resizable: bool) -> usize;
+extern "C" fn _ow_cocoa_macos_at_least(major: i64, minor: i64) -> bool;
+extern "C" fn _ow_cocoa_is_dark_mode() -> bool;
+extern "C" fn _ow_cocoa_apply_appearance(win: NSWindow, dark: bool) -> bool;
+extern "C" fn _ow_cocoa_system_symbol(name: String) -> NSImage?;
+
+fn window_style*(resizable: bool) -> usize {
+    return _ow_cocoa_window_style(resizable);
 }
 
 fn default_window_style*() -> usize {
@@ -46,83 +120,17 @@ fn make_safe_window*(title: String, w: f64, h: f64) -> NSWindow {
 }
 
 fn macos_at_least*(major: i64, minor: i64) -> bool {
-    var ok: bool = false;
-    @objc {
-        #if defined(__MAC_10_10) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_10_10
-        if (@available(macOS 10.10, *)) {
-            NSOperatingSystemVersion v;
-            v.majorVersion = (NSInteger)major;
-            v.minorVersion = (NSInteger)minor;
-            v.patchVersion = 0;
-            ok = [[NSProcessInfo processInfo] isOperatingSystemAtLeastVersion:v];
-        } else {
-            ok = (major < 10) || (major == 10 && minor <= 9);
-        }
-        #else
-        ok = (major < 10) || (major == 10 && minor <= 9);
-        #endif
-    }
-    return ok;
+    return _ow_cocoa_macos_at_least(major, minor);
 }
 
 fn is_dark_mode*() -> bool {
-    var dark: bool = false;
-    @objc {
-        #if defined(__MAC_10_14) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_10_14
-        if (@available(macOS 10.14, *)) {
-            NSAppearance *app = [NSApp effectiveAppearance];
-            if (app != nil) {
-                NSAppearanceName match = [app bestMatchFromAppearancesWithNames:@[
-                    NSAppearanceNameAqua,
-                    NSAppearanceNameDarkAqua
-                ]];
-                dark = [match isEqualToString:NSAppearanceNameDarkAqua];
-            }
-        }
-        #endif
-    }
-    return dark;
+    return _ow_cocoa_is_dark_mode();
 }
 
 fn apply_window_appearance*(win: NSWindow, dark: bool) -> bool {
-    var applied: bool = false;
-    @objc {
-        #if defined(__MAC_10_14) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_10_14
-        if (@available(macOS 10.14, *)) {
-            NSAppearanceName name = dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua;
-            NSAppearance *appearance = [NSAppearance appearanceNamed:name];
-            if (appearance != nil) {
-                [win setAppearance:appearance];
-                applied = YES;
-            }
-        } else
-        #endif
-        {
-            #if defined(__MAC_10_10) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_10_10
-            if (@available(macOS 10.10, *)) {
-                NSString *name = dark ? NSAppearanceNameVibrantDark : NSAppearanceNameAqua;
-                NSAppearance *appearance = [NSAppearance appearanceNamed:name];
-                if (appearance != nil) {
-                    [win setAppearance:appearance];
-                    applied = YES;
-                }
-            }
-            #endif
-        }
-    }
-    return applied;
+    return _ow_cocoa_apply_appearance(win, dark);
 }
 
 fn system_symbol_image*(name: String) -> NSImage? {
-    var outImg: NSImage? = nil;
-    @objc {
-        #if defined(__MAC_11_0) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_11_0
-        if (@available(macOS 11.0, *)) {
-            if (name != nil && [name length] > 0) {
-                outImg = [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
-            }
-        }
-        #endif
-    }
-    return outImg;
+    return _ow_cocoa_system_symbol(name);
 }

@@ -1,0 +1,12 @@
+# stb_image / stb_image_write (MIT / Public Domain) vendor headers + Owift wrapper
+[package]
+name = "stb"
+entry = "src/image.ow"
+
+[build]
+macos_min = "10.9"
+arch = "x86_64"
+frameworks = ["Foundation"]
+
+[c_libs]
+include_dirs = ["include"]

@@ -1,0 +1,65 @@
+// std.encoding — Base64 encoding/decoding and SHA-256 hex digest (macOS 10.9+)
+
+@link("System")
+
+fn _enc_op(op: i64, input: String) -> (String?, bool) {
+    var outStr: String? = nil;
+    var ok: bool = false;
+    @objc {
+        if (op == 0) {
+            NSData *data = [(input ?: @"") dataUsingEncoding:NSUTF8StringEncoding];
+            if (data != nil) {
+                outStr = [data base64EncodedStringWithOptions:0] ?: @"";
+                ok = YES;
+            }
+        } else if (op == 1) {
+            if (input != nil && [input length] > 0) {
+                NSData *data = [[NSData alloc] initWithBase64EncodedString:input options:0];
+                if (data != nil) {
+                    NSString *decoded = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+                    if (decoded != nil) {
+                        outStr = decoded;
+                        ok = YES;
+                    }
+                }
+            }
+        } else if (op == 2) {
+            // Pure inline SHA-256 via CommonCrypto (dlsym not needed; macOS libSystem exports CC_SHA256)
+            extern unsigned char *CC_SHA256(const void *data, uint32_t len, unsigned char *md);
+            NSData *data = [(input ?: @"") dataUsingEncoding:NSUTF8StringEncoding];
+            unsigned char digest[32];
+            CC_SHA256(data.bytes, (uint32_t)data.length, digest);
+            NSMutableString *hex = [NSMutableString stringWithCapacity:64];
+            for (int i = 0; i < 32; i++) {
+                [hex appendFormat:@"%02x", digest[i]];
+            }
+            outStr = hex;
+            ok = YES;
+        }
+    }
+    return (outStr, ok);
+}
+
+fn base64_encode*(text: String) -> String {
+    let (res, _) = _enc_op(0, text);
+    if let s = res {
+        return s;
+    }
+    return "";
+}
+
+fn base64_decode*(encoded: String) -> String? {
+    let (res, ok) = _enc_op(1, encoded);
+    if ok {
+        return res;
+    }
+    return nil;
+}
+
+fn sha256_hex*(text: String) -> String {
+    let (res, _) = _enc_op(2, text);
+    if let s = res {
+        return s;
+    }
+    return "";
+}

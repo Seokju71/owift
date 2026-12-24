@@ -84,7 +84,8 @@ libs = []
 cocoa_ui = "core/cocoa_ui"
 ```
 - **정합성 규칙:** `arch = "arm64"` 단독 지정 시 `macos_min < "11.0"`이면 에러가 발생합니다. `arch = "universal"`은 `arm64` 슬라이스에 `max(macos_min, "11.0")`을 자동 적용합니다.
-- **`[dependencies]` 3계층 탐색:** 명시적 상대/절대 경로 외에도 프로젝트 로컬 `./vendor/<name>` → 전역 `~/.owift/libs/user/<name>` → `~/.owift/libs/vendor/<name>` (SDL2 등 외부 C 래퍼) → `~/.owift/libs/core/<name>` (`cocoa_ui` 등 공식 라이브러리) 순서로 자동 탐색합니다. `core/cocoa_ui`, `vendor/sdl2`처럼 계층을 직접 지정할 수도 있습니다.
+- **`[dependencies]` 3계층 탐색:** 명시적 상대/절대 경로 외에도 프로젝트 로컬 `./vendor/<name>` → 전역 `/usr/local/owift/libs/user/<name>` → `/usr/local/owift/libs/vendor/<name>` (`clap`, `miniaudio`, `stb`, `cjson` 등 사전 내장 C 래퍼) → `/usr/local/owift/libs/core/<name>` (`cocoa_ui`, `owift_db` 등 공식 라이브러리) 순서로 자동 탐색합니다. `core/cocoa_ui`, `vendor/clap`처럼 계층을 직접 지정할 수도 있으며, 각 의존 패키지의 `[c_libs] include_dirs`, `lib_dirs`, `libs`는 해당 패키지 루트 기준 절대 경로로 자동 병합됩니다.
+- **벤더 의존성은 필요한 것만 명시:** `[dependencies]`에 등록된 모든 패키지는 실제 `import` 여부와 무관하게 함께 컴파일·링크됩니다. 특히 `miniaudio.h`(~4MB)는 첫 빌드 시간을 늘릴 수 있으므로 기본 템플릿에는 주석 예시로만 두고, 실제 사용하는 패키지만 주석을 해제해 추가하세요.
 
 ---
 
@@ -130,6 +131,10 @@ import std.json as json
 | `std.regex` | `Regex`, `RegexMatch`, `compile`, `isMatch`, `find`, `findAll`, `replaceAll` |
 | `std.process` | `ProcessResult`, `run`, `runShell`, `pid`, `processArgs` |
 | `std.http` | `HttpResponse`, `request`, `get`, `post` (`NSURLSession` 동기 HTTP) |
+| `std.time` | `now_ms`, `now_sec`, `sleep_ms`, `format_epoch_sec`, `format_epoch_utc`, `iso8601_now` |
+| `std.encoding` | `base64_encode`, `base64_decode`, `sha256_hex` (`CC_SHA256`) |
+| `std.log` | `debug`, `info`, `warn`, `error` (순수 Owift, `0 @objc`) |
+| `std.args` | `all`, `has_flag`, `has_flag_in`, `get_option`, `get_option_in` (순수 Owift, `0 @objc`) |
 
 ---
 
@@ -229,7 +234,10 @@ if argv.count > 1 {
 - `readFile(path: String) -> (String?, NSError?)`: UTF-8 텍스트 파일을 읽어 `(내용, 에러)` 튜플로 반환합니다(`nil`/빈 경로/미존재 파일 시 크래시 없이 `(nil, err)` 반환).
 - `writeFile(path: String, text: String) -> (bool, NSError?)`: UTF-8 텍스트를 원자적으로 저장합니다(`nil`/빈 경로 시 `(false, err)`, `nil` 텍스트는 빈 문자열 `""`로 안전 저장).
 - `fileExists(path: String) -> bool`: 경로 존재 여부를 반환합니다(`nil`/빈 경로 시 `false`, 디렉터리도 `true`).
-- 위 4개 내장 함수는 ARC/Foundation 기반이므로 `@noarc` 함수 및 `object` 메서드 내부에서는 컴파일 에러로 차단됩니다.
+- `isDirectory(path: String) -> bool`: 디렉터리 존재 여부를 반환합니다(`nil`/빈 경로 시 `false`).
+- `isRegularFile(path: String) -> bool`: 일반 파일 존재 여부를 반환합니다(`nil`/빈 경로 시 `false`).
+- `makeError(domain: String, code: i64, msg: String) -> NSError`: `NSLocalizedDescriptionKey`가 설정된 `NSError`를 `@objc` 없이 생성합니다.
+- 위 내장 함수는 ARC/Foundation 기반이므로 `@noarc` 함수 및 `object` 메서드 내부에서는 컴파일 에러로 차단됩니다.
 
 ### 3.5 기본 수학 유틸 & 시간 (`@noarc` 포함 전역 지원)
 ```owift

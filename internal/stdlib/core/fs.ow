@@ -1,27 +1,15 @@
 // std.fs — File system, directory, and environment variable helpers
 
 fn exists*(p: String) -> bool {
-    return NSFileManager.defaultManager().fileExistsAtPath(p);
+    return fileExists(p);
 }
 
 fn isDir*(p: String) -> bool {
-    var out: bool = false;
-    @objc {
-        BOOL dirFlag = NO;
-        BOOL ex = [[NSFileManager defaultManager] fileExistsAtPath:p isDirectory:&dirFlag];
-        out = (ex && dirFlag);
-    }
-    return out;
+    return isDirectory(p);
 }
 
 fn isFile*(p: String) -> bool {
-    var out: bool = false;
-    @objc {
-        BOOL dirFlag = NO;
-        BOOL ex = [[NSFileManager defaultManager] fileExistsAtPath:p isDirectory:&dirFlag];
-        out = (ex && !dirFlag);
-    }
-    return out;
+    return isRegularFile(p);
 }
 
 fn readText*(p: String) -> String? {

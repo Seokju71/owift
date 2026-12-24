@@ -1213,6 +1213,14 @@ func (c *Checker) inferCallType(mod *ModuleInfo, e *ast.CallExpr, ss *ScopeStack
 			}}
 		case "fileExists":
 			return &ast.NamedType{Name: "bool"}
+		case "isDirectory", "isRegularFile":
+			if mod == nil || !hasSymbol(mod.Scope, cal.Name) {
+				return &ast.NamedType{Name: "bool"}
+			}
+		case "makeError":
+			if mod == nil || !hasSymbol(mod.Scope, cal.Name) {
+				return &ast.NamedType{Name: "NSError"}
+			}
 		case "fromCodePoint":
 			if mod == nil || !hasSymbol(mod.Scope, cal.Name) {
 				return &ast.NamedType{Name: "String"}
@@ -1971,6 +1979,20 @@ func (c *Checker) checkBuiltinCallArgs(mod *ModuleInfo, name string, call *ast.C
 		} else {
 			c.checkExprAssignable(mod, optStrT, call.Args[0].Value, ss, call.Args[0].Pos, fmt.Sprintf("argument of '%s'", name))
 		}
+	case "isDirectory", "isRegularFile":
+		if len(call.Args) != 1 {
+			c.diags.Errorf(call.Pos, "wrong number of arguments in call to '%s': expected 1, got %d", name, len(call.Args))
+		} else {
+			c.checkExprAssignable(mod, optStrT, call.Args[0].Value, ss, call.Args[0].Pos, fmt.Sprintf("argument of '%s'", name))
+		}
+	case "makeError":
+		if len(call.Args) != 3 {
+			c.diags.Errorf(call.Pos, "wrong number of arguments in call to 'makeError': expected 3, got %d", len(call.Args))
+		} else {
+			c.checkExprAssignable(mod, optStrT, call.Args[0].Value, ss, call.Args[0].Pos, "domain argument of 'makeError'")
+			c.checkExprAssignable(mod, &ast.NamedType{Name: "i64"}, call.Args[1].Value, ss, call.Args[1].Pos, "code argument of 'makeError'")
+			c.checkExprAssignable(mod, optStrT, call.Args[2].Value, ss, call.Args[2].Pos, "message argument of 'makeError'")
+		}
 	case "writeFile":
 		if len(call.Args) != 2 {
 			c.diags.Errorf(call.Pos, "wrong number of arguments in call to 'writeFile': expected 2, got %d", len(call.Args))
@@ -2227,6 +2249,7 @@ var builtinGlobalNames = map[string]bool{
 	// Owift runtime built-ins
 	"print": true, "nslog": true, "args": true,
 	"readFile": true, "writeFile": true, "fileExists": true,
+	"isDirectory": true, "isRegularFile": true, "makeError": true,
 	"nowMs": true, "sleepMs": true, "fromCodePoint": true,
 	"abs": true, "min": true, "max": true, "clamp": true,
 	"assert": true, "assertEq": true,

@@ -1,0 +1,12 @@
+# miniaudio (MIT-0 / Public Domain) vendor header + Owift wrapper (macOS 10.9+)
+[package]
+name = "miniaudio"
+entry = "src/miniaudio.ow"
+
+[build]
+macos_min = "10.9"
+arch = "x86_64"
+frameworks = ["Foundation", "CoreFoundation", "CoreAudio", "AudioToolbox", "AudioUnit"]
+
+[c_libs]
+include_dirs = ["include"]

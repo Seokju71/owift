@@ -31,7 +31,7 @@ mkdir -p "$PKGROOT/etc/paths.d"
 
 # Binaries
 cp "$ROOT/bin/owift" "$PKGROOT/usr/local/owift/bin/owift"
-cp "$ROOT/compiler/owiftc/owiftc" "$PKGROOT/usr/local/owift/bin/owiftc"
+cp "$ROOT/compiler/owiftc/dist/owiftc" "$PKGROOT/usr/local/owift/bin/owiftc"
 chmod 755 "$PKGROOT/usr/local/owift/bin/owift" "$PKGROOT/usr/local/owift/bin/owiftc"
 
 # Libraries (exclude build caches)

@@ -1,5 +1,86 @@
 // std.cf — Safe CoreFoundation bridge helpers and RAII handle (macOS 10.9+)
-// Isolates CFGetTypeID, __bridge, __bridge_transfer, and CFRelease rules.
+// All CFGetTypeID, __bridge, __bridge_transfer, and CFRelease rules live in 1 internal shim.
+
+@objc {
+void _ow_cf_raw_release(void *ref) {
+    if (ref != NULL) {
+        CFRelease((CFTypeRef)ref);
+    }
+}
+
+NSString *_ow_cf_raw_borrow_string(void *ref) {
+    if (ref != NULL && CFGetTypeID((CFTypeRef)ref) == CFStringGetTypeID()) {
+        return (__bridge NSString *)(CFStringRef)ref;
+    }
+    return nil;
+}
+
+NSString *_ow_cf_raw_take_string(void *ref) {
+    if (ref == NULL) return nil;
+    if (CFGetTypeID((CFTypeRef)ref) == CFStringGetTypeID()) {
+        return (__bridge_transfer NSString *)(CFStringRef)ref;
+    }
+    CFRelease((CFTypeRef)ref);
+    return nil;
+}
+
+NSDictionary *_ow_cf_raw_take_dict(void *ref) {
+    if (ref == NULL) return nil;
+    if (CFGetTypeID((CFTypeRef)ref) == CFDictionaryGetTypeID()) {
+        NSDictionary *d = (__bridge_transfer NSDictionary *)(CFDictionaryRef)ref;
+        return d != nil ? [d mutableCopy] : nil;
+    }
+    CFRelease((CFTypeRef)ref);
+    return nil;
+}
+
+BOOL _ow_cf_raw_read_i32(void *ref, void *outVal) {
+    if (ref != NULL && outVal != NULL && CFGetTypeID((CFTypeRef)ref) == CFNumberGetTypeID()) {
+        return CFNumberGetValue((CFNumberRef)ref, kCFNumberSInt32Type, (int32_t *)outVal);
+    }
+    return NO;
+}
+
+BOOL _ow_cf_raw_read_i64(void *ref, void *outVal) {
+    if (ref != NULL && outVal != NULL && CFGetTypeID((CFTypeRef)ref) == CFNumberGetTypeID()) {
+        return CFNumberGetValue((CFNumberRef)ref, kCFNumberSInt64Type, (int64_t *)outVal);
+    }
+    return NO;
+}
+
+BOOL _ow_cf_raw_read_f64(void *ref, void *outVal) {
+    if (ref != NULL && outVal != NULL && CFGetTypeID((CFTypeRef)ref) == CFNumberGetTypeID()) {
+        return CFNumberGetValue((CFNumberRef)ref, kCFNumberFloat64Type, (double *)outVal);
+    }
+    return NO;
+}
+
+BOOL _ow_cf_raw_read_bool(void *ref, void *outVal) {
+    if (ref == NULL || outVal == NULL) return NO;
+    BOOL *dst = (BOOL *)outVal;
+    if (CFGetTypeID((CFTypeRef)ref) == CFBooleanGetTypeID()) {
+        *dst = CFBooleanGetValue((CFBooleanRef)ref) ? YES : NO;
+        return YES;
+    }
+    if (CFGetTypeID((CFTypeRef)ref) == CFNumberGetTypeID()) {
+        int32_t v = 0;
+        if (CFNumberGetValue((CFNumberRef)ref, kCFNumberSInt32Type, &v)) {
+            *dst = (v != 0);
+            return YES;
+        }
+    }
+    return NO;
+}
+}
+
+extern "C" fn _ow_cf_raw_release(ref: @cPtr?) -> void;
+extern "C" fn _ow_cf_raw_borrow_string(ref: @cPtr?) -> String?;
+extern "C" fn _ow_cf_raw_take_string(ref: @cPtr?) -> String?;
+extern "C" fn _ow_cf_raw_take_dict(ref: @cPtr?) -> Dict<String, NSObject>?;
+extern "C" fn _ow_cf_raw_read_i32(ref: @cPtr?, outVal: @cPtr) -> bool;
+extern "C" fn _ow_cf_raw_read_i64(ref: @cPtr?, outVal: @cPtr) -> bool;
+extern "C" fn _ow_cf_raw_read_f64(ref: @cPtr?, outVal: @cPtr) -> bool;
+extern "C" fn _ow_cf_raw_read_bool(ref: @cPtr?, outVal: @cPtr) -> bool;
 
 // CFHandle owns a CoreFoundation object created via Create/Copy rules and
 // releases it automatically when the ARC object is deallocated.
@@ -14,15 +95,12 @@ class CFHandle* : NSObject {
         return self._raw;
     }
 
-    // Transfers the raw pointer out of this handle and clears it so deinit
-    // will not double-release it.
     fn take*() -> @cPtr? {
         let p = self._raw;
         self._raw = nil;
         return p;
     }
 
-    // Idempotent release: safe to call manually multiple times or before deinit.
     fn dispose*() -> void {
         if let p = self._raw {
             self._raw = nil;
@@ -35,160 +113,55 @@ class CFHandle* : NSObject {
     }
 }
 
-// Wrap a Create/Copy-owned CoreFoundation pointer in an ARC-managed CFHandle.
 fn wrapOwned*(ref: @cPtr?) -> CFHandle {
     let h = CFHandle();
     h._raw = ref;
     return h;
 }
 
-// NULL-safe CFRelease.
 fn release*(ref: @cPtr?) -> void {
-    @objc {
-        if (ref != NULL) {
-            CFRelease((CFTypeRef)ref);
-        }
-    }
+    _ow_cf_raw_release(ref);
 }
 
-// Borrow a CFStringRef as String without transferring ownership (__bridge).
-// Returns nil if ref is NULL or not a CFString.
 fn borrowString*(ref: @cPtr?) -> String? {
-    var ok: bool = false;
-    var out: String = "";
-    @objc {
-        if (ref != NULL && CFGetTypeID((CFTypeRef)ref) == CFStringGetTypeID()) {
-            out = (__bridge NSString *)(CFStringRef)ref;
-            ok = (out != nil);
-        }
-    }
-    if ok {
-        return out;
-    }
-    return nil;
+    return _ow_cf_raw_borrow_string(ref);
 }
 
-// Take ownership of a Create/Copy CFStringRef (__bridge_transfer).
-// Always releases ref even if its type ID is not CFString.
 fn takeString*(ref: @cPtr?) -> String? {
-    var ok: bool = false;
-    var out: String = "";
-    @objc {
-        if (ref != NULL) {
-            if (CFGetTypeID((CFTypeRef)ref) == CFStringGetTypeID()) {
-                out = (__bridge_transfer NSString *)(CFStringRef)ref;
-                ok = (out != nil);
-            } else {
-                CFRelease((CFTypeRef)ref);
-            }
-        }
-    }
-    if ok {
-        return out;
-    }
-    return nil;
+    return _ow_cf_raw_take_string(ref);
 }
 
-// Take ownership of a Create/Copy CFDictionaryRef (__bridge_transfer).
-// Always releases ref even if its type ID is not CFDictionary.
 fn takeDict*(ref: @cPtr?) -> Dict<String, NSObject>? {
-    var ok: bool = false;
-    var out: Dict<String, NSObject> = Dict<String, NSObject>{};
-    @objc {
-        if (ref != NULL) {
-            if (CFGetTypeID((CFTypeRef)ref) == CFDictionaryGetTypeID()) {
-                NSDictionary *d = (__bridge_transfer NSDictionary *)(CFDictionaryRef)ref;
-                if (d != nil) {
-                    out = [d mutableCopy];
-                    ok = YES;
-                }
-            } else {
-                CFRelease((CFTypeRef)ref);
-            }
-        }
-    }
-    if ok {
-        return out;
-    }
-    return nil;
+    return _ow_cf_raw_take_dict(ref);
 }
 
-// Safely read an i32 from a CFNumberRef without transferring ownership.
 fn readI32*(ref: @cPtr?) -> i32? {
-    var ok: bool = false;
     var out: i32 = 0;
-    @objc {
-        if (ref != NULL && CFGetTypeID((CFTypeRef)ref) == CFNumberGetTypeID()) {
-            int32_t v = 0;
-            if (CFNumberGetValue((CFNumberRef)ref, kCFNumberSInt32Type, &v)) {
-                out = v;
-                ok = YES;
-            }
-        }
-    }
-    if ok {
+    if _ow_cf_raw_read_i32(ref, &out) {
         return out;
     }
     return nil;
 }
 
-// Safely read an i64 from a CFNumberRef without transferring ownership.
 fn readI64*(ref: @cPtr?) -> i64? {
-    var ok: bool = false;
     var out: i64 = 0;
-    @objc {
-        if (ref != NULL && CFGetTypeID((CFTypeRef)ref) == CFNumberGetTypeID()) {
-            int64_t v = 0;
-            if (CFNumberGetValue((CFNumberRef)ref, kCFNumberSInt64Type, &v)) {
-                out = v;
-                ok = YES;
-            }
-        }
-    }
-    if ok {
+    if _ow_cf_raw_read_i64(ref, &out) {
         return out;
     }
     return nil;
 }
 
-// Safely read an f64 from a CFNumberRef without transferring ownership.
 fn readF64*(ref: @cPtr?) -> f64? {
-    var ok: bool = false;
     var out: f64 = 0.0;
-    @objc {
-        if (ref != NULL && CFGetTypeID((CFTypeRef)ref) == CFNumberGetTypeID()) {
-            double v = 0.0;
-            if (CFNumberGetValue((CFNumberRef)ref, kCFNumberFloat64Type, &v)) {
-                out = v;
-                ok = YES;
-            }
-        }
-    }
-    if ok {
+    if _ow_cf_raw_read_f64(ref, &out) {
         return out;
     }
     return nil;
 }
 
-// Safely read a bool from a CFBooleanRef (or 0/non-zero CFNumberRef) without transferring ownership.
 fn readBool*(ref: @cPtr?) -> bool? {
-    var ok: bool = false;
     var out: bool = false;
-    @objc {
-        if (ref != NULL) {
-            if (CFGetTypeID((CFTypeRef)ref) == CFBooleanGetTypeID()) {
-                out = CFBooleanGetValue((CFBooleanRef)ref) ? YES : NO;
-                ok = YES;
-            } else if (CFGetTypeID((CFTypeRef)ref) == CFNumberGetTypeID()) {
-                int32_t v = 0;
-                if (CFNumberGetValue((CFNumberRef)ref, kCFNumberSInt32Type, &v)) {
-                    out = (v != 0);
-                    ok = YES;
-                }
-            }
-        }
-    }
-    if ok {
+    if _ow_cf_raw_read_bool(ref, &out) {
         return out;
     }
     return nil;

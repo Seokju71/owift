@@ -88,9 +88,11 @@ func cmdTest(root string, args []string) error {
 	}
 
 	if hasToml {
+		resolveCLibsDirs(cfg, projectRoot)
 		// Load dependencies
 		for depName, depRel := range cfg.Dependencies {
 			depRoot := resolveDependencyRoot(projectRoot, depName, depRel)
+			mergeDepCLibs(cfg, depRoot)
 			depSrc := filepath.Join(depRoot, "src")
 			if _, err := os.Stat(depSrc); err != nil {
 				return fmt.Errorf("dependency %q src directory not found at %s", depName, depSrc)

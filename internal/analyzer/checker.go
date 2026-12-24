@@ -1063,7 +1063,7 @@ func (c *Checker) checkCallExpr(mod *ModuleInfo, call *ast.CallExpr, ctx checkCt
 	if id, ok := call.Callee.(*ast.IdentExpr); ok {
 		// Forbid ARC print/nslog/args/file I/O inside object methods and @noarc
 		switch id.Name {
-		case "print", "nslog", "args", "readFile", "writeFile", "fileExists", "fromCodePoint":
+		case "print", "nslog", "args", "readFile", "writeFile", "fileExists", "isDirectory", "isRegularFile", "makeError", "fromCodePoint":
 			if ctx.inObject || ctx.inNoARC {
 				area := "@noarc function"
 				if ctx.inObject {

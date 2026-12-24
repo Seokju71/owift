@@ -13,7 +13,7 @@
 
 ## Overview
 
-**Owift** is a statically-checked language and transpiler written in Go (`go 1.20+`, standard library only) that compiles Swift-like `.ow` source files into clean Objective-C / C code built with Apple Clang.
+**Owift** is a statically-checked language and transpiler written in Go (`go 1.19+`, standard library only) that compiles Swift-like `.ow` source files into clean Objective-C / C code built with Apple Clang.
 
 It is designed for writing native macOS CLI tools, AppKit GUI apps, and lock-free/ARC-free real-time audio/DSP kernels in one cohesive language.
 
@@ -28,9 +28,10 @@ It is designed for writing native macOS CLI tools, AppKit GUI apps, and lock-fre
   - **Canonical `void` Type:** Lowercase `void` is the canonical empty return type (with `Void` retained as a soft alias for compatibility), matching `i8`–`i64`, `f32`/`f64`, and `bool`.
   - **Strings:** `+`, `==`, `!=`, `${expr:spec}` 64-bit safe interpolation, `length()`, `slice()`, `split()`, `replace()`, `trim()`, `toInt() -> i64?`, `toFloat() -> f64?`.
   - **Collections:** `[T]` and `Dict<K, V>` with bounds/nil-safe `isEmpty`, `contains`, `first`, `last`, `append`, `pop`, `removeAt`, `insert`, `clear`, `join`, `has`, `remove`, `keys`, `values`, plus `var` in-place mutability checks.
-  - **CLI & File I/O:** `args() -> [String]`, `readFile(path) -> (String?, NSError?)`, `writeFile(path, text) -> (bool, NSError?)`, `fileExists(path) -> bool`.
+  - **CLI & File I/O / Error Helpers:** `args() -> [String]`, `readFile(path) -> (String?, NSError?)`, `writeFile(path, text) -> (bool, NSError?)`, `fileExists(path) -> bool`, `isDirectory(path) -> bool`, `isRegularFile(path) -> bool`, `makeError(domain, code, msg) -> NSError`.
   - **Pure C Math & Timing (`@noarc`-compatible):** `min`, `max`, `abs`, `clamp`, `nowMs`, `sleepMs`.
-- **Auto-Resolved `std.*` Standard Library:** Import `std.path`, `std.fs`, `std.json`, `std.regex`, `std.process`, and `std.http` directly in single-file or project mode without declaring `[dependencies]` in `owift.toml`.
+- **Auto-Resolved `std.*` Standard Library:** Import `std.path`, `std.fs`, `std.json`, `std.regex`, `std.process`, `std.http`, `std.cf`, `std.rt`, `std.strbuf`, `std.time`, `std.encoding`, `std.log`, and `std.args` directly in single-file or project mode without declaring `[dependencies]` in `owift.toml`.
+- **Bundled macOS Vendor Libraries (`libs/vendor/`):** `clap` (CLAP 1.2.11 host/plugin wrapper), `miniaudio` (audio decoding/WAV), `stb` (`stb_image`/`stb_image_write`), and `cjson` (ANSI C JSON) are pre-bundled in the repo and `.pkg` installer with automatic `[c_libs]` path merging. Keep them **opt-in** in `[dependencies]` (avoid enabling unused ones, especially `miniaudio`, to prevent unnecessary compilation and linking).
 - **Modern Control Flow, Generics & Tagged Enums:**
   - `guard let` / `guard cond` early exits.
   - `switch` with compile-time `enum` exhaustiveness checking (including `String` switches and associated-value tagged-union `enum`s).
@@ -47,7 +48,7 @@ It is designed for writing native macOS CLI tools, AppKit GUI apps, and lock-fre
 ### Prerequisites
 
 - **macOS 12+** host (for building the Go transpiler)
-- **Go 1.20+**
+- **Go 1.19+**
 - **Xcode / Command Line Tools** (Apple Clang at `/usr/bin/clang`)
 - *Target binaries* compiled by `owift` support **macOS 10.9+** (`x86_64`), **macOS 11.0+** (`arm64`), or `universal` (`lipo`).
 
@@ -77,7 +78,7 @@ owift run -- arg1 arg2             # pass CLI arguments to args()
 owift test                         # discover and run fn test...() -> void
 owift fmt [--check | --stdout]     # format .ow files (4-space canonical style)
 owift lsp                          # start LSP 3.17 server over stdio
-owift build --release              # emit binary to ./<name>
+owift build --release              # emit binary to ./dist/<name>
 owift build --app                  # package as macOS ./<AppName>.app
 owift install                      # install owift binary and std libs to /usr/local/owift
 owift version                      # show owift, Apple Clang, and SDK info
@@ -124,10 +125,10 @@ fn main() -> void {
 | :--- | :--- |
 | `cmd/owift/` | CLI entrypoint (`init`, `new`, `check`, `build`, `run`, `test`, `fmt`, `lsp`, `clean`, `install`, `version`) and embedded templates |
 | `internal/` | Lexer, Pratt parser, `.bridgesupport` resolver, semantic analyzer (incl. generics), Obj-C/C codegen, `owiftfmt`, LSP server, Clang driver, `.app` bundler |
-| `libs/` | 3-tier shared libraries: `core/` (`std`, `cocoa_ui`, `owift_math`, `owift_audio`, `owift_net`, `owift_gfx`, `owift_sec`, `owift_metal`, `owift_io`), `vendor/` (external C wrappers), `user/` (personal shared libs) |
+| `libs/` | 3-tier shared libraries: `core/` (`std`, `cocoa_ui`, `owift_db`, `owift_math`, `owift_audio`, `owift_net`, `owift_gfx`, `owift_sec`, `owift_metal`, `owift_io`), `vendor/` (`clap`, `miniaudio`, `stb`, `cjson`), `user/` (personal shared libs) |
 | `doc/` | Categorized documentation ([index](doc/README.md)): `manual/`, `spec/`, `roadmap/`, `improvements/`, `archive/` |
-| `examples/` | Sample projects (`dsp_core`, `algo_stress`, `gui_app`, `counter_app`, `edge_cases`, `audio_demo`, `gfx_demo`, `io_demo`, `metal_demo`, `net_demo`, `sec_demo`) |
-| `editors/` | VS Code extension (`owift-0.2.5.vsix` / `vscode-owift` with LSP client) and TextMate bundle (`Owift.tmbundle`) |
+| `examples/` | Sample projects (`dsp_core`, `algo_stress`, `gui_app`, `counter_app`, `profile_window`, `edge_cases`, `audio_demo`, `gfx_demo`, `io_demo`, `metal_demo`, `net_demo`, `sec_demo`) |
+| `editors/` | VS Code extension (`owift-0.3.0.vsix` / `vscode-owift` with LSP client) and TextMate bundle (`Owift.tmbundle`) |
 | `testdata/` | Verification spikes and end-to-end test fixtures |
 
 ---

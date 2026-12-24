@@ -1,0 +1,41 @@
+// std.time — Timestamps, sleep, and date formatting (macOS 10.9+)
+
+fn _format_epoch(epochSec: f64, fmt: String, utc: bool) -> String {
+    var out: String = "";
+    @objc {
+        NSDate *d = [NSDate dateWithTimeIntervalSince1970:epochSec];
+        NSDateFormatter *df = [[NSDateFormatter alloc] init];
+        [df setLocale:[NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"]];
+        if (utc) {
+            [df setTimeZone:[NSTimeZone timeZoneWithAbbreviation:@"UTC"]];
+        }
+        [df setDateFormat:(fmt != nil && [fmt length] > 0) ? fmt : @"yyyy-MM-dd HH:mm:ss"];
+        NSString *s = [df stringFromDate:d];
+        out = s != nil ? s : @"";
+    }
+    return out;
+}
+
+fn now_ms*() -> i64 {
+    return nowMs();
+}
+
+fn now_sec*() -> f64 {
+    return (nowMs() as f64) / 1000.0;
+}
+
+fn sleep_ms*(ms: i64) -> void {
+    sleepMs(ms);
+}
+
+fn format_epoch_sec*(epochSec: f64, fmt: String) -> String {
+    return _format_epoch(epochSec, fmt, false);
+}
+
+fn format_epoch_utc*(epochSec: f64, fmt: String) -> String {
+    return _format_epoch(epochSec, fmt, true);
+}
+
+fn iso8601_now*() -> String {
+    return _format_epoch(now_sec(), "yyyy-MM-dd'T'HH:mm:ss'Z'", true);
+}

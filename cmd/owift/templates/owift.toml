@@ -13,3 +13,12 @@ frameworks = ["Foundation"]
 include_dirs = []
 lib_dirs = []
 libs = []
+
+[dependencies]
+# Only uncomment the packages your app actually imports (all listed deps are compiled and linked).
+# cocoa_ui  = "core/cocoa_ui"
+# owift_db  = "core/owift_db"
+# clap      = "vendor/clap"
+# miniaudio = "vendor/miniaudio"
+# stb       = "vendor/stb"
+# cjson     = "vendor/cjson"

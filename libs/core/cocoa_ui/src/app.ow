@@ -1,5 +1,92 @@
 import cocoa_ui.compat as compat
 
+// All AppKit/GCD helper calls live in 1 internal shim.
+@objc {
+void _ow_app_array_add(NSArray *arr, id obj) {
+    if (arr != nil && obj != nil) {
+        [(NSMutableArray *)arr addObject:obj];
+    }
+}
+
+void _ow_app_win_set_size(NSWindow *win, double w, double h) {
+    if (win != nil) {
+        [win setContentSize:NSMakeSize((CGFloat)w, (CGFloat)h)];
+    }
+}
+
+double _ow_app_win_width(NSWindow *win) {
+    NSView *cv = win != nil ? [win contentView] : nil;
+    return cv != nil ? (double)cv.frame.size.width : 0.0;
+}
+
+double _ow_app_win_height(NSWindow *win) {
+    NSView *cv = win != nil ? [win contentView] : nil;
+    return cv != nil ? (double)cv.frame.size.height : 0.0;
+}
+
+void _ow_app_win_set_resizable(NSWindow *win, BOOL resizable) {
+    if (win == nil) return;
+    NSUInteger mask = [win styleMask];
+    #if defined(__MAC_10_12) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_10_12
+    if (@available(macOS 10.12, *)) {
+        mask = resizable ? (mask | NSWindowStyleMaskResizable) : (mask & ~((NSUInteger)NSWindowStyleMaskResizable));
+    } else
+    #endif
+    {
+        mask = resizable ? (mask | (NSUInteger)8) : (mask & ~((NSUInteger)8));
+    }
+    [win setStyleMask:mask];
+}
+
+void _ow_app_win_close(NSWindow *win) {
+    if (win != nil) {
+        [win close];
+    }
+}
+
+void _ow_app_on_main(void (^blk)(void)) {
+    if (blk == nil) return;
+    if ([NSThread isMainThread]) {
+        blk();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), blk);
+    }
+}
+
+void _ow_app_after(int64_t ms, void (^blk)(void)) {
+    if (blk == nil) return;
+    int64_t delayNs = (ms > 0 ? ms : 0) * (int64_t)NSEC_PER_MSEC;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delayNs), dispatch_get_main_queue(), blk);
+}
+
+id _ow_app_timer_start(int64_t ms, id target) {
+    if (target == nil) return nil;
+    double interval = (ms > 0 ? (double)ms : 1.0) / 1000.0;
+    return [NSTimer scheduledTimerWithTimeInterval:interval
+                                            target:target
+                                          selector:@selector(_handleTick:)
+                                          userInfo:nil
+                                           repeats:YES];
+}
+
+void _ow_app_timer_stop(id timerObj) {
+    if (timerObj != nil && [timerObj isKindOfClass:[NSTimer class]]) {
+        [(NSTimer *)timerObj invalidate];
+    }
+}
+}
+
+extern "C" fn _ow_app_array_add(arr: NSObject?, obj: NSObject) -> void;
+extern "C" fn _ow_app_win_set_size(win: NSWindow?, w: f64, h: f64) -> void;
+extern "C" fn _ow_app_win_width(win: NSWindow?) -> f64;
+extern "C" fn _ow_app_win_height(win: NSWindow?) -> f64;
+extern "C" fn _ow_app_win_set_resizable(win: NSWindow?, resizable: bool) -> void;
+extern "C" fn _ow_app_win_close(win: NSWindow?) -> void;
+extern "C" fn _ow_app_on_main(task: () -> void) -> void;
+extern "C" fn _ow_app_after(ms: i64, task: () -> void) -> void;
+extern "C" fn _ow_app_timer_start(ms: i64, target: NSObject) -> NSObject?;
+extern "C" fn _ow_app_timer_stop(timerObj: NSObject?) -> void;
+
 class AppWindow* : NSObject {
     var raw: NSWindow?;
     var retainedControls: [NSObject]?;
@@ -10,10 +97,7 @@ class AppWindow* : NSObject {
             self.retainedControls = arr;
             return;
         }
-        @objc {
-            NSMutableArray *m = (NSMutableArray *)self.retainedControls;
-            [m addObject:obj];
-        }
+        _ow_app_array_add(self.retainedControls as NSObject?, obj);
     }
 
     fn show*() -> void {
@@ -30,60 +114,23 @@ class AppWindow* : NSObject {
     }
 
     fn setSize*(w: f64, h: f64) -> void {
-        @objc {
-            [self.raw setContentSize:NSMakeSize((CGFloat)w, (CGFloat)h)];
-        }
+        _ow_app_win_set_size(self.raw, w, h);
     }
 
     fn width*() -> f64 {
-        var w: f64 = 0.0;
-        @objc {
-            NSView *cv = [self.raw contentView];
-            if (cv != nil) {
-                w = (double)cv.frame.size.width;
-            }
-        }
-        return w;
+        return _ow_app_win_width(self.raw);
     }
 
     fn height*() -> f64 {
-        var h: f64 = 0.0;
-        @objc {
-            NSView *cv = [self.raw contentView];
-            if (cv != nil) {
-                h = (double)cv.frame.size.height;
-            }
-        }
-        return h;
+        return _ow_app_win_height(self.raw);
     }
 
     fn setResizable*(resizable: bool) -> void {
-        @objc {
-            NSUInteger mask = [self.raw styleMask];
-            #if defined(__MAC_10_12) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_10_12
-            if (@available(macOS 10.12, *)) {
-                if (resizable) {
-                    mask |= NSWindowStyleMaskResizable;
-                } else {
-                    mask &= ~((NSUInteger)NSWindowStyleMaskResizable);
-                }
-            } else
-            #endif
-            {
-                if (resizable) {
-                    mask |= (NSUInteger)8;
-                } else {
-                    mask &= ~((NSUInteger)8);
-                }
-            }
-            [self.raw setStyleMask:mask];
-        }
+        _ow_app_win_set_resizable(self.raw, resizable);
     }
 
     fn close*() -> void {
-        @objc {
-            [self.raw close];
-        }
+        _ow_app_win_close(self.raw);
     }
 }
 
@@ -98,10 +145,7 @@ class _CocoaAppDelegate : NSObject, NSApplicationDelegate {
             self.extraWindows = arr;
             return;
         }
-        @objc {
-            NSMutableArray *m = (NSMutableArray *)self.extraWindows;
-            [m addObject:win];
-        }
+        _ow_app_array_add(self.extraWindows as NSObject?, win);
     }
 
     override fn applicationShouldTerminateAfterLastWindowClosed(sender: NSApplication) -> bool {
@@ -128,17 +172,44 @@ fn window_resizable*(title: String, w: f64, h: f64) -> AppWindow {
 }
 
 fn on_main*(task: () -> void) -> void {
-    @objc {
-        void (^blk)(void) = task;
-        if (blk == nil) {
-            return;
-        }
-        if ([NSThread isMainThread]) {
-            blk();
-        } else {
-            dispatch_async(dispatch_get_main_queue(), blk);
+    _ow_app_on_main(task);
+}
+
+class Timer* : NSObject {
+    var _raw: NSObject?;
+    var _cb: (() -> void)?;
+    var _stopped: bool = false;
+
+    fn _handleTick*(sender: NSObject?) -> void {
+        if !self._stopped && self._cb != nil {
+            self._cb();
         }
     }
+
+    fn stop*() -> void {
+        if self._stopped {
+            return;
+        }
+        self._stopped = true;
+        _ow_app_timer_stop(self._raw);
+        self._raw = nil;
+    }
+
+    deinit {
+        self.stop();
+    }
+}
+
+fn after*(ms: i64, task: () -> void) -> void {
+    _ow_app_after(ms, task);
+}
+
+fn every*(ms: i64, task: () -> void) -> Timer {
+    let t = Timer();
+    t._cb = task;
+    t._stopped = false;
+    t._raw = _ow_app_timer_start(ms, t);
+    return t;
 }
 
 fn run_with_options*(win: AppWindow, quitOnLastClosed: bool) -> void {

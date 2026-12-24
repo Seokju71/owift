@@ -1,0 +1,81 @@
+// cjson — ANSI C cJSON parser/serializer wrapper (macOS 10.9+, 1 @objc shim)
+
+@objc {
+#include <cJSON.h>
+#include <cJSON.c>
+
+    NSString *_ow_cj_version(void) {
+        return [NSString stringWithUTF8String:cJSON_Version()];
+    }
+
+    BOOL _ow_cj_is_valid(const char *src) {
+        if (!src) return NO;
+        cJSON *root = cJSON_Parse(src);
+        if (!root) return NO;
+        cJSON_Delete(root);
+        return YES;
+    }
+
+    NSString *_ow_cj_minify(const char *src) {
+        if (!src) return nil;
+        cJSON *root = cJSON_Parse(src);
+        if (!root) return nil;
+        char *printed = cJSON_PrintUnformatted(root);
+        cJSON_Delete(root);
+        if (!printed) return nil;
+        NSString *out = [NSString stringWithUTF8String:printed];
+        cJSON_free(printed);
+        return out;
+    }
+
+    NSString *_ow_cj_pretty(const char *src) {
+        if (!src) return nil;
+        cJSON *root = cJSON_Parse(src);
+        if (!root) return nil;
+        char *printed = cJSON_Print(root);
+        cJSON_Delete(root);
+        if (!printed) return nil;
+        NSString *out = [NSString stringWithUTF8String:printed];
+        cJSON_free(printed);
+        return out;
+    }
+
+    NSString *_ow_cj_get_string(const char *src, const char *key) {
+        if (!src || !key) return nil;
+        cJSON *root = cJSON_Parse(src);
+        if (!root) return nil;
+        cJSON *item = cJSON_GetObjectItemCaseSensitive(root, key);
+        NSString *out = nil;
+        if (cJSON_IsString(item) && item->valuestring != NULL) {
+            out = [NSString stringWithUTF8String:item->valuestring];
+        }
+        cJSON_Delete(root);
+        return out;
+    }
+}
+
+extern "C" fn _ow_cj_version() -> String;
+extern "C" fn _ow_cj_is_valid(src: @cStr) -> bool;
+extern "C" fn _ow_cj_minify(src: @cStr) -> String?;
+extern "C" fn _ow_cj_pretty(src: @cStr) -> String?;
+extern "C" fn _ow_cj_get_string(src: @cStr, key: @cStr) -> String?;
+
+fn version*() -> String {
+    return _ow_cj_version();
+}
+
+fn is_valid*(src: String) -> bool {
+    return _ow_cj_is_valid(src.UTF8String());
+}
+
+fn minify*(src: String) -> String? {
+    return _ow_cj_minify(src.UTF8String());
+}
+
+fn pretty*(src: String) -> String? {
+    return _ow_cj_pretty(src.UTF8String());
+}
+
+fn get_string*(src: String, key: String) -> String? {
+    return _ow_cj_get_string(src.UTF8String(), key.UTF8String());
+}
