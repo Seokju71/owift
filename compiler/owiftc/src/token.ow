@@ -36,6 +36,7 @@ enum TokenKind* : i32 {
     case orOr = 36;
     case coalesce = 37;
     case atKeyword = 38;
+    case rawBlock = 39;
     case kwFn = 50;
     case kwLet = 51;
     case kwVar = 52;

@@ -196,6 +196,8 @@ class Checker* : NSObject {
                 let _ = modScope.define(d.text, "enum", true);
             } else if dk == (ast.NodeKind.classDecl as i32) {
                 let _ = modScope.define(d.text, "class", true);
+            } else if dk == (ast.NodeKind.externFnDecl as i32) {
+                let _ = modScope.define(d.text, "fn", true);
             } else if dk == (ast.NodeKind.importDecl as i32) {
                 if d.typeName != "" {
                     let _ = modScope.define(d.typeName, "module", true);
@@ -215,6 +217,8 @@ class Checker* : NSObject {
                 while mi < mn {
                     let mem: ast.AstNode = d.children[mi];
                     if (mem.kind as i32) == (ast.NodeKind.fnDecl as i32) {
+                        self._check_fn(fileNode.text, mem, modScope, d.text);
+                    } else if (mem.kind as i32) == (ast.NodeKind.deinitDecl as i32) {
                         self._check_fn(fileNode.text, mem, modScope, d.text);
                     }
                     mi = mi + 1;

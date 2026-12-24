@@ -10,7 +10,7 @@ import std.path as path
 import std.process as proc
 
 fn _usage() -> void {
-    print("owiftc 0.3.0-stage1 — Self-hosted Owift compiler (macOS 10.9+ native)");
+    print("owiftc 0.3.0-selfhosted — Self-hosted Owift compiler (macOS 10.9+ native)");
     print("Usage:");
     print("  owiftc version");
     print("  owiftc check <file.ow>");
@@ -121,7 +121,7 @@ fn main() -> void {
     }
     let cmd = argv[1];
     if cmd == "version" {
-        print("owiftc 0.3.0-stage1 (native, no Go runtime)");
+        print("owiftc 0.3.0-selfhosted (native, no Go runtime)");
         return;
     }
     if cmd == "check" && argc >= 3 {

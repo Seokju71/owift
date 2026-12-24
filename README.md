@@ -128,6 +128,7 @@ fn main() -> void {
 | Path | Description |
 | :--- | :--- |
 | `cmd/owift/` | CLI entrypoint (`init`, `new`, `check`, `build`, `run`, `test`, `fmt`, `lsp`, `clean`, `install`, `version`) and embedded templates |
+| `compiler/owiftc/` | Self-hosted native Owift compiler (`0.3.0-selfhosted`, no Go runtime; Stage 0 → 1 → 2 → 3 verified) |
 | `internal/` | Lexer, Pratt parser, `.bridgesupport` resolver, semantic analyzer (incl. generics), Obj-C/C codegen, `owiftfmt`, LSP server, Clang driver, `.app` bundler |
 | `libs/` | 3-tier shared libraries: `core/` (`std`, `cocoa_ui`, `owift_db`, `owift_math`, `owift_audio`, `owift_net`, `owift_gfx`, `owift_sec`, `owift_metal`, `owift_io`), `vendor/` (`clap`, `miniaudio`, `stb`, `cjson`), `user/` (personal shared libs) |
 | `doc/` | Categorized documentation ([index](doc/README.md)): `manual/`, `spec/`, `roadmap/`, `improvements/`, `archive/` |
@@ -151,7 +152,7 @@ fn main() -> void {
 - **Development Roadmaps (`doc/roadmap/`):**
   - [doc/roadmap/IMPROVEMENTS.md](doc/roadmap/IMPROVEMENTS.md) — Completed milestones (P0–P4) and P5 roadmap
   - [doc/roadmap/LanguageCompletenessPlan.md](doc/roadmap/LanguageCompletenessPlan.md) — Language completeness plan (P0–P4 done, P5 planned)
-  - [doc/roadmap/SelfHostingPlan.md](doc/roadmap/SelfHostingPlan.md) — Self-hosting compiler (`owiftc`) bootstrap plan (Phase 0–7 planned)
+  - [doc/roadmap/SelfHostingPlan.md](doc/roadmap/SelfHostingPlan.md) — Self-hosting compiler (`owiftc`) bootstrap plan (Phase 0–7 & Stage 2 → Stage 3 self-compilation achieved!)
   - [doc/roadmap/FrameworkWrapperPlan.md](doc/roadmap/FrameworkWrapperPlan.md) — Non-Cocoa macOS framework wrappers (`owift_audio`, `owift_net`, `owift_gfx`, `owift_sec`, `owift_metal`, `owift_io`, `owift_math`)
 - **Improvements & Notes (`doc/improvements/`):**
   - [doc/improvements/Owift-Improvement-Ideas.md](doc/improvements/Owift-Improvement-Ideas.md) — Improvement ideas inspired by Topaz, Dmin, and Pawift

@@ -33,6 +33,9 @@ enum NodeKind* : i32 {
     case forInStmt = 29;
     case importDecl = 30;
     case castExpr = 31;
+    case externFnDecl = 32;
+    case rawBlock = 33;
+    case deinitDecl = 34;
 }
 
 class AstNode* : NSObject {

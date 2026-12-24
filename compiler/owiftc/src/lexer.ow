@@ -113,6 +113,47 @@ class Lexer* : NSObject {
                 let _ = self._advance();
             }
             let lit = self.src.slice(start, self.pos - start);
+            if lit == "@objc" || lit == "@c" {
+                var peekPos = self.pos;
+                while peekPos < self.len {
+                    let ws = self.src.charCodeAt(peekPos);
+                    if ws == 32 || ws == 9 || ws == 10 || ws == 13 {
+                        peekPos = peekPos + 1;
+                    } else {
+                        break;
+                    }
+                }
+                if peekPos < self.len && self.src.charCodeAt(peekPos) == 123 {
+                    while self.pos <= peekPos {
+                        let _ = self._advance();
+                    }
+                    let bodyStart = self.pos;
+                    var depth: i64 = 1;
+                    while self.pos < self.len && depth > 0 {
+                        let ch = self._advance();
+                        if ch == 34 {
+                            while self.pos < self.len {
+                                let sc = self._advance();
+                                if sc == 92 {
+                                    let _ = self._advance();
+                                } else if sc == 34 {
+                                    break;
+                                }
+                            }
+                        } else if ch == 123 {
+                            depth = depth + 1;
+                        } else if ch == 125 {
+                            depth = depth - 1;
+                        }
+                    }
+                    let bodyLen = self.pos - bodyStart - 1;
+                    var raw = "";
+                    if bodyLen > 0 {
+                        raw = self.src.slice(bodyStart, bodyLen);
+                    }
+                    return tok.make_token(tok.TokenKind.rawBlock, raw, startLine, startCol);
+                }
+            }
             return tok.make_token(tok.TokenKind.atKeyword, lit, startLine, startCol);
         }
 

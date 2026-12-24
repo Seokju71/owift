@@ -610,6 +610,11 @@ class Parser* : NSObject {
                 clsNode.children.append(fnode);
             } else if mk == (tok.TokenKind.kwFn as i32) {
                 clsNode.children.append(self._parse_fn_decl());
+            } else if mk == (tok.TokenKind.ident as i32) && self._cur().literal == "deinit" {
+                let dt = self._advance();
+                let dnode = ast.make_node(ast.NodeKind.deinitDecl, "deinit", dt.line, dt.col);
+                dnode.children.append(self._parse_block());
+                clsNode.children.append(dnode);
             } else {
                 let _ = self._advance();
             }
@@ -659,6 +664,42 @@ class Parser* : NSObject {
                     let imp = ast.make_node(ast.NodeKind.importDecl, modPath, it.line, it.col);
                     imp.typeName = alias;
                     root.children.append(imp);
+                }
+            } else if k == (tok.TokenKind.rawBlock as i32) {
+                let rt = self._advance();
+                root.children.append(ast.make_node(ast.NodeKind.rawBlock, rt.literal, rt.line, rt.col));
+            } else if k == (tok.TokenKind.ident as i32) && self._cur().literal == "extern" {
+                let et = self._advance(); // 'extern'
+                if (self._cur().kind as i32) == (tok.TokenKind.stringLit as i32) {
+                    let _ = self._advance(); // "C"
+                }
+                if (self._cur().kind as i32) == (tok.TokenKind.kwFn as i32) {
+                    let _ = self._advance(); // 'fn'
+                    let fname = self._expect(tok.TokenKind.ident, "extern function name");
+                    let enode = ast.make_node(ast.NodeKind.externFnDecl, fname.literal, et.line, et.col);
+                    let _ = self._expect(tok.TokenKind.lparen, "'('");
+                    while (self._cur().kind as i32) != (tok.TokenKind.rparen as i32) && (self._cur().kind as i32) != (tok.TokenKind.eof as i32) {
+                        let pname = self._expect(tok.TokenKind.ident, "param name");
+                        let _ = self._expect(tok.TokenKind.colon, "':'");
+                        let ptype = self._parse_type_text();
+                        let pnode = ast.make_node(ast.NodeKind.param, pname.literal, pname.line, pname.col);
+                        pnode.typeName = ptype;
+                        enode.params.append(pnode);
+                        if (self._cur().kind as i32) == (tok.TokenKind.comma as i32) {
+                            let _ = self._advance();
+                        } else {
+                            break;
+                        }
+                    }
+                    let _ = self._expect(tok.TokenKind.rparen, "')'");
+                    if (self._cur().kind as i32) == (tok.TokenKind.arrow as i32) {
+                        let _ = self._advance();
+                        enode.typeName = self._parse_type_text();
+                    }
+                    if (self._cur().kind as i32) == (tok.TokenKind.semicolon as i32) {
+                        let _ = self._advance();
+                    }
+                    root.children.append(enode);
                 }
             } else if k == (tok.TokenKind.atKeyword as i32) {
                 let _ = self._advance();

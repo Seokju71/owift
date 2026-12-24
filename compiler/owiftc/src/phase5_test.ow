@@ -68,7 +68,7 @@ fn test_codegen_for_in_and_import() -> void {
     let f = parser.parse("src/use_mod.ow", src, bag);
     assert(!bag.hasErrors());
     let unit = cg.generate_module(f);
-    assert(unit.source.contains("#import \"math_util.h\""));
+    assert(unit.header.contains("#import \"math_util.h\""));
     assert(unit.source.contains("for (id _ow_it_x in xs)"));
     assert(unit.source.contains("_ow_math_util_double_val(total)"));
 }

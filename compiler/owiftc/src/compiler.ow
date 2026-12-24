@@ -8,6 +8,7 @@ fn compile_units*(units: [cg.GeneratedUnit], buildDir: String, outBin: String, m
     let _ = fs.mkdir(buildDir);
     var argv: [String] = [
         "-fobjc-arc",
+        "-ferror-limit=20",
         "-mmacosx-version-min=${macosMin}",
         "-framework",
         "Foundation",

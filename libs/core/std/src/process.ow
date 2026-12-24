@@ -25,8 +25,14 @@ fn run*(executable: String, argv: [String]) -> ProcessResult? {
             [task setStandardError:errPipe];
 
             [task launch];
+            __block NSData *errData = nil;
+            dispatch_semaphore_t errDone = dispatch_semaphore_create(0);
+            dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+                errData = [[errPipe fileHandleForReading] readDataToEndOfFile];
+                dispatch_semaphore_signal(errDone);
+            });
             NSData *outData = [[outPipe fileHandleForReading] readDataToEndOfFile];
-            NSData *errData = [[errPipe fileHandleForReading] readDataToEndOfFile];
+            dispatch_semaphore_wait(errDone, DISPATCH_TIME_FOREVER);
             [task waitUntilExit];
 
             NSString *outStr = [[NSString alloc] initWithData:outData encoding:NSUTF8StringEncoding];
