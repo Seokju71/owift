@@ -1,0 +1,14 @@
+# raylib 5.5 (zlib/libpng) vendor source + Owift 2D game wrapper (macOS 10.9+)
+[package]
+name = "raylib"
+entry = "src/raylib.ow"
+
+[build]
+macos_min = "10.9"
+arch = "x86_64"
+frameworks = ["Foundation", "Cocoa", "OpenGL", "IOKit", "CoreVideo", "CoreAudio", "AudioToolbox"]
+
+[c_libs]
+include_dirs = ["include"]
+lib_dirs = ["lib"]
+libs = ["raylib"]

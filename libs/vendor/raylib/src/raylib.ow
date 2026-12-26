@@ -1,0 +1,219 @@
+// raylib — Idiomatic 2D game wrapper built on top of `owift wrap` output (raylib 5.5, macOS 10.9+)
+// Low-level by-value C `Color` struct conversions live in 1 internal @objc shim.
+
+@objc {
+#include <raylib.h>
+
+    static Color _rl_rgba(int32_t r, int32_t g, int32_t b, int32_t a) {
+        return (Color){ (unsigned char)(r & 0xFF), (unsigned char)(g & 0xFF), (unsigned char)(b & 0xFF), (unsigned char)(a & 0xFF) };
+    }
+
+    void _ow_rl_clear_bg(int32_t r, int32_t g, int32_t b, int32_t a) {
+        ClearBackground(_rl_rgba(r, g, b, a));
+    }
+
+    void _ow_rl_draw_rect(int32_t x, int32_t y, int32_t w, int32_t h, int32_t r, int32_t g, int32_t b, int32_t a) {
+        DrawRectangle(x, y, w, h, _rl_rgba(r, g, b, a));
+    }
+
+    void _ow_rl_draw_rect_lines(int32_t x, int32_t y, int32_t w, int32_t h, int32_t r, int32_t g, int32_t b, int32_t a) {
+        DrawRectangleLines(x, y, w, h, _rl_rgba(r, g, b, a));
+    }
+
+    void _ow_rl_draw_circle(int32_t cx, int32_t cy, float radius, int32_t r, int32_t g, int32_t b, int32_t a) {
+        DrawCircle(cx, cy, radius, _rl_rgba(r, g, b, a));
+    }
+
+    void _ow_rl_draw_line(int32_t x1, int32_t y1, int32_t x2, int32_t y2, int32_t r, int32_t g, int32_t b, int32_t a) {
+        DrawLine(x1, y1, x2, y2, _rl_rgba(r, g, b, a));
+    }
+
+    void _ow_rl_draw_text(const char *text, int32_t x, int32_t y, int32_t fontSize, int32_t r, int32_t g, int32_t b, int32_t a) {
+        if (!text) return;
+        DrawText(text, x, y, fontSize, _rl_rgba(r, g, b, a));
+    }
+
+    int32_t _ow_rl_measure_text(const char *text, int32_t fontSize) {
+        if (!text) return 0;
+        return (int32_t)MeasureText(text, fontSize);
+    }
+
+    BOOL _ow_rl_check_collision_circles(float x1, float y1, float r1, float x2, float y2, float r2) {
+        return CheckCollisionCircles((Vector2){ x1, y1 }, r1, (Vector2){ x2, y2 }, r2) ? YES : NO;
+    }
+
+    BOOL _ow_rl_check_collision_recs(float x1, float y1, float w1, float h1, float x2, float y2, float w2, float h2) {
+        return CheckCollisionRecs((Rectangle){ x1, y1, w1, h1 }, (Rectangle){ x2, y2, w2, h2 }) ? YES : NO;
+    }
+
+    int32_t _ow_rl_random(int32_t minVal, int32_t maxVal) {
+        return (int32_t)GetRandomValue(minVal, maxVal);
+    }
+
+    BOOL _ow_rl_window_should_close(void) { return WindowShouldClose() ? YES : NO; }
+    BOOL _ow_rl_is_key_down(int32_t key) { return IsKeyDown(key) ? YES : NO; }
+    BOOL _ow_rl_is_key_pressed(int32_t key) { return IsKeyPressed(key) ? YES : NO; }
+    BOOL _ow_rl_is_mouse_pressed(int32_t btn) { return IsMouseButtonPressed(btn) ? YES : NO; }
+}
+
+extern "C" fn _ow_rl_clear_bg(r: i32, g: i32, b: i32, a: i32) -> void;
+extern "C" fn _ow_rl_draw_rect(x: i32, y: i32, w: i32, h: i32, r: i32, g: i32, b: i32, a: i32) -> void;
+extern "C" fn _ow_rl_draw_rect_lines(x: i32, y: i32, w: i32, h: i32, r: i32, g: i32, b: i32, a: i32) -> void;
+extern "C" fn _ow_rl_draw_circle(cx: i32, cy: i32, radius: f32, r: i32, g: i32, b: i32, a: i32) -> void;
+extern "C" fn _ow_rl_draw_line(x1: i32, y1: i32, x2: i32, y2: i32, r: i32, g: i32, b: i32, a: i32) -> void;
+extern "C" fn _ow_rl_draw_text(text: @cStr, x: i32, y: i32, fontSize: i32, r: i32, g: i32, b: i32, a: i32) -> void;
+extern "C" fn _ow_rl_measure_text(text: @cStr, fontSize: i32) -> i32;
+extern "C" fn _ow_rl_check_collision_circles(x1: f32, y1: f32, r1: f32, x2: f32, y2: f32, r2: f32) -> bool;
+extern "C" fn _ow_rl_check_collision_recs(x1: f32, y1: f32, w1: f32, h1: f32, x2: f32, y2: f32, w2: f32, h2: f32) -> bool;
+extern "C" fn _ow_rl_random(minVal: i32, maxVal: i32) -> i32;
+extern "C" fn _ow_rl_window_should_close() -> bool;
+extern "C" fn _ow_rl_is_key_down(key: i32) -> bool;
+extern "C" fn _ow_rl_is_key_pressed(key: i32) -> bool;
+extern "C" fn _ow_rl_is_mouse_pressed(btn: i32) -> bool;
+
+// Reuse auto-generated window/input/timing externs from raylib_raw.ow
+extern "C" fn InitWindow(width: i32, height: i32, title: @cStr) -> void;
+extern "C" fn CloseWindow() -> void;
+extern "C" fn SetTargetFPS(fps: i32) -> void;
+extern "C" fn BeginDrawing() -> void;
+extern "C" fn EndDrawing() -> void;
+extern "C" fn GetFrameTime() -> f32;
+extern "C" fn GetFPS() -> i32;
+extern "C" fn GetScreenWidth() -> i32;
+extern "C" fn GetScreenHeight() -> i32;
+extern "C" fn GetMouseX() -> i32;
+extern "C" fn GetMouseY() -> i32;
+extern "C" fn DrawFPS(posX: i32, posY: i32) -> void;
+
+object RGBA* {
+    var r*: i32;
+    var g*: i32;
+    var b*: i32;
+    var a*: i32;
+}
+
+// Common key constants (matching raylib.h)
+let KEY_SPACE*: i32 = 32;
+let KEY_ESCAPE*: i32 = 256;
+let KEY_ENTER*: i32 = 257;
+let KEY_RIGHT*: i32 = 262;
+let KEY_LEFT*: i32 = 263;
+let KEY_DOWN*: i32 = 264;
+let KEY_UP*: i32 = 265;
+let KEY_A*: i32 = 65;
+let KEY_D*: i32 = 68;
+let KEY_S*: i32 = 83;
+let KEY_W*: i32 = 87;
+let KEY_R*: i32 = 82;
+
+fn rgba*(r: i32, g: i32, b: i32, a: i32) -> RGBA {
+    return RGBA(r: r, g: g, b: b, a: a);
+}
+
+fn rgb*(r: i32, g: i32, b: i32) -> RGBA {
+    return RGBA(r: r, g: g, b: b, a: 255);
+}
+
+fn init_window*(width: i32, height: i32, title: String) -> void {
+    InitWindow(width, height, title.UTF8String());
+}
+
+fn close_window*() -> void {
+    CloseWindow();
+}
+
+fn window_should_close*() -> bool {
+    return _ow_rl_window_should_close();
+}
+
+fn set_target_fps*(fps: i32) -> void {
+    SetTargetFPS(fps);
+}
+
+fn begin_drawing*() -> void {
+    BeginDrawing();
+}
+
+fn end_drawing*() -> void {
+    EndDrawing();
+}
+
+fn frame_time*() -> f32 {
+    return GetFrameTime();
+}
+
+fn fps*() -> i32 {
+    return GetFPS();
+}
+
+fn screen_width*() -> i32 {
+    return GetScreenWidth();
+}
+
+fn screen_height*() -> i32 {
+    return GetScreenHeight();
+}
+
+fn is_key_down*(key: i32) -> bool {
+    return _ow_rl_is_key_down(key);
+}
+
+fn is_key_pressed*(key: i32) -> bool {
+    return _ow_rl_is_key_pressed(key);
+}
+
+fn mouse_x*() -> i32 {
+    return GetMouseX();
+}
+
+fn mouse_y*() -> i32 {
+    return GetMouseY();
+}
+
+fn is_mouse_pressed*(button: i32) -> bool {
+    return _ow_rl_is_mouse_pressed(button);
+}
+
+fn clear_bg*(c: RGBA) -> void {
+    _ow_rl_clear_bg(c.r, c.g, c.b, c.a);
+}
+
+fn draw_rect*(x: i32, y: i32, w: i32, h: i32, c: RGBA) -> void {
+    _ow_rl_draw_rect(x, y, w, h, c.r, c.g, c.b, c.a);
+}
+
+fn draw_rect_lines*(x: i32, y: i32, w: i32, h: i32, c: RGBA) -> void {
+    _ow_rl_draw_rect_lines(x, y, w, h, c.r, c.g, c.b, c.a);
+}
+
+fn draw_circle*(cx: i32, cy: i32, radius: f32, c: RGBA) -> void {
+    _ow_rl_draw_circle(cx, cy, radius, c.r, c.g, c.b, c.a);
+}
+
+fn draw_line*(x1: i32, y1: i32, x2: i32, y2: i32, c: RGBA) -> void {
+    _ow_rl_draw_line(x1, y1, x2, y2, c.r, c.g, c.b, c.a);
+}
+
+fn draw_text*(text: String, x: i32, y: i32, fontSize: i32, c: RGBA) -> void {
+    _ow_rl_draw_text(text.UTF8String(), x, y, fontSize, c.r, c.g, c.b, c.a);
+}
+
+fn measure_text*(text: String, fontSize: i32) -> i32 {
+    return _ow_rl_measure_text(text.UTF8String(), fontSize);
+}
+
+fn draw_fps*(x: i32, y: i32) -> void {
+    DrawFPS(x, y);
+}
+
+fn check_collision_circles*(x1: f32, y1: f32, r1: f32, x2: f32, y2: f32, r2: f32) -> bool {
+    return _ow_rl_check_collision_circles(x1, y1, r1, x2, y2, r2);
+}
+
+fn check_collision_recs*(x1: f32, y1: f32, w1: f32, h1: f32, x2: f32, y2: f32, w2: f32, h2: f32) -> bool {
+    return _ow_rl_check_collision_recs(x1, y1, w1, h1, x2, y2, w2, h2);
+}
+
+fn random_int*(minVal: i32, maxVal: i32) -> i32 {
+    return _ow_rl_random(minVal, maxVal);
+}

@@ -1,0 +1,12 @@
+# owift.toml for Owift 2D Game Demo (raylib 5.5)
+[package]
+name = "raylib_demo"
+entry = "src/main.ow"
+
+[build]
+macos_min = "10.9"
+arch = "x86_64"
+frameworks = ["Foundation", "Cocoa", "OpenGL", "IOKit", "CoreVideo", "CoreAudio", "AudioToolbox"]
+
+[dependencies]
+raylib = "vendor/raylib"

@@ -8,6 +8,7 @@
 /bin/
 .owift-build/
 .owiftc-build/
+.csrc-build/
 /dist/
 /compiler/owiftc/owiftc
 *.app/

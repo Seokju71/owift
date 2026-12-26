@@ -363,7 +363,33 @@ owift test libs/user/my_lib
 
 ---
 
-## 9. 배포 전 최종 체크리스트
+## 9. `owift wrap` 자동 래퍼 초안 생성기
+
+직접 `extern "C"` 선언과 상수를 하나씩 타이핑하는 대신, Apple Clang의 JSON AST를 활용하는 내장 생성기를 쓸 수 있습니다 (`libclang`/CGo 의존성 없음).
+
+```bash
+owift wrap libs/vendor/raylib/include/raylib.h \
+  --name raylib \
+  --out libs/vendor/raylib \
+  --include include \
+  --lib raylib \
+  --framework Foundation,Cocoa,OpenGL,IOKit,CoreVideo,CoreAudio,AudioToolbox
+```
+
+- **자동 생성되는 것 (`src/<name>_raw.ow`)**:
+  - `enum` 정수 상수 (`let NAME*: i32 = ...;`)
+  - 안전한 C 함수 시그니처 (`extern "C" fn ...;`)
+  - `owift.toml` 스캐폴딩 (이미 파일이 있으면 덮어쓰지 않음)
+- **수동 보정으로 자동 분류되는 것 (`// TODO: manual wrapper`)**:
+  - 값으로 주고받는 C `struct` (`Color`, `Vector2`, `Rectangle` 등)
+  - C99 `bool`(`_Bool`) — x86_64 ObjC `BOOL`과의 ABI 충돌을 피하기 위해 얇은 `BOOL` shim으로 감쌈
+  - 함수 포인터 콜백, 가변 인자(`...`)
+- **참고**: `*_raw.ow`에는 `#include`를 넣지 않아 `void *`/typed pointer 재선언 충돌을 방지합니다. 고수준 `src/<name>.ow`에서만 1개의 `@objc { #include <...> }` shim을 두고 값 구조체 어댑터를 작성하세요.
+- **실전 예시**: [libs/vendor/raylib/](../../libs/vendor/raylib) (`build_csrc.sh`로 `lib/libraylib.a` 빌드, [examples/raylib_demo](../../examples/raylib_demo) 2D 게임 예제)
+
+---
+
+## 10. 배포 전 최종 체크리스트
 
 - [ ] `owift.toml`에 `macos_min = "10.9"`(또는 필요한 최소 버전) 명시
 - [ ] 외부 헤더를 포함했다면 `LICENSE` 파일도 함께 복사

@@ -140,6 +140,8 @@ func runCLI(args []string) error {
 		return cmdWatch(".", args[1:])
 	case "lsp":
 		return lsp.NewServer(os.Stdin, os.Stdout, resolveDependencyRoot).Serve()
+	case "wrap":
+		return cmdWrap(args[1:])
 	case "clean":
 		return cmdClean(".")
 	case "install":
@@ -150,7 +152,7 @@ func runCLI(args []string) error {
 		printUsage()
 		return nil
 	default:
-		return fmt.Errorf("unknown command %q (try: init, new, check, build, run, test, fmt, watch, lsp, clean, install, version, --rebuild-cache)", args[0])
+		return fmt.Errorf("unknown command %q (try: init, new, check, build, run, test, fmt, watch, lsp, wrap, clean, install, version, --rebuild-cache)", args[0])
 	}
 }
 
@@ -166,6 +168,7 @@ func printUsage() {
 	fmt.Println("  owift fmt   [--check | --stdout] [paths...]")
 	fmt.Println("  owift watch [file.ow]")
 	fmt.Println("  owift lsp")
+	fmt.Println("  owift wrap  <header.h> [--name <pkg>] [--out <dir>] [--prefix p1,p2] [--lib l1,l2] [--framework f1,f2]")
 	fmt.Println("  owift clean")
 	fmt.Println("  owift install [--dir <path>]")
 	fmt.Println("  owift version")

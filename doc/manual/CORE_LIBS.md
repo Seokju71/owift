@@ -307,6 +307,7 @@ owift_db    = "core/owift_db"
 | **`miniaudio`** | `libs/vendor/miniaudio/` | MIT-0 / PD | `version_string`, `file_info`, `write_sine_wav` (`CoreAudio`/`AudioToolbox`/`AudioUnit` 자동 링크) |
 | **`stb`** | `libs/vendor/stb/` | MIT / PD | `info`, `write_solid_png` (`stb_image` / `stb_image_write`) |
 | **`cjson`** | `libs/vendor/cjson/` | MIT | `version`, `is_valid`, `minify`, `pretty`, `get_string` (`cJSON`) |
+| **`raylib`** | `libs/vendor/raylib/` | zlib/libpng | raylib 5.5 2D 게임 래퍼: `init_window`, `begin_drawing`/`end_drawing`, `draw_rect`/`draw_circle`/`draw_text`, `is_key_down`, `check_collision_*` (`build_csrc.sh`로 `lib/libraylib.a` 포함, `examples/raylib_demo`) |
 
 ---
 

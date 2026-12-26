@@ -1,0 +1,77 @@
+// Minimal playable 2D coin-collector game in pure Owift using raylib 5.5
+import raylib.raylib as rl
+
+fn main() -> void {
+    let width: i32 = 800;
+    let height: i32 = 500;
+    rl.init_window(width, height, "Owift + raylib 2D Demo");
+    rl.set_target_fps(60);
+
+    var px: f32 = 400.0f32;
+    var py: f32 = 250.0f32;
+    let pRadius: f32 = 22.0f32;
+    let speed: f32 = 280.0f32;
+
+    var coinX: f32 = 200.0f32;
+    var coinY: f32 = 160.0f32;
+    let coinRadius: f32 = 14.0f32;
+
+    var score: i32 = 0;
+
+    let bg = rl.rgb(22, 26, 38);
+    let playerColor = rl.rgb(70, 175, 255);
+    let coinColor = rl.rgb(255, 210, 65);
+    let borderColor = rl.rgb(90, 105, 135);
+    let textColor = rl.rgb(235, 240, 248);
+    let mutedColor = rl.rgb(150, 165, 190);
+
+    while !rl.window_should_close() {
+        let dt = rl.frame_time();
+
+        if rl.is_key_down(rl.KEY_RIGHT) || rl.is_key_down(rl.KEY_D) {
+            px = px + speed * dt;
+        }
+        if rl.is_key_down(rl.KEY_LEFT) || rl.is_key_down(rl.KEY_A) {
+            px = px - speed * dt;
+        }
+        if rl.is_key_down(rl.KEY_DOWN) || rl.is_key_down(rl.KEY_S) {
+            py = py + speed * dt;
+        }
+        if rl.is_key_down(rl.KEY_UP) || rl.is_key_down(rl.KEY_W) {
+            py = py - speed * dt;
+        }
+        if rl.is_key_pressed(rl.KEY_R) {
+            px = 400.0f32;
+            py = 250.0f32;
+            score = 0;
+        }
+
+        // Clamp player to arena
+        if px < pRadius + 20.0f32 { px = pRadius + 20.0f32; }
+        if px > (width as f32) - pRadius - 20.0f32 { px = (width as f32) - pRadius - 20.0f32; }
+        if py < pRadius + 60.0f32 { py = pRadius + 60.0f32; }
+        if py > (height as f32) - pRadius - 20.0f32 { py = (height as f32) - pRadius - 20.0f32; }
+
+        // Coin pickup
+        if rl.check_collision_circles(px, py, pRadius, coinX, coinY, coinRadius) {
+            score = score + 1;
+            coinX = rl.random_int(60, width - 60) as f32;
+            coinY = rl.random_int(90, height - 50) as f32;
+        }
+
+        rl.begin_drawing();
+        rl.clear_bg(bg);
+
+        rl.draw_rect_lines(18, 58, width - 36, height - 76, borderColor);
+        rl.draw_circle(coinX as i32, coinY as i32, coinRadius, coinColor);
+        rl.draw_circle(px as i32, py as i32, pRadius, playerColor);
+
+        rl.draw_text("Owift 2D  |  Score: ${score}", 20, 18, 24, textColor);
+        rl.draw_text("Arrow / WASD: Move   R: Reset   ESC: Quit", 20, height - 38, 16, mutedColor);
+        rl.draw_fps(width - 100, 20);
+
+        rl.end_drawing();
+    }
+
+    rl.close_window();
+}
