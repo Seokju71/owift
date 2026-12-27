@@ -4,21 +4,107 @@ import std.fs as fs
 import std.path as path
 import std.process as proc
 
-fn compile_units_ex*(units: [cg.GeneratedUnit], buildDir: String, outBin: String, macosMin: String, frameworks: [String], extraArgs: [String]) -> (bool, String) {
-    let _ = fs.mkdir(buildDir);
+fn _resolve_clang() -> String {
+    if let env = fs.env("OWIFT_CLANG") {
+        if !env.isEmpty() {
+            return env;
+        }
+    }
+    return "/usr/bin/clang";
+}
+
+fn _parse_uint(s: String) -> i64 {
+    let n = s.length() as i64;
+    var acc: i64 = 0;
+    var i: i64 = 0;
+    while i < n {
+        let ch = s.charCodeAt(i) as i64;
+        if ch >= 48 && ch <= 57 {
+            acc = acc * 10 + (ch - 48);
+        }
+        i = i + 1;
+    }
+    return acc;
+}
+
+fn _compare_versions(a: String, b: String) -> i64 {
+    let pa = a.split(".");
+    let pb = b.split(".");
+    let na = pa.count as i64;
+    let nb = pb.count as i64;
+    var limit = na;
+    if nb > limit {
+        limit = nb;
+    }
+    var i: i64 = 0;
+    while i < limit {
+        var va: i64 = 0;
+        var vb: i64 = 0;
+        if i < na {
+            let sa: String = pa[i];
+            va = _parse_uint(sa);
+        }
+        if i < nb {
+            let sb: String = pb[i];
+            vb = _parse_uint(sb);
+        }
+        if va < vb {
+            return -1;
+        }
+        if va > vb {
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn _slice_min_version(sliceArch: String, macosMin: String) -> String {
+    if sliceArch == "arm64" && _compare_versions(macosMin, "11.0") < 0 {
+        return "11.0";
+    }
+    return macosMin;
+}
+
+fn _write_units(units: [cg.GeneratedUnit], buildDir: String) -> (bool, String, [String]) {
+    var mPaths: [String] = [];
+    let n = units.count as i64;
+    var i: i64 = 0;
+    while i < n {
+        let u: cg.GeneratedUnit = units[i];
+        let hPath = path.join(buildDir, "${u.moduleName}.h");
+        let mPath = path.join(buildDir, "${u.moduleName}.m");
+        if !fs.writeText(hPath, u.header) {
+            return (false, "failed to write ${hPath}", mPaths);
+        }
+        if !fs.writeText(mPath, u.source) {
+            return (false, "failed to write ${mPath}", mPaths);
+        }
+        mPaths.append(mPath);
+        i = i + 1;
+    }
+    return (true, "", mPaths);
+}
+
+fn _compile_slice(mPaths: [String], buildDir: String, outBin: String, macosMin: String, sliceArch: String, frameworks: [String], extraArgs: [String]) -> (bool, String) {
+    let minVer: String = _slice_min_version(sliceArch, macosMin);
     var argv: [String] = [
         "-fobjc-arc",
         "-ferror-limit=20",
-        "-mmacosx-version-min=${macosMin}",
+        "-mmacosx-version-min=${minVer}",
         "-framework",
         "Foundation",
         "-I",
         buildDir
     ];
+    if !sliceArch.isEmpty() {
+        argv.append("-arch");
+        argv.append(sliceArch);
+    }
     let fnCount = frameworks.count as i64;
     var fi: i64 = 0;
     while fi < fnCount {
-        let fw = frameworks[fi];
+        let fw: String = frameworks[fi];
         if fw != "" && fw != "Foundation" {
             argv.append("-framework");
             argv.append(fw);
@@ -28,36 +114,70 @@ fn compile_units_ex*(units: [cg.GeneratedUnit], buildDir: String, outBin: String
     let eaCount = extraArgs.count as i64;
     var ei: i64 = 0;
     while ei < eaCount {
-        let ea = extraArgs[ei];
+        let ea: String = extraArgs[ei];
         if ea != "" {
             argv.append(ea);
         }
         ei = ei + 1;
     }
-    let n = units.count as i64;
-    var i: i64 = 0;
-    while i < n {
-        let u: cg.GeneratedUnit = units[i];
-        let hPath = path.join(buildDir, "${u.moduleName}.h");
-        let mPath = path.join(buildDir, "${u.moduleName}.m");
-        if !fs.writeText(hPath, u.header) {
-            return (false, "failed to write ${hPath}");
-        }
-        if !fs.writeText(mPath, u.source) {
-            return (false, "failed to write ${mPath}");
-        }
-        argv.append(mPath);
-        i = i + 1;
+    let mn = mPaths.count as i64;
+    var mi: i64 = 0;
+    while mi < mn {
+        let mp: String = mPaths[mi];
+        argv.append(mp);
+        mi = mi + 1;
     }
     argv.append("-o");
     argv.append(outBin);
-    guard let res = proc.run("/usr/bin/clang", argv) else {
-        return (false, "failed to invoke /usr/bin/clang");
+    let clangBin: String = _resolve_clang();
+    guard let res = proc.run(clangBin, argv) else {
+        return (false, "failed to invoke ${clangBin}");
     }
     if !res.ok() {
         return (false, res.stderr);
     }
     return (true, "");
+}
+
+fn _merge_universal(mPaths: [String], buildDir: String, outBin: String, macosMin: String, frameworks: [String], extraArgs: [String]) -> (bool, String) {
+    let x86Bin = path.join(buildDir, "slice_x86_64");
+    let armBin = path.join(buildDir, "slice_arm64");
+    let (okX, errX) = _compile_slice(mPaths, buildDir, x86Bin, macosMin, "x86_64", frameworks, extraArgs);
+    if !okX {
+        return (false, errX);
+    }
+    return _merge_universal_arm(mPaths, buildDir, outBin, x86Bin, armBin, macosMin, frameworks, extraArgs);
+}
+
+fn _merge_universal_arm(mPaths: [String], buildDir: String, outBin: String, x86Bin: String, armBin: String, macosMin: String, frameworks: [String], extraArgs: [String]) -> (bool, String) {
+    let (okA, errA) = _compile_slice(mPaths, buildDir, armBin, macosMin, "arm64", frameworks, extraArgs);
+    if !okA {
+        return (false, errA);
+    }
+    let lipoArgs: [String] = ["-create", "-output", outBin, x86Bin, armBin];
+    guard let lipoRes = proc.run("/usr/bin/lipo", lipoArgs) else {
+        return (false, "failed to invoke /usr/bin/lipo");
+    }
+    if !lipoRes.ok() {
+        return (false, lipoRes.stderr);
+    }
+    return (true, "");
+}
+
+fn compile_units_arch*(units: [cg.GeneratedUnit], buildDir: String, outBin: String, macosMin: String, arch: String, frameworks: [String], extraArgs: [String]) -> (bool, String) {
+    let _ = fs.mkdir(buildDir);
+    let (wOk, wErr, mPaths) = _write_units(units, buildDir);
+    if !wOk {
+        return (false, wErr);
+    }
+    if arch == "universal" {
+        return _merge_universal(mPaths, buildDir, outBin, macosMin, frameworks, extraArgs);
+    }
+    return _compile_slice(mPaths, buildDir, outBin, macosMin, arch, frameworks, extraArgs);
+}
+
+fn compile_units_ex*(units: [cg.GeneratedUnit], buildDir: String, outBin: String, macosMin: String, frameworks: [String], extraArgs: [String]) -> (bool, String) {
+    return compile_units_arch(units, buildDir, outBin, macosMin, "", frameworks, extraArgs);
 }
 
 fn compile_units*(units: [cg.GeneratedUnit], buildDir: String, outBin: String, macosMin: String) -> (bool, String) {

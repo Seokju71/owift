@@ -29,11 +29,23 @@ fn _owift_home() -> String {
     return ".";
 }
 
+fn _effective_arch(cfgArch: String) -> String {
+    if let envArch = fs.env("OWIFT_ARCH") {
+        if !envArch.isEmpty() {
+            return envArch;
+        }
+    }
+    return cfgArch;
+}
+
 fn _effective_macos_min() -> String {
     if let v = fs.env("OWIFT_MACOS_MIN") {
         if !v.isEmpty() {
             return v;
         }
+    }
+    if _effective_arch("") == "arm64" {
+        return "11.0";
     }
     let arclite = "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/arc/libarclite_macosx.a";
     if fs.exists(arclite) {
@@ -190,7 +202,7 @@ fn _compile_file(filePath: String, outBin: String) -> bool {
     if !_collect_units(filePath, filePath, state) {
         return false;
     }
-    let (ok, errMsg) = cc.compile_units_ex(state.units, ".owiftc-build", outBin, _effective_macos_min(), state.frameworks, state.extraArgs);
+    let (ok, errMsg) = cc.compile_units_arch(state.units, ".owiftc-build", outBin, _effective_macos_min(), _effective_arch(""), state.frameworks, state.extraArgs);
     if !ok {
         print("error: clang failed:\n${errMsg}");
         return false;
@@ -250,7 +262,8 @@ fn _compile_project(projectDir: String, outOverride: String) -> (bool, String) {
         minVer = "10.11";
     }
 
-    let (ok, errMsg) = cc.compile_units_ex(state.units, ".owiftc-build", outBin, minVer, state.frameworks, state.extraArgs);
+    let effectiveArch = _effective_arch(projCfg.arch);
+    let (ok, errMsg) = cc.compile_units_arch(state.units, ".owiftc-build", outBin, minVer, effectiveArch, state.frameworks, state.extraArgs);
     if !ok {
         print("error: clang failed:\n${errMsg}");
         return (false, "");

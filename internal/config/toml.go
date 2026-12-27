@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -42,8 +43,27 @@ type CLibsConfig struct {
 	Libs        []string
 }
 
+// DefaultArch returns the default target architecture for the current host.
+// On Apple Silicon Macs (darwin/arm64) it defaults to "arm64"; otherwise "x86_64".
+func DefaultArch() string {
+	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
+		return "arm64"
+	}
+	return "x86_64"
+}
+
+// DefaultMacOSMin returns the default minimum macOS version for the current host.
+// On Apple Silicon Macs (darwin/arm64) it defaults to "11.0"; otherwise "10.9".
+func DefaultMacOSMin() string {
+	if DefaultArch() == "arm64" {
+		return "11.0"
+	}
+	return "10.9"
+}
+
 // Default returns a Config populated with SPEC §3.1 defaults,
-// applying any environment overrides (e.g. OWIFT_MACOS_MIN).
+// applying host architecture defaults and environment overrides
+// (OWIFT_MACOS_MIN, OWIFT_ARCH).
 func Default() *Config {
 	cfg := &Config{
 		Package: PackageConfig{
@@ -51,8 +71,8 @@ func Default() *Config {
 			Entry: "src/main.ow",
 		},
 		Build: BuildConfig{
-			MacOSMin:   "10.9",
-			Arch:       "x86_64",
+			MacOSMin:   DefaultMacOSMin(),
+			Arch:       DefaultArch(),
 			Frameworks: []string{"Foundation"},
 		},
 		Dependencies: make(map[string]string),
@@ -64,12 +84,21 @@ func Default() *Config {
 // ApplyEnvOverrides applies runtime environment variable overrides to a Config.
 // Supported variables:
 //   - OWIFT_MACOS_MIN: overrides [build].macos_min for apps, single files, and libraries.
+//   - OWIFT_ARCH: overrides [build].arch ("x86_64", "arm64", "universal").
 func ApplyEnvOverrides(c *Config) {
 	if c == nil {
 		return
 	}
-	if v := strings.TrimSpace(os.Getenv("OWIFT_MACOS_MIN")); v != "" {
-		c.Build.MacOSMin = v
+	envMin := strings.TrimSpace(os.Getenv("OWIFT_MACOS_MIN"))
+	envArch := strings.TrimSpace(os.Getenv("OWIFT_ARCH"))
+	if envMin != "" {
+		c.Build.MacOSMin = envMin
+	}
+	if envArch != "" {
+		c.Build.Arch = envArch
+		if envArch == "arm64" && envMin == "" && bridge.CompareVersions(c.Build.MacOSMin, "11.0") < 0 {
+			c.Build.MacOSMin = "11.0"
+		}
 	}
 }
 

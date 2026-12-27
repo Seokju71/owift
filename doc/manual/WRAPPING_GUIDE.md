@@ -1,7 +1,7 @@
 # Owift 프레임워크 / C 라이브러리 래핑 완벽 가이드 (초보자용)
 
 > **기준 버전:** Owift **v0.3.0**  
-> **관련 문서:** [MANUAL.md](MANUAL.md) · [CORE_LIBS.md](CORE_LIBS.md) · [owift-SPEC.md](../spec/owift-SPEC.md)
+> **관련 문서:** [MANUAL.md](MANUAL.md) · [CORE_LIBS.md](CORE_LIBS.md) · [SPEC.md](../SPEC.md)
 
 이 문서는 macOS 시스템 프레임워크(`AppKit`, `CoreAudio`, `Metal` 등), 기본 동적 라이브러리(`libsqlite3`, `CommonCrypto`), 또는 서드파티 C 라이브러리(`CLAP`, `miniaudio`, `stb`, `cJSON`)를 **Owift로 안전하고 깔끔하게 래핑하는 방법**을 처음부터 끝까지 쉽게 설명합니다.
 

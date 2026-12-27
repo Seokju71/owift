@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"owift/internal/analyzer"
@@ -222,6 +223,10 @@ func cmdInit(root string) error {
 	}
 	if _, err := os.Stat(tomlPath); os.IsNotExist(err) {
 		tomlContent := strings.Replace(tmplOwiftToml, `name = "hello_owift"`, fmt.Sprintf(`name = %q`, pkgName), 1)
+		if config.DefaultArch() == "arm64" {
+			tomlContent = strings.Replace(tomlContent, `macos_min = "10.9"`, `macos_min = "11.0"`, 1)
+			tomlContent = strings.Replace(tomlContent, `arch = "x86_64"`, `arch = "arm64"`, 1)
+		}
 		tomlContent += fmt.Sprintf("\n[bundle]\nname = %q\nidentifier = %q\n", dirName, "com.owift."+strings.ReplaceAll(pkgName, "_", "-"))
 		if err := os.WriteFile(tomlPath, []byte(tomlContent), 0o644); err != nil {
 			return err
@@ -311,7 +316,7 @@ func cmdVersion() error {
 	if err != nil || sdk == "" {
 		sdk = "(unknown)"
 	}
-	fmt.Printf("owift %s\nclang: %s\nsdk:   %s\n", owiftVersion, clangPath, sdk)
+	fmt.Printf("owift %s (%s/%s)\nclang: %s\nsdk:   %s\n", owiftVersion, runtime.GOOS, runtime.GOARCH, clangPath, sdk)
 	return nil
 }
 

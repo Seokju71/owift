@@ -1,8 +1,9 @@
-# Owift Language Specification & AI Programming Reference (`owift-SPEC.md`)
+# Owift Unified Language Specification & AI Reference (`doc/SPEC.md`)
 
 > **Target Audience:** AI coding agents and developers writing production Owift (`.ow`) programs.  
-> **Scope:** Complete, implementation-verified specification of Owift (v0.3.0 with `try`/`return try` error propagation, flow-sensitive optional narrowing, `@cPtr<T>?`, `Set<T>`, collection higher-order methods, pure Owift `std.json`, `if @available(macOS X.Y)` version guards, `f32` contextual literal inference, `inout`/`&`, `@cSlice<T>`, `switch`/`enum` exhaustiveness, associated-value `enum` tagged unions, `guard let`/`guard cond`, user-defined POD `object<T>` & `fn<T>` monomorphization, auto-resolved `std.*` library, frontend static type checker, `owift test`, `owift fmt`, and `owift lsp`).  
-> **Compilation Target:** Objective-C (`.h`/`.m`) + C hybrid compiled with Apple Clang (`/usr/bin/clang`, `-fobjc-arc`, `macos_min = "10.9"`+).
+> **Consolidated Sources:** `spec/owift-SPEC.md` + `spec/Owift-Module-Alias-Spec.md` (v1.0) + `spec/CocoaSpec.md`.  
+> **Scope:** Complete, implementation-verified specification of Owift (v0.3.0 with `try`/`return try` error propagation, flow-sensitive optional narrowing, `@cPtr<T>?`, `Set<T>`, collection higher-order methods, pure Owift `std.json`, `if @available(macOS X.Y)` version guards, `f32` contextual literal inference, `inout`/`&`, `@cSlice<T>`, `switch`/`enum` exhaustiveness, associated-value `enum` tagged unions, `guard let`/`guard cond`, user-defined POD `object<T>` & `fn<T>` monomorphization, auto-resolved `std.*` library, frontend static type checker, `owift test`, `owift fmt`, `owift lsp`, module alias rules, and Cocoa wrapper compatibility rules).  
+> **Compilation Target:** Objective-C (`.h`/`.m`) + C hybrid compiled with Apple Clang (`/usr/bin/clang`, `-fobjc-arc`, `macos_min = "10.9"` on Intel / `"11.0"` on Apple Silicon `arm64`).
 
 ---
 
@@ -53,6 +54,7 @@ owift --rebuild-cache                     # Rebuild Cocoa .bridgesupport cache
 - **Project mode:** Run from a directory containing `owift.toml`. All non-test `.ow` files under `src/` and `[dependencies]` are compiled together. `owift test` additionally discovers `*_test.ow` files and executes all zero-arg `fn test...() -> void` functions.
 - **Compiler:** Prefers Apple Clang (`/usr/bin/clang`); override via `OWIFT_CLANG`.
 - **Environment override (`OWIFT_MACOS_MIN`):** Overrides `[build].macos_min` globally across project builds, single-file runs, standalone library `check`/`test` runs, `clang -mmacosx-version-min`, Cocoa bridge `IntroducedIn` guards, bundle `LSMinimumSystemVersion`, and `owift lsp` (applied in `config.Default()` and `config.Parse()` before `Validate()`).
+- **Environment override (`OWIFT_ARCH`):** Overrides `[build].arch` (`"x86_64"`, `"arm64"`, `"universal"`). On Apple Silicon Macs (`darwin/arm64`), `config.Default()` defaults to `arch = "arm64"` and `macos_min = "11.0"`; setting `OWIFT_ARCH=arm64` without `OWIFT_MACOS_MIN` automatically raises `macos_min` to `"11.0"` if it was lower.
 - **Build outputs:** `owift run` builds inside `.owift-build/`; `owift build` places the final binary at `./<package.name>`; `owift build --app` creates `./<bundle.name>.app`.
 
 ### 2.2 `owift.toml` Format
@@ -487,7 +489,7 @@ fn dispatch_audio(raw: @cPtr, n: i64) -> void {
 - **Optional C pointers (`@cPtr<T>?`):** Lowered directly to nullable C pointers (`T *`, never wrapped in tagged optional structs or marked `__strong`). Dereferencing (`*p`) requires unwrapping via `if let p = optPtr` or `guard let p = optPtr`.
 - **Fixed-size C stack buffers (`@cArray<T, N>`):** Lowered to guarded value-type structs `typedef struct { T data[N]; } _ow_carray_<T>_<N>;`, always zero-initialized (`{ 0 }`), and restricted to non-ARC POD element types with positive compile-time length `N`. Supports `.count`, `.ptr` (`@cPtr<T>`), `.asCStr()` (`@cStr`), and `buf[i]` read/write.
 
-### 10.4 Standard Library (`std.*`, Auto-Resolved)
+### 10.5 Standard Library (`std.*`, Auto-Resolved)
 No `owift.toml` dependency entry is required; import directly in single files or projects:
 
 | Module | Key Exports | Foundation Backing |
@@ -550,3 +552,43 @@ Because Owift targets **macOS 10.9 Mavericks+** with Objective-C ARC and zero ex
    - Real-time audio/DSP callbacks (`@noarc`, `@cFn`) must operate strictly on pure POD `object` state, `@cPtr<T>`, `@cSlice<T>`, `b"..."`, and `@effect(none)` `extern "C"` functions.
    - Any UI update triggered from a background queue or worker thread must marshal back to the main thread via `cocoa_ui.app.on_main(() -> void { ... })`.
 4. **Shared mutable state:** Passing pure POD `object` values across threads copies by value (no shared ARC refcount traffic). When sharing `class` instances across GCD queues, ownership and synchronization remain the caller's responsibility via `dispatch_queue_t` or `NSLock` (wrapped in `@objc` helpers where needed).
+
+---
+
+## 13. Module Alias Rules (`import ... as ...`, Consolidated from `Owift-Module-Alias-Spec.md`)
+
+- **File = Module (no `namespace` keyword):** Each `.ow` file is a module; directories form the module path (`src/audio/dsp.ow` → `import audio.dsp`).
+- **Aliases apply to modules only:** Function, type, and variable aliases are forbidden. Disallowed forms include `import math_util.add as plus`, `import a, b`, `using ...`, `import *`, and symbol-level `import math_util.add`.
+- **Naming & length rules:**
+  - Recommended casing: modules/aliases `snake_case`, types `UpperCamelCase`, variables `lowerCamelCase`.
+  - Alias length must be **≥ 2 characters** (`import audio.dsp as d` is an error).
+  - By convention, default to the final path segment (e.g. `import audio.processing.dsp_filter as dsp_filter`).
+- **File scope & collision rules:**
+  - An alias is valid only within the file declaring it, cannot be reassigned or redeclared, and acts like a reserved identifier in that file.
+  - Declaring a variable, function, or type with the same name as a file-local alias is a compile error.
+  - Duplicate aliases in the same file are errors.
+- **Dot (`X.Y`) resolution order:** `1. Module alias / module name` → `2. Type name (static member)` → `3. Variable (instance member)` → otherwise compile error.
+- **Usage guidelines:** Omit `as` when the module path is already short (≤ 2 segments) or used only 1–2 times. Use `as` when the path is ≥ 3 segments or called frequently (≥ 5 times) in a file; never mix alias and full module path for the same module in one file.
+- **Codegen & external `[dependencies]`:** Aliases exist only at compile time and never appear in generated C symbols or headers (`dsp.render()` → `_ow_audio_dsp_render(...)`). Dependency packages under `owift.toml` `[dependencies]` normalize `src/` files as `<pkg_name>.<mod>` (e.g. `cocoa_ui.controls` → module `cocoa_ui_controls`).
+- **Standard alias error messages:**
+  - Duplicate alias: `alias 'dsp' is already declared in this file`
+  - Collision: `name 'dsp' conflicts with module alias 'dsp'`
+  - Too short: `module alias must be at least 2 characters`
+  - Missing module: `module 'audio.dsp' not found`
+  - Forbidden syntax: `function alias is not supported; alias is only allowed for modules`
+
+---
+
+## 14. Cocoa Wrapper & macOS Version Compatibility (`cocoa_ui`, Consolidated from `CocoaSpec.md`)
+
+- **macOS fragmentation handling (4 strategies):**
+  1. **Baseline-First (10.9+):** Prefer stable macOS 10.9+ APIs inside wrappers (e.g. `[[NSButton alloc] initWithFrame:]` + setters rather than 10.12+ convenience constructors; abstract style masks such as `NSTitledWindowMask` / `NSWindowStyleMaskTitled`).
+  2. **Compile-time `IntroducedIn` guard:** `internal/bridge/resolver.go` + analyzer reject unguarded Cocoa calls newer than `macos_min`, paired with Clang `-Wunguarded-availability`.
+  3. **Runtime `@available` encapsulation:** Wrap OS-specific features (dark mode, SF Symbols, appearance) inside `cocoa_ui/src/compat.ow` using `if @available(macOS X.Y)` with safe no-op/fallback paths on older macOS.
+  4. **Decoupled package distribution:** Ship `cocoa_ui` as a standalone package under `libs/core/cocoa_ui/` referenced via `[dependencies]` (keeping the compiler binary minimal).
+- **Mandatory ARC & thread-safety guarantees:**
+  1. `AppWindow` constructors must call `setReleasedWhenClosed(false)` to prevent ARC double-release crashes.
+  2. `App` retains strong references to its `delegate` and active `windows` list so they survive local scope exit.
+  3. Single-window apps default to `applicationShouldTerminateAfterLastWindowClosed = true` (configurable via `run_with_options`).
+  4. Background / `@noarc` threads must marshal UI mutations to the main thread via `cocoa_ui.app.on_main(() -> void { ... })`.
+- **`cocoa_ui` module layout:** `app.ow` (`App`, `run_app`, `on_main`, `Timer`), `window.ow` (`AppWindow`), `controls.ow` (`Label`, `Button`, `TextField`, `Checkbox`, `Slider`, `ImageView`, `ProgressBar`, `PopupButton`, `TextView`), `dialog.ow` (`open_file`, `open_directory`, `save_file`, `alert`, `confirm`), `layout.ow` (`VStack`, `HStack`), `compat.ow` (`macos_at_least`, `is_dark_mode`, `apply_window_appearance`, `system_symbol_image`), `clipboard.ow`, `menu.ow`.

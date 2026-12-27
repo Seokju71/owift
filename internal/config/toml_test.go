@@ -123,3 +123,31 @@ func TestEnvOverrideMacOSMin(t *testing.T) {
 		t.Fatalf("armCfg.Build.MacOSMin = %q, want 11.0", armCfg.Build.MacOSMin)
 	}
 }
+
+func TestEnvOverrideArch(t *testing.T) {
+	t.Setenv("OWIFT_MACOS_MIN", "")
+	t.Setenv("OWIFT_ARCH", "arm64")
+
+	cfg, err := Parse("[build]\nmacos_min = \"10.9\"\narch = \"x86_64\"\n")
+	if err != nil {
+		t.Fatalf("Parse with OWIFT_ARCH=arm64 unexpected error: %v", err)
+	}
+	if cfg.Build.Arch != "arm64" {
+		t.Fatalf("cfg.Build.Arch = %q, want arm64", cfg.Build.Arch)
+	}
+	if cfg.Build.MacOSMin != "11.0" {
+		t.Fatalf("cfg.Build.MacOSMin = %q, want 11.0 (auto-bumped for arm64)", cfg.Build.MacOSMin)
+	}
+
+	t.Setenv("OWIFT_ARCH", "universal")
+	uniCfg, err := Parse("[build]\nmacos_min = \"10.9\"\narch = \"x86_64\"\n")
+	if err != nil {
+		t.Fatalf("Parse with OWIFT_ARCH=universal unexpected error: %v", err)
+	}
+	if uniCfg.Build.Arch != "universal" {
+		t.Fatalf("uniCfg.Build.Arch = %q, want universal", uniCfg.Build.Arch)
+	}
+	if uniCfg.SliceMinVersion("x86_64") != "10.9" || uniCfg.SliceMinVersion("arm64") != "11.0" {
+		t.Fatalf("unexpected universal slice mins: x86_64=%s arm64=%s", uniCfg.SliceMinVersion("x86_64"), uniCfg.SliceMinVersion("arm64"))
+	}
+}

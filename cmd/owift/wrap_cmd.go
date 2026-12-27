@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"owift/internal/compiler"
+	"owift/internal/config"
 )
 
 type clangASTNode struct {
@@ -470,13 +471,13 @@ name = %q
 entry = "src/%s_raw.ow"
 
 [build]
-macos_min = "10.9"
-arch = "x86_64"
+macos_min = %q
+arch = %q
 frameworks = %s
 
 [c_libs]
 include_dirs = %s
 lib_dirs = []
 libs = %s
-`, opts.pkgName, opts.pkgName, quoteList(fws), quoteList(incDirs), quoteList(opts.libs))
+`, opts.pkgName, opts.pkgName, config.DefaultMacOSMin(), config.DefaultArch(), quoteList(fws), quoteList(incDirs), quoteList(opts.libs))
 }

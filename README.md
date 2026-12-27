@@ -145,18 +145,10 @@ fn main() -> void {
   - [doc/manual/MANUAL.md](doc/manual/MANUAL.md) — Language syntax, built-in APIs, CLI usage, and AI coding guide
   - [doc/manual/CORE_LIBS.md](doc/manual/CORE_LIBS.md) — `libs/core/` standard library (`std.*`) and framework wrapper API reference (v0.3.0)
   - [doc/manual/WRAPPING_GUIDE.md](doc/manual/WRAPPING_GUIDE.md) — Beginner-friendly guide to wrapping macOS frameworks and C libraries
-- **AI Specifications (`doc/spec/`):**
-  - [doc/spec/owift-SPEC.md](doc/spec/owift-SPEC.md) — Complete, implementation-verified language specification
-  - [doc/spec/Owift-Module-Alias-Spec.md](doc/spec/Owift-Module-Alias-Spec.md) — Module alias (`import ... as ...`) specification (v1.0)
-  - [doc/spec/CocoaSpec.md](doc/spec/CocoaSpec.md) — Cocoa (`cocoa_ui`) wrapper architecture, P0–P3 roadmap, and macOS 10.9+ compatibility verification
-- **Development Roadmaps (`doc/roadmap/`):**
-  - [doc/roadmap/IMPROVEMENTS.md](doc/roadmap/IMPROVEMENTS.md) — Completed milestones (P0–P4) and P5 roadmap
-  - [doc/roadmap/LanguageCompletenessPlan.md](doc/roadmap/LanguageCompletenessPlan.md) — Language completeness plan (P0–P4 done, P5 planned)
-  - [doc/roadmap/SelfHostingPlan.md](doc/roadmap/SelfHostingPlan.md) — Self-hosting compiler (`owiftc`) bootstrap plan (Phase 0–7 & Stage 2 → Stage 3 self-compilation achieved!)
-  - [doc/roadmap/FrameworkWrapperPlan.md](doc/roadmap/FrameworkWrapperPlan.md) — Non-Cocoa macOS framework wrappers (`owift_audio`, `owift_net`, `owift_gfx`, `owift_sec`, `owift_metal`, `owift_io`, `owift_math`)
-- **Improvements & Notes (`doc/improvements/`):**
-  - [doc/improvements/Owift-Improvement-Ideas.md](doc/improvements/Owift-Improvement-Ideas.md) — Improvement ideas inspired by Topaz, Dmin, and Pawift
-  - [doc/improvements/SPEC_NOTES.md](doc/improvements/SPEC_NOTES.md) — v0.2.5 implementation notes and improvement candidates
+- **Unified Language Specification:**
+  - [doc/SPEC.md](doc/SPEC.md) — Complete, implementation-verified language specification (including module alias rules and Cocoa wrapper compatibility)
+- **Unified Roadmap & Improvements:**
+  - [doc/ROADMAP.md](doc/ROADMAP.md) — Consolidated roadmap, completed milestones (P0–P5, framework wrappers, self-hosting `owiftc`), `owiftc` parity plans, and non-goals
 - **Archive (`doc/archive/`):**
   - [doc/archive/Owift-Roadmap.md](doc/archive/Owift-Roadmap.md) — Completed Stage 0–4 initial implementation roadmap
   - [doc/archive/Owift-V0-2-5.md](doc/archive/Owift-V0-2-5.md) — Historical v0.2.5 architecture and language specification

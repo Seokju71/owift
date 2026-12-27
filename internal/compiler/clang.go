@@ -87,8 +87,12 @@ func Build(units []*codegen.GeneratedUnit, opts Options, diags *diagnostic.Bag) 
 	cache := loadBuildCache(cachePath)
 
 	clangBin := ResolveClangPath(opts.ClangPath)
-	slices := []string{opts.Config.Build.Arch}
-	if opts.Config.Build.Arch == "universal" {
+	arch := opts.Config.Build.Arch
+	if arch == "" {
+		arch = config.DefaultArch()
+	}
+	slices := []string{arch}
+	if arch == "universal" {
 		slices = []string{"x86_64", "arm64"}
 	}
 

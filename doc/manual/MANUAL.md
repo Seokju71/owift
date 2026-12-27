@@ -83,8 +83,8 @@ libs = []
 [dependencies]
 cocoa_ui = "core/cocoa_ui"
 ```
-- **정합성 규칙:** `arch = "arm64"` 단독 지정 시 `macos_min < "11.0"`이면 에러가 발생합니다. `arch = "universal"`은 `arm64` 슬라이스에 `max(macos_min, "11.0")`을 자동 적용합니다.
-- **환경변수 오버라이드 (`OWIFT_MACOS_MIN`):** `OWIFT_MACOS_MIN=10.14 owift build` 또는 `OWIFT_MACOS_MIN=10.14 owift test libs/core/cocoa_ui`처럼 설정하면 `owift.toml`을 수정하지 않고도 앱 프로젝트, 단일 파일, **라이브러리 단독 테스트/빌드**, `clang -mmacosx-version-min`, `bridge` 버전 가드, `Info.plist`, `owift lsp` 모두에 동일하게 적용됩니다. (`export OWIFT_MACOS_MIN=10.14`로 셸에 고정 가능.)
+- **정합성 규칙:** `arch = "arm64"` 단독 지정 시 `macos_min < "11.0"`이면 에러가 발생합니다. `arch = "universal"`은 `arm64` 슬라이스에 `max(macos_min, "11.0")`을 자동 적용합니다. Apple Silicon Mac(`darwin/arm64`)에서 `owift.toml` 없이 실행하거나 `owift init`으로 새 프로젝트를 생성하면 기본값으로 `arch = "arm64"`, `macos_min = "11.0"`이 사용됩니다.
+- **환경변수 오버라이드 (`OWIFT_MACOS_MIN`, `OWIFT_ARCH`):** `OWIFT_MACOS_MIN=10.14 owift build` 또는 `OWIFT_ARCH=arm64 owift build`처럼 설정하면 `owift.toml`을 수정하지 않고도 앱 프로젝트, 단일 파일, **라이브러리 단독 테스트/빌드**, `clang -mmacosx-version-min`, `-arch`/`lipo`, `bridge` 버전 가드, `Info.plist`, `owift lsp` 모두에 동일하게 적용됩니다. (`OWIFT_ARCH=arm64` 지정 시 `OWIFT_MACOS_MIN`이 없으면 `macos_min`이 `"11.0"` 미만일 때 자동 상향됩니다.)
 - **`[dependencies]` 3계층 탐색:** 명시적 상대/절대 경로 외에도 프로젝트 로컬 `./vendor/<name>` → 전역 `/usr/local/owift/libs/user/<name>` → `/usr/local/owift/libs/vendor/<name>` (`clap`, `miniaudio`, `stb`, `cjson` 등 사전 내장 C 래퍼) → `/usr/local/owift/libs/core/<name>` (`cocoa_ui`, `owift_db` 등 공식 라이브러리) 순서로 자동 탐색합니다. `core/cocoa_ui`, `vendor/clap`처럼 계층을 직접 지정할 수도 있으며, 각 의존 패키지의 `[build].frameworks` 및 `[c_libs] include_dirs`, `lib_dirs`, `libs`는 중복 없이 자동 병합됩니다(경로는 해당 패키지 루트 기준 절대 경로로 변환).
 - **벤더 의존성은 필요한 것만 명시:** `[dependencies]`에 등록된 모든 패키지는 실제 `import` 여부와 무관하게 함께 컴파일·링크됩니다. 특히 `miniaudio.h`(~4MB)는 첫 빌드 시간을 늘릴 수 있으므로 기본 템플릿에는 주석 예시로만 두고, 실제 사용하는 패키지만 주석을 해제해 추가하세요.
 
@@ -523,7 +523,7 @@ fn log_value(x: i64) -> void {
 
 ## 8. 현재 버전(v0.3.0) 실전 주의사항 & 워크어라운드
 
-실제 프로젝트(`examples/dsp_core`, `examples/gui_app`) 작성 시 참고할 현재 구현 경계입니다(상세 스펙은 [owift-SPEC.md](owift-SPEC.md), 로드맵은 [SPEC_NOTES.md](../SPEC_NOTES.md) 참고):
+실제 프로젝트(`examples/dsp_core`, `examples/gui_app`) 작성 시 참고할 현재 구현 경계입니다(상세 스펙은 [SPEC.md](../SPEC.md), 로드맵은 [ROADMAP.md](../ROADMAP.md) 참고):
 
 1. **POD `object` 생성자, `inout`, `@cSlice<T>`:** `Vec2()`, `Vec2(x: 1.0, y: 2.0)` 생성자와 `mutating` 메서드, `inout`/`&` 포인터 전달, `@cSlice<T>` 버퍼 뷰를 `@noarc` 포함 순수 Owift에서 직접 사용할 수 있습니다. (GCD/CoreAudio 콜백 등록 등 원시 C 런타임 경계만 `@objc`를 사용합니다.)
 2. **Cocoa API & `@sel(...)`:** `NSWindow(...)`, `NSTextField(...)`, `NSButton(...)` 생성자와 메서드 호출(`win.setTitle(...)`, `NSApplication.sharedApplication()`), 셀렉터 리터럴(`@sel(onIncrement:)`)을 순수 Owift 문법으로 직접 사용할 수 있습니다(`bridge/builtins.go`에 없는 Cocoa 심볼만 `@objc { ... }` 블록으로 작성).
@@ -537,7 +537,7 @@ fn log_value(x: i64) -> void {
 - **값 옵셔널 흐름 좁히기:** `if x != nil { ... }` 및 `guard x != nil else { return; }` 이후 스코프에서 참조 옵셔널뿐 아니라 **태그드 값 옵셔널(`i64?`, `bool?`, POD `object?`)**도 자동으로 `T`로 좁혀집니다.
 - **제네릭 프로토콜 제약:** `fn render<T: Drawable>(item: T)` / `object Box<T: Proto1 + Proto2>` 형태로 프로토콜 제약을 선언할 수 있으며, 미준수 타입 전달 시 `E2001` 에러를 발생시킵니다.
 - **`fromCodePoint(cp: i64) -> String`:** 유효한 유니코드 스칼라 값을 UTF-8 `String`으로 변환하는 내장 함수입니다(`std.json`의 `\uXXXX`/서로게이트 페어 디코딩에 사용).
-- **동시성 & 콜백 안전 원칙 (v1.0):** macOS 10.9+ 호환을 위해 GCD 기반 명시적 경계를 사용합니다. `inout`/`@cSlice<T>`는 클로저 캡처가 금지되며, 비동기 콜백에는 `[weak self]`/`[unowned self]`를, 백그라운드 → UI 갱신에는 `cocoa_ui.app.on_main(...)`을 사용합니다(상세 규칙은 [owift-SPEC.md](../spec/owift-SPEC.md) §12 참조).
+- **동시성 & 콜백 안전 원칙 (v1.0):** macOS 10.9+ 호환을 위해 GCD 기반 명시적 경계를 사용합니다. `inout`/`@cSlice<T>`는 클로저 캡처가 금지되며, 비동기 콜백에는 `[weak self]`/`[unowned self]`를, 백그라운드 → UI 갱신에는 `cocoa_ui.app.on_main(...)`을 사용합니다(상세 규칙은 [SPEC.md](../SPEC.md) §12 참조).
 - **숫자 리터럴 접미사 · 원시 문자열 · 한 줄 `defer` · `unsafe` · `flags`:**
   - 접미사: `0.5f32`, `1.25f64`, `10u32`, `10i32`, `1_000_000i64`, `5u64` (`ui32`/`ui64` 포함).
   - 원시 문자열 `r"a\nb${no_interp}"` (이스케이프/보간 미적용).

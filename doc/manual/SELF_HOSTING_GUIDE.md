@@ -3,7 +3,7 @@
 - **기준 버전:** `owiftc 0.3.0-selfhosted` (Stage 0 → 1 → 2 → 3 달성, **Go 런타임 의존성 없음**)
 - **소스 위치:** [`compiler/owiftc/src/`](../../compiler/owiftc/src/) (총 17개 `.ow` 파일)
 - **검증 스크립트:** [`scripts/verify_bootstrap.sh`](../../scripts/verify_bootstrap.sh)
-- **관련 문서:** [SelfHostingPlan.md](../roadmap/SelfHostingPlan.md), [MANUAL.md](MANUAL.md), [CORE_LIBS.md](CORE_LIBS.md)
+- **관련 문서:** [ROADMAP.md](../ROADMAP.md), [MANUAL.md](MANUAL.md), [CORE_LIBS.md](CORE_LIBS.md)
 
 ---
 
@@ -147,7 +147,9 @@ owiftc run   <file.ow>          # .owiftc-build/run_bin 빌드 후 즉시 실행
 | 항목 | 설명 |
 | :--- | :--- |
 | `OWIFT_HOME` | `import std.*` 해석 시 `libs/core/std/src/<name>.ow`를 찾는 기준 루트 경로 (미지정 시 `.`) |
-| `OWIFT_MACOS_MIN` | 생성되는 바이너리의 `-mmacosx-version-min` 값 덮어쓰기 (미지정 시 `libarclite` 유무에 따라 `10.9` / `10.11`) |
+| `OWIFT_MACOS_MIN` | 생성되는 바이너리의 `-mmacosx-version-min` 값 덮어쓰기 (미지정 시 `libarclite` 유무에 따라 `10.9` / `10.11`, `arm64`는 `11.0` 자동 적용) |
+| `OWIFT_ARCH` | 생성되는 바이너리의 `-arch` 값 덮어쓰기 (`x86_64`, `arm64`, `universal` 지원; `universal`은 `lipo -create`로 결합) |
+| `OWIFT_CLANG` | 사용할 Clang 경로 지정 (미지정 시 `/usr/bin/clang`) |
 | `.owiftc-build/` | `owiftc build` / `owiftc run` 실행 시 생성되는 중간 `.h`/`.m` 및 `run_bin` 저장 경로 |
 | `compiler/owiftc/dist/owiftc` | Stage 0(`./bin/owift build compiler/owiftc`)으로 빌드된 Stage 1 바이너리 (Git 추적 제외) |
 
