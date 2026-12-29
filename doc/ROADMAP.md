@@ -1,6 +1,6 @@
 # Owift 통합 로드맵 & 개선 내역 (`doc/ROADMAP.md`)
 
-> **기준 버전:** Owift **v0.3.0** (`owiftc 0.3.0-selfhosted`, Stage 0 → 1 → 2 → 3 자기 컴파일 달성)  
+> **기준 버전:** Owift **v0.4.0** (`owiftc 0.4.0-selfhosted`, Stage 0 → 1 → 2 → 3 자기 컴파일 달성)  
 > **이 문서는 기존 7개 문서**(`roadmap/IMPROVEMENTS.md`, `roadmap/LanguageCompletenessPlan.md`, `roadmap/FrameworkWrapperPlan.md`, `roadmap/SelfHostingPlan.md`, `roadmap/OwiftcParityRoadmap.md`, `improvements/Owift-Improvement-Ideas.md`, `improvements/SPEC_NOTES.md`)의 **중복 내용을 정리하고 하나로 통합한 마스터 로드맵**입니다.  
 > **관련 문서:** [SPEC.md](SPEC.md) · [MANUAL.md](manual/MANUAL.md) · [CORE_LIBS.md](manual/CORE_LIBS.md) · [SELF_HOSTING_GUIDE.md](manual/SELF_HOSTING_GUIDE.md)
 
@@ -90,7 +90,7 @@
 | `cocoa_ui` | 37 | **17** | `controls` 20→4, `dialog` 5→1, `layout` 0 |
 | 비-Cocoa 6종 합계 | 61 | **26** | `tcp.ow` 11→1, `out.ow` 7→1, `posix_tcp.ow` 8→2, `canvas.ow` 7→2, `iokit.ow` 4→1 등 |
 
-### 2.3 셀프 호스팅 컴파일러 (`owiftc 0.3.0-selfhosted`)
+### 2.3 셀프 호스팅 컴파일러 (`owiftc 0.4.0-selfhosted`)
 상세 절차 및 CLI 사용법은 [SELF_HOSTING_GUIDE.md](manual/SELF_HOSTING_GUIDE.md)를 참조하세요.
 
 - [x] **Phase 0~7 & Stage 2 → Stage 3 달성:** `std.strbuf`/`charCodeAt` 보강, `token`/`diagnostic`/`lexer`/`ast`/`config`/`parser`/`bridge`/`scope`/`checker`/`codegen`/`compiler`/`main` 구현, `scripts/verify_bootstrap.sh`(`s2 == s3` 바이트 동일성) 및 `make selfhost` 통과.

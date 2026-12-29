@@ -23,7 +23,7 @@ import (
 	"owift/internal/stdlib"
 )
 
-const owiftVersion = "v0.3.0"
+const owiftVersion = "v0.4.0"
 
 //go:embed templates/owift.toml
 var tmplOwiftToml string

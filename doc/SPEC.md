@@ -2,7 +2,7 @@
 
 > **Target Audience:** AI coding agents and developers writing production Owift (`.ow`) programs.  
 > **Consolidated Sources:** `spec/owift-SPEC.md` + `spec/Owift-Module-Alias-Spec.md` (v1.0) + `spec/CocoaSpec.md`.  
-> **Scope:** Complete, implementation-verified specification of Owift (v0.3.0 with `try`/`return try` error propagation, flow-sensitive optional narrowing, `@cPtr<T>?`, `Set<T>`, collection higher-order methods, pure Owift `std.json`, `if @available(macOS X.Y)` version guards, `f32` contextual literal inference, `inout`/`&`, `@cSlice<T>`, `switch`/`enum` exhaustiveness, associated-value `enum` tagged unions, `guard let`/`guard cond`, user-defined POD `object<T>` & `fn<T>` monomorphization, auto-resolved `std.*` library, frontend static type checker, `owift test`, `owift fmt`, `owift lsp`, module alias rules, and Cocoa wrapper compatibility rules).  
+> **Scope:** Complete, implementation-verified specification of Owift (v0.4.0 with `try`/`return try` error propagation, flow-sensitive optional narrowing, `@cPtr<T>?`, `Set<T>`, collection higher-order methods, pure Owift `std.json`, `if @available(macOS X.Y)` version guards, `f32` contextual literal inference, `inout`/`&`, `@cSlice<T>`, `switch`/`enum` exhaustiveness, associated-value `enum` tagged unions, `guard let`/`guard cond`, user-defined POD `object<T>` & `fn<T>` monomorphization, auto-resolved `std.*` library, frontend static type checker, `owift test`, `owift fmt`, `owift lsp`, module alias rules, and Cocoa wrapper compatibility rules).  
 > **Compilation Target:** Objective-C (`.h`/`.m`) + C hybrid compiled with Apple Clang (`/usr/bin/clang`, `-fobjc-arc`, `macos_min = "10.9"` on Intel / `"11.0"` on Apple Silicon `arm64`).
 
 ---

@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-VERSION="${OWIFT_VERSION:-0.3.0}"
+VERSION="${OWIFT_VERSION:-0.4.0}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT_PKG="$ROOT/dist/owift-${VERSION}.pkg"
 

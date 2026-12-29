@@ -2,7 +2,7 @@
   <img src="assets/owl_icon.png" alt="Owift Owl Icon" width="120" />
 </p>
 
-<h1 align="center">Owift (v0.3.0)</h1>
+<h1 align="center">Owift (v0.4.0)</h1>
 
 <p align="center">
   <strong>Swift-style syntax transpiled to pure Objective-C (<code>.h</code>/<code>.m</code>) and C</strong><br />
@@ -157,7 +157,7 @@ import owift_math.vdsp as vd
 | Path | Description |
 | :--- | :--- |
 | `cmd/owift/` | CLI entrypoint (`init`, `new`, `check`, `build`, `run`, `test`, `fmt`, `lsp`, `clean`, `install`, `version`) and embedded templates |
-| `compiler/owiftc/` | Self-hosted native Owift compiler (`0.3.0-selfhosted`, no Go runtime; Stage 0 → 1 → 2 → 3 verified) |
+| `compiler/owiftc/` | Self-hosted native Owift compiler (`0.4.0-selfhosted`, no Go runtime; Stage 0 → 1 → 2 → 3 verified) |
 | `internal/` | Lexer, Pratt parser, `.bridgesupport` resolver, semantic analyzer (incl. generics), Obj-C/C codegen, `owiftfmt`, LSP server, Clang driver, `.app` bundler |
 | `libs/` | 3-tier shared libraries: `core/` (`std`, `cocoa_ui`, `owift_db`, `owift_math`, `owift_audio`, `owift_net`, `owift_gfx`, `owift_sec`, `owift_metal`, `owift_io`), `vendor/` (`clap`, `miniaudio`, `stb`, `cjson`), `user/` (personal shared libs) |
 | `doc/` | Categorized documentation ([index](doc/README.md)): `manual/`, `spec/`, `roadmap/`, `improvements/`, `archive/` |
@@ -172,7 +172,7 @@ import owift_math.vdsp as vd
 - [doc/README.md](doc/README.md) — Categorized documentation index with implemented (`[x]`) / planned (`[ ]`) checklist
 - **User Manuals (`doc/manual/`):**
   - [doc/manual/MANUAL.md](doc/manual/MANUAL.md) — Language syntax, built-in APIs, CLI usage, and AI coding guide
-  - [doc/manual/CORE_LIBS.md](doc/manual/CORE_LIBS.md) — `libs/core/` standard library (`std.*`) and framework wrapper API reference (v0.3.0)
+  - [doc/manual/CORE_LIBS.md](doc/manual/CORE_LIBS.md) — `libs/core/` standard library (`std.*`) and framework wrapper API reference (v0.4.0)
   - [doc/manual/WRAPPING_GUIDE.md](doc/manual/WRAPPING_GUIDE.md) — Beginner-friendly guide to wrapping macOS frameworks and C libraries
 - **Unified Language Specification:**
   - [doc/SPEC.md](doc/SPEC.md) — Complete, implementation-verified language specification (including module alias rules and Cocoa wrapper compatibility)

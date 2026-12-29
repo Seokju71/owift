@@ -133,7 +133,7 @@ func (s *Server) handleMessage(msg *Message) bool {
 			},
 			ServerInfo: &ServerInfo{
 				Name:    "owift-lsp",
-				Version: "0.3.0",
+				Version: "0.4.0",
 			},
 		}, nil)
 

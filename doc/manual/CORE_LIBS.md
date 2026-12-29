@@ -1,6 +1,6 @@
 # Owift `libs/core/` 라이브러리 레퍼런스 매뉴얼 (`CORE_LIBS.md`)
 
-> **기준 버전:** Owift **v0.3.0**  
+> **기준 버전:** Owift **v0.4.0**  
 > **관련 문서:** [SPEC.md](../SPEC.md), [MANUAL.md](MANUAL.md), [ROADMAP.md](../ROADMAP.md)
 
 `libs/core/`에는 별도 설정 없이 자동 해석되는 표준 라이브러리(`std.*`)와, `owift.toml`의 `[dependencies]`로 연결해 사용하는 macOS 프레임워크 래퍼 패키지 9종이 포함되어 있으며, `libs/vendor/`에는 `.pkg` 배포 시 함께 설치되는 서드파티 C 래퍼 4종이 기본 내장되어 있습니다.

@@ -1,7 +1,7 @@
-# Owift v0.3.0 언어 문법 매뉴얼 & AI 코딩 가이드 (`MANUAL.md`)
+# Owift v0.4.0 언어 문법 매뉴얼 & AI 코딩 가이드 (`MANUAL.md`)
 
 > **대상 독자:** Owift 개발자 및 AI 코딩 에이전트(Vibe Coding 컨텍스트 참조용)  
-> **기준 버전:** Owift v0.3.0 (Stage 0 ~ Stage 4, P0~P4 완료: `try`/`return try`, `Set<T>`, `[T].map`/`filter`/`reduce`, `Dict.mapValues`/`filter`, 흐름 기반 옵셔널 좁히기, `@cPtr<T>?`, 순수 Owift `std.json`, `if @available(macOS X.Y)` 반영본)  
+> **기준 버전:** Owift v0.4.0 (Stage 0 ~ Stage 4, P0~P4 완료: `try`/`return try`, `Set<T>`, `[T].map`/`filter`/`reduce`, `Dict.mapValues`/`filter`, 흐름 기반 옵셔널 좁히기, `@cPtr<T>?`, 순수 Owift `std.json`, `if @available(macOS X.Y)` 반영본)  
 > **출력 타겟:** 순수 Objective-C (`.h`/`.m`) 및 C 하이브리드 (`-fobjc-arc`, `macos_min = "10.9"`+)
 
 ---
@@ -525,7 +525,7 @@ fn log_value(x: i64) -> void {
 
 ---
 
-## 8. 현재 버전(v0.3.0) 실전 주의사항 & 워크어라운드
+## 8. 현재 버전(v0.4.0) 실전 주의사항 & 워크어라운드
 
 실제 프로젝트(`examples/dsp_core`, `examples/gui_app`) 작성 시 참고할 현재 구현 경계입니다(상세 스펙은 [SPEC.md](../SPEC.md), 로드맵은 [ROADMAP.md](../ROADMAP.md) 참고):
 

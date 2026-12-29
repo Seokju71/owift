@@ -1,6 +1,6 @@
 # Owift 셀프 호스팅 가이드 (`SELF_HOSTING_GUIDE.md`)
 
-- **기준 버전:** `owiftc 0.3.0-selfhosted` (Stage 0 → 1 → 2 → 3 달성, **Go 런타임 의존성 없음**)
+- **기준 버전:** `owiftc 0.4.0-selfhosted` (Stage 0 → 1 → 2 → 3 달성, **Go 런타임 의존성 없음**)
 - **소스 위치:** [`compiler/owiftc/src/`](../../compiler/owiftc/src/) (총 17개 `.ow` 파일)
 - **검증 스크립트:** [`scripts/verify_bootstrap.sh`](../../scripts/verify_bootstrap.sh)
 - **관련 문서:** [ROADMAP.md](../ROADMAP.md), [MANUAL.md](MANUAL.md), [CORE_LIBS.md](CORE_LIBS.md)
@@ -56,7 +56,7 @@ make build
 ```bash
 ./compiler/owiftc/dist/owiftc build compiler/owiftc/src/main.ow /tmp/owiftc_s2
 /tmp/owiftc_s2 version
-# 출력: owiftc 0.3.0-selfhosted (native, no Go runtime)
+# 출력: owiftc 0.4.0-selfhosted (native, no Go runtime)
 ```
 
 이 과정에서 `owiftc`는 `main.ow`를 시작으로 총 **14개 모듈**을 자동으로 재귀 수집·검사·코드 생성하고 Apple Clang으로 일괄 링크합니다:
@@ -71,7 +71,7 @@ make build
 ```bash
 /tmp/owiftc_s2 build compiler/owiftc/src/main.ow /tmp/owiftc_s3
 /tmp/owiftc_s3 version
-# 출력: owiftc 0.3.0-selfhosted (native, no Go runtime)
+# 출력: owiftc 0.4.0-selfhosted (native, no Go runtime)
 
 /tmp/owiftc_s3 check compiler/owiftc/src/main.ow
 # 출력: OK: compiler/owiftc/src/main.ow (0 errors)
@@ -125,7 +125,7 @@ done
 ## 4. `owiftc` CLI 사용법
 
 ```text
-owiftc version                  # 버전 출력 (0.3.0-selfhosted)
+owiftc version                  # 버전 출력 (0.4.0-selfhosted)
 owiftc check <file.ow>          # 파싱 + 의미 검사 (Clang 호출 없음)
 owiftc emit  <file.ow> <dir>    # 생성된 <module>.{h,m}를 지정 디렉터리에 저장
 owiftc build <file.ow> [output] # 단일/멀티모듈 네이티브 바이너리 빌드 (기본: a.out)
