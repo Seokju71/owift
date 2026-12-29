@@ -1,0 +1,347 @@
+// owift_synth.bank — Instrument (.owins) and Instrument Bank (.owbnk) JSON serialization
+// Bridges human-readable JSON presets to @noarc `dsp.Instrument` and `dsp.FmPreset`.
+import std.json as json
+import owift_synth.dsp as dsp
+import owift_synth.presets as pr
+import owift_synth.fm as fm
+
+class InstDef* : NSObject {
+    var name*: String = "";
+    var engine*: String = "chip"; // "chip" | "fm"
+
+    // Chiptune parameters
+    var wave*: i32 = 0;
+    var duty*: f32 = 0.5 as f32;
+    var attack*: f32 = 0.008 as f32;
+    var decay*: f32 = 0.12 as f32;
+    var sustain*: f32 = 0.55 as f32;
+    var rel*: f32 = 0.16 as f32;
+    var pitchSweep*: f32 = 0.0 as f32;
+
+    // 4-op FM parameters
+    var algorithm*: i32 = 1;
+    var feedback*: f32 = 0.1 as f32;
+    var fmRatio*: [f32] = [1.0f32, 1.0f32, 2.0f32, 1.0f32];
+    var fmLevel*: [f32] = [0.8f32, 0.9f32, 0.5f32, 0.9f32];
+    var fmIndex*: [f32] = [0.35f32, 0.0f32, 0.25f32, 0.0f32];
+    var fmDecayMul*: [f32] = [0.9997f32, 0.9999f32, 0.9992f32, 0.99985f32];
+    var fmWave*: [i32] = [0, 0, 0, 0];
+
+    fn toChip*() -> dsp.Instrument {
+        return dsp.Instrument(
+            wave: self.wave,
+            duty: self.duty,
+            attack: self.attack,
+            decay: self.decay,
+            sustain: self.sustain,
+            release: self.rel,
+            pitchSweep: self.pitchSweep
+        );
+    }
+
+    fn toFm*() -> dsp.FmPreset {
+        var p = dsp.FmPreset();
+        p.algorithm = self.algorithm;
+        p.feedback = self.feedback;
+        var k: i32 = 0;
+        while k < 4 {
+            let idx = k as i64;
+            if idx < (self.fmRatio.count as i64) { p.ratio[k] = self.fmRatio[idx]; } else { p.ratio[k] = 1.0 as f32; }
+            if idx < (self.fmLevel.count as i64) { p.level[k] = self.fmLevel[idx]; } else { p.level[k] = 0.8 as f32; }
+            if idx < (self.fmIndex.count as i64) { p.index[k] = self.fmIndex[idx]; } else { p.index[k] = 0.0 as f32; }
+            if idx < (self.fmDecayMul.count as i64) { p.decayMul[k] = self.fmDecayMul[idx]; } else { p.decayMul[k] = 0.9998 as f32; }
+            if idx < (self.fmWave.count as i64) { p.wave[k] = self.fmWave[idx]; } else { p.wave[k] = 0; }
+            k = k + 1;
+        }
+        return p;
+    }
+}
+
+class InstrumentBank* : NSObject {
+    var name*: String = "default";
+    var items*: [InstDef] = [];
+
+    fn add*(inst: InstDef) -> void {
+        self.items.append(inst);
+    }
+
+    fn count*() -> i64 {
+        return self.items.count as i64;
+    }
+
+    fn find*(name: String) -> InstDef? {
+        var i: i64 = 0;
+        while i < (self.items.count as i64) {
+            let it = self.items[i];
+            if it.name == name {
+                return it;
+            }
+            i = i + 1;
+        }
+        return nil;
+    }
+}
+
+fn make_chip_def*(name: String, inst: dsp.Instrument) -> InstDef {
+    let d = InstDef();
+    d.name = name;
+    d.engine = "chip";
+    d.wave = inst.wave;
+    d.duty = inst.duty;
+    d.attack = inst.attack;
+    d.decay = inst.decay;
+    d.sustain = inst.sustain;
+    d.rel = inst.release;
+    d.pitchSweep = inst.pitchSweep;
+    return d;
+}
+
+fn make_fm_def*(name: String, p: dsp.FmPreset) -> InstDef {
+    let d = InstDef();
+    d.name = name;
+    d.engine = "fm";
+    d.algorithm = p.algorithm;
+    d.feedback = p.feedback;
+    var r: [f32] = [];
+    var lv: [f32] = [];
+    var ix: [f32] = [];
+    var dm: [f32] = [];
+    var wv: [i32] = [];
+    var k: i32 = 0;
+    while k < 4 {
+        r.append(p.ratio[k]);
+        lv.append(p.level[k]);
+        ix.append(p.index[k]);
+        dm.append(p.decayMul[k]);
+        wv.append(p.wave[k]);
+        k = k + 1;
+    }
+    d.fmRatio = r;
+    d.fmLevel = lv;
+    d.fmIndex = ix;
+    d.fmDecayMul = dm;
+    d.fmWave = wv;
+    return d;
+}
+
+fn default_bank*() -> InstrumentBank {
+    let b = InstrumentBank();
+    b.name = "owift_default";
+    b.add(make_chip_def("lead", pr.lead()));
+    b.add(make_chip_def("flute", pr.flute()));
+    b.add(make_chip_def("pad", pr.pad()));
+    b.add(make_chip_def("bass", pr.bass()));
+    b.add(make_chip_def("kick", pr.kick()));
+    b.add(make_chip_def("snare", pr.snare()));
+    b.add(make_chip_def("hihat", pr.hihat()));
+    b.add(make_chip_def("sfx_coin", pr.sfx_coin()));
+    b.add(make_chip_def("sfx_magic", pr.sfx_magic()));
+    b.add(make_fm_def("fm_epiano", fm.fm_preset_epiano()));
+    b.add(make_fm_def("fm_brass", fm.fm_preset_brass()));
+    b.add(make_fm_def("fm_bass", fm.fm_preset_bass()));
+    b.add(make_fm_def("fm_bell", fm.fm_preset_bell()));
+    b.add(make_fm_def("fm_organ", fm.fm_preset_organ()));
+    return b;
+}
+
+fn _jfloat_arr(vals: [f32]) -> json.JsonValue {
+    let arr = json.emptyArray();
+    var i: i64 = 0;
+    while i < (vals.count as i64) {
+        json.push(arr, json.fromFloat(vals[i] as f64));
+        i = i + 1;
+    }
+    return arr;
+}
+
+fn _jint_arr(vals: [i32]) -> json.JsonValue {
+    let arr = json.emptyArray();
+    var i: i64 = 0;
+    while i < (vals.count as i64) {
+        json.push(arr, json.fromInt(vals[i] as i64));
+        i = i + 1;
+    }
+    return arr;
+}
+
+fn inst_to_json*(inst: InstDef) -> json.JsonValue {
+    let obj = json.emptyObject();
+    json.set(obj, "name", json.fromString(inst.name));
+    json.set(obj, "engine", json.fromString(inst.engine));
+    if inst.engine == "fm" {
+        json.set(obj, "algorithm", json.fromInt(inst.algorithm as i64));
+        json.set(obj, "feedback", json.fromFloat(inst.feedback as f64));
+        json.set(obj, "ratio", _jfloat_arr(inst.fmRatio));
+        json.set(obj, "level", _jfloat_arr(inst.fmLevel));
+        json.set(obj, "index", _jfloat_arr(inst.fmIndex));
+        json.set(obj, "decayMul", _jfloat_arr(inst.fmDecayMul));
+        json.set(obj, "wave", _jint_arr(inst.fmWave));
+    } else {
+        json.set(obj, "wave", json.fromInt(inst.wave as i64));
+        json.set(obj, "duty", json.fromFloat(inst.duty as f64));
+        json.set(obj, "attack", json.fromFloat(inst.attack as f64));
+        json.set(obj, "decay", json.fromFloat(inst.decay as f64));
+        json.set(obj, "sustain", json.fromFloat(inst.sustain as f64));
+        json.set(obj, "release", json.fromFloat(inst.rel as f64));
+        json.set(obj, "pitchSweep", json.fromFloat(inst.pitchSweep as f64));
+    }
+    return obj;
+}
+
+fn _get_str(obj: json.JsonValue, key: String, fallback: String) -> String {
+    if let v = obj.get(key) {
+        if let s = v.asString() {
+            return s;
+        }
+    }
+    return fallback;
+}
+
+fn _get_int(obj: json.JsonValue, key: String, fallback: i32) -> i32 {
+    if let v = obj.get(key) {
+        if let n = v.asInt() {
+            return n as i32;
+        }
+    }
+    return fallback;
+}
+
+fn _get_f32(obj: json.JsonValue, key: String, fallback: f32) -> f32 {
+    if let v = obj.get(key) {
+        if let f = v.asFloat() {
+            return f as f32;
+        }
+    }
+    return fallback;
+}
+
+fn _get_f32_arr(obj: json.JsonValue, key: String) -> [f32] {
+    var out: [f32] = [];
+    if let v = obj.get(key) {
+        var i: i64 = 0;
+        while i < v.len() {
+            if let el = v.at(i) {
+                out.append((el.asFloat() ?? 0.0) as f32);
+            }
+            i = i + 1;
+        }
+    }
+    return out;
+}
+
+fn _get_i32_arr(obj: json.JsonValue, key: String) -> [i32] {
+    var out: [i32] = [];
+    if let v = obj.get(key) {
+        var i: i64 = 0;
+        while i < v.len() {
+            if let el = v.at(i) {
+                out.append((el.asInt() ?? 0) as i32);
+            }
+            i = i + 1;
+        }
+    }
+    return out;
+}
+
+fn inst_from_json*(obj: json.JsonValue) -> InstDef? {
+    if !obj.isObject() {
+        return nil;
+    }
+    let d = InstDef();
+    d.name = _get_str(obj, "name", "unnamed");
+    d.engine = _get_str(obj, "engine", "chip");
+    if d.engine == "fm" {
+        d.algorithm = _get_int(obj, "algorithm", 1);
+        d.feedback = _get_f32(obj, "feedback", 0.1 as f32);
+        let r = _get_f32_arr(obj, "ratio");
+        if (r.count as i64) == 4 { d.fmRatio = r; }
+        let lv = _get_f32_arr(obj, "level");
+        if (lv.count as i64) == 4 { d.fmLevel = lv; }
+        let ix = _get_f32_arr(obj, "index");
+        if (ix.count as i64) == 4 { d.fmIndex = ix; }
+        let dm = _get_f32_arr(obj, "decayMul");
+        if (dm.count as i64) == 4 { d.fmDecayMul = dm; }
+        let wv = _get_i32_arr(obj, "wave");
+        if (wv.count as i64) == 4 { d.fmWave = wv; }
+    } else {
+        d.wave = _get_int(obj, "wave", 0);
+        d.duty = _get_f32(obj, "duty", 0.5 as f32);
+        d.attack = _get_f32(obj, "attack", 0.008 as f32);
+        d.decay = _get_f32(obj, "decay", 0.12 as f32);
+        d.sustain = _get_f32(obj, "sustain", 0.55 as f32);
+        d.rel = _get_f32(obj, "release", 0.16 as f32);
+        d.pitchSweep = _get_f32(obj, "pitchSweep", 0.0 as f32);
+    }
+    return d;
+}
+
+fn save_instrument*(path: String, inst: InstDef) -> (bool, NSError?) {
+    let text = json.stringify(inst_to_json(inst), true);
+    guard let s = text else {
+        return (false, makeError("owift_synth.bank", 1, "failed to serialize .owins"));
+    }
+    return writeFile(path, s);
+}
+
+fn load_instrument*(path: String) -> (InstDef?, NSError?) {
+    let (content, err) = readFile(path);
+    if err != nil {
+        return (nil, err);
+    }
+    guard let text = content else {
+        return (nil, makeError("owift_synth.bank", 2, "empty .owins file"));
+    }
+    guard let root = json.parse(text) else {
+        return (nil, makeError("owift_synth.bank", 3, "invalid JSON in .owins"));
+    }
+    guard let inst = inst_from_json(root) else {
+        return (nil, makeError("owift_synth.bank", 4, "invalid .owins object"));
+    }
+    return (inst, nil);
+}
+
+fn save_bank*(path: String, ib: InstrumentBank) -> (bool, NSError?) {
+    let root = json.emptyObject();
+    json.set(root, "format", json.fromString("owbnk"));
+    json.set(root, "version", json.fromInt(1));
+    json.set(root, "name", json.fromString(ib.name));
+    let arr = json.emptyArray();
+    var i: i64 = 0;
+    while i < (ib.items.count as i64) {
+        json.push(arr, inst_to_json(ib.items[i]));
+        i = i + 1;
+    }
+    json.set(root, "instruments", arr);
+
+    guard let s = json.stringify(root, true) else {
+        return (false, makeError("owift_synth.bank", 5, "failed to serialize .owbnk"));
+    }
+    return writeFile(path, s);
+}
+
+fn load_bank*(path: String) -> (InstrumentBank?, NSError?) {
+    let (content, err) = readFile(path);
+    if err != nil {
+        return (nil, err);
+    }
+    guard let text = content else {
+        return (nil, makeError("owift_synth.bank", 6, "empty .owbnk file"));
+    }
+    guard let root = json.parse(text) else {
+        return (nil, makeError("owift_synth.bank", 7, "invalid JSON in .owbnk"));
+    }
+    let ib = InstrumentBank();
+    ib.name = _get_str(root, "name", "bank");
+    if let arr = root.get("instruments") {
+        var i: i64 = 0;
+        while i < arr.len() {
+            if let el = arr.at(i) {
+                if let inst = inst_from_json(el) {
+                    ib.add(inst);
+                }
+            }
+            i = i + 1;
+        }
+    }
+    return (ib, nil);
+}

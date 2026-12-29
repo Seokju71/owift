@@ -1,0 +1,92 @@
+{
+  "format": "owsong",
+  "version": 1,
+  "title": "Wizard Adventure Theme",
+  "bpm": 136.0,
+  "ppq": 96,
+  "loopStart": 0,
+  "loopEnd": 768,
+  "tracks": [
+    {
+      "name": "Lead",
+      "engine": "chip",
+      "channel": 0,
+      "instrument": "lead",
+      "volume": 0.55,
+      "pan": -0.2,
+      "mute": false,
+      "solo": false,
+      "notes": [
+        { "tick": 0,   "note": 72, "duration": 40, "velocity": 0.85 },
+        { "tick": 48,  "note": 76, "duration": 40, "velocity": 0.85 },
+        { "tick": 96,  "note": 79, "duration": 40, "velocity": 0.9 },
+        { "tick": 144, "note": 84, "duration": 40, "velocity": 0.95 },
+        { "tick": 192, "note": 79, "duration": 40, "velocity": 0.85 },
+        { "tick": 240, "note": 76, "duration": 40, "velocity": 0.85 },
+        { "tick": 288, "note": 74, "duration": 40, "velocity": 0.8 },
+        { "tick": 336, "note": 72, "duration": 40, "velocity": 0.85 },
+        { "tick": 384, "note": 69, "duration": 40, "velocity": 0.85 },
+        { "tick": 432, "note": 72, "duration": 40, "velocity": 0.85 },
+        { "tick": 480, "note": 76, "duration": 40, "velocity": 0.9 },
+        { "tick": 528, "note": 81, "duration": 40, "velocity": 0.95 },
+        { "tick": 576, "note": 79, "duration": 40, "velocity": 0.85 },
+        { "tick": 624, "note": 76, "duration": 40, "velocity": 0.8 },
+        { "tick": 672, "note": 74, "duration": 40, "velocity": 0.8 },
+        { "tick": 720, "note": 71, "duration": 40, "velocity": 0.85 }
+      ]
+    },
+    {
+      "name": "Bass",
+      "engine": "chip",
+      "channel": 1,
+      "instrument": "bass",
+      "volume": 0.7,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "notes": [
+        { "tick": 0,   "note": 48, "duration": 44, "velocity": 0.9 },
+        { "tick": 96,  "note": 48, "duration": 44, "velocity": 0.85 },
+        { "tick": 144, "note": 55, "duration": 44, "velocity": 0.85 },
+        { "tick": 192, "note": 48, "duration": 44, "velocity": 0.9 },
+        { "tick": 288, "note": 43, "duration": 44, "velocity": 0.85 },
+        { "tick": 384, "note": 45, "duration": 44, "velocity": 0.9 },
+        { "tick": 480, "note": 45, "duration": 44, "velocity": 0.85 },
+        { "tick": 528, "note": 52, "duration": 44, "velocity": 0.85 },
+        { "tick": 576, "note": 43, "duration": 44, "velocity": 0.9 },
+        { "tick": 672, "note": 43, "duration": 44, "velocity": 0.85 },
+        { "tick": 720, "note": 47, "duration": 44, "velocity": 0.85 }
+      ]
+    },
+    {
+      "name": "FM EPiano",
+      "engine": "fm",
+      "channel": 0,
+      "instrument": "fm_epiano",
+      "volume": 0.55,
+      "pan": 0.3,
+      "mute": false,
+      "solo": false,
+      "notes": [
+        { "tick": 0,   "note": 60, "duration": 360, "velocity": 0.8 },
+        { "tick": 384, "note": 57, "duration": 360, "velocity": 0.8 }
+      ]
+    },
+    {
+      "name": "Kick",
+      "engine": "chip",
+      "channel": 10,
+      "instrument": "kick",
+      "volume": 0.75,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "notes": [
+        { "tick": 0,   "note": 50, "duration": 36, "velocity": 0.95 },
+        { "tick": 192, "note": 50, "duration": 36, "velocity": 0.95 },
+        { "tick": 384, "note": 50, "duration": 36, "velocity": 0.95 },
+        { "tick": 576, "note": 50, "duration": 36, "velocity": 0.95 }
+      ]
+    }
+  ]
+}

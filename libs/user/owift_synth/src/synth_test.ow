@@ -2,6 +2,8 @@ import owift_synth.dsp as dsp
 import owift_synth.mixer as mx
 import owift_synth.presets as pr
 import owift_synth.fm as fm
+import owift_synth.bank as bnk
+import owift_synth.sequencer as seq
 
 extern "C" fn calloc(count: usize, size: usize) -> @cPtr;
 extern "C" fn free(ptr: @cPtr) -> void;
@@ -128,4 +130,91 @@ fn test_fm16_4op_lut_synth() -> void {
 
     fm.fm_note_off(s, 0);
     fm.fm_render(s, buf, 128, 2);
+}
+
+fn test_bank_and_sequencer_roundtrip() -> void {
+    let bank = bnk.default_bank();
+    assert(bank.count() == 14, "default bank should have 14 presets (9 chip + 5 fm)");
+
+    let bnkPath = "/tmp/owift_synth_test.owbnk";
+    let (savedBnk, saveBnkErr) = bnk.save_bank(bnkPath, bank);
+    assert(savedBnk && saveBnkErr == nil, "save_bank should succeed");
+
+    let (loadedBnkOpt, loadBnkErr) = bnk.load_bank(bnkPath);
+    assert(loadBnkErr == nil, "load_bank should succeed");
+    guard let loadedBank = loadedBnkOpt else {
+        assert(false, "loaded bank should not be nil");
+        return;
+    }
+    assert(loadedBank.count() == 14, "loaded bank should preserve count");
+    assert(loadedBank.find("fm_epiano") != nil, "loaded bank should contain fm_epiano");
+    assert(loadedBank.find("lead") != nil, "loaded bank should contain lead");
+
+    let insPath = "/tmp/owift_synth_test.owins";
+    if let ep = loadedBank.find("fm_epiano") {
+        let (savedIns, _) = bnk.save_instrument(insPath, ep);
+        assert(savedIns, "save_instrument should succeed");
+        let (loadedInsOpt, _) = bnk.load_instrument(insPath);
+        if let loadedIns = loadedInsOpt {
+            assert(loadedIns.engine == "fm", "loaded .owins engine should be fm");
+        } else {
+            assert(false, "loaded .owins should not be nil");
+        }
+    }
+
+    // Build and round-trip a .owsong
+    let song = seq.Song();
+    song.title = "Test Song";
+    song.bpm = 120.0 as f32;
+    song.ppq = 96;
+    song.loopStart = 0;
+    song.loopEnd = 192;
+
+    let trChip = seq.Track();
+    trChip.name = "Lead";
+    trChip.engine = "chip";
+    trChip.channel = 0;
+    trChip.instrument = "lead";
+    trChip.addNote(0, 60, 48, 0.8 as f32);
+    song.addTrack(trChip);
+
+    let trFm = seq.Track();
+    trFm.name = "EPiano";
+    trFm.engine = "fm";
+    trFm.channel = 0;
+    trFm.instrument = "fm_epiano";
+    trFm.addNote(0, 64, 96, 0.7 as f32);
+    song.addTrack(trFm);
+
+    let songPath = "/tmp/owift_synth_test.owsong";
+    let (savedSong, saveSongErr) = seq.save_song(songPath, song);
+    assert(savedSong && saveSongErr == nil, "save_song should succeed");
+
+    let (loadedSongOpt, loadSongErr) = seq.load_song(songPath);
+    assert(loadSongErr == nil, "load_song should succeed");
+    guard let loadedSong = loadedSongOpt else {
+        assert(false, "loaded song should not be nil");
+        return;
+    }
+    assert(loadedSong.tracks.count == 2, "loaded song should have 2 tracks");
+
+    // Verify SongPlayer triggers both chip and fm tracks at tick 0
+    let rawM = calloc(1 as usize, 262144 as usize);
+    let rawF = calloc(1 as usize, 32768 as usize);
+    defer {
+        free(rawM);
+        free(rawF);
+    }
+    var m = rawM as @cPtr<mx.SynthMixer>;
+    var fms = rawF as @cPtr<fm.FmSynth>;
+    mx.mixer_init(m, 48000.0 as f32);
+    fm.fm_init(fms, 48000.0 as f32);
+
+    let player = seq.SongPlayer();
+    player.load(loadedSong, loadedBank);
+    player.play();
+    let fired = player.update(0.05 as f32, m, fms);
+    assert(fired == 2, "player should trigger both chip and fm notes at tick 0");
+    assert((*m).voices[0].active, "chip voice 0 should be active");
+    assert((*fms).voices[0].active, "fm voice 0 should be active");
 }

@@ -1,0 +1,309 @@
+// owift_synth.sequencer — Cubase/ROL-style tick-based song format (.owsong) & player
+// Routes tracks cleanly to `mixer` (chip) or `fm` (4-op FM) using an `InstrumentBank`.
+import std.json as json
+import owift_synth.dsp as dsp
+import owift_synth.mixer as mx
+import owift_synth.fm as fm
+import owift_synth.bank as bnk
+
+class NoteEvent* : NSObject {
+    var tick*: i32 = 0;
+    var note*: i32 = 60;      // MIDI note number (0..127)
+    var duration*: i32 = 48;  // ticks
+    var velocity*: f32 = 0.8 as f32;
+}
+
+class Track* : NSObject {
+    var name*: String = "Track";
+    var engine*: String = "chip"; // "chip" | "fm"
+    var channel*: i32 = 0;        // 0..15
+    var instrument*: String = "lead";
+    var volume*: f32 = 0.8 as f32;
+    var pan*: f32 = 0.0 as f32;
+    var mute*: bool = false;
+    var solo*: bool = false;
+    var notes*: [NoteEvent] = [];
+
+    fn addNote*(tick: i32, note: i32, duration: i32, velocity: f32) -> void {
+        let ev = NoteEvent();
+        ev.tick = tick;
+        ev.note = note;
+        ev.duration = duration;
+        ev.velocity = velocity;
+        self.notes.append(ev);
+    }
+}
+
+class Song* : NSObject {
+    var title*: String = "Untitled";
+    var bpm*: f32 = 136.0 as f32;
+    var ppq*: i32 = 96;        // ticks per quarter note
+    var loopStart*: i32 = 0;
+    var loopEnd*: i32 = 1536;  // 4 bars of 4/4 at 96 PPQ
+    var tracks*: [Track] = [];
+
+    fn addTrack*(t: Track) -> void {
+        self.tracks.append(t);
+    }
+}
+
+fn _jstr(obj: json.JsonValue, key: String, fallback: String) -> String {
+    if let v = obj.get(key) {
+        if let s = v.asString() { return s; }
+    }
+    return fallback;
+}
+
+fn _jint(obj: json.JsonValue, key: String, fallback: i32) -> i32 {
+    if let v = obj.get(key) {
+        if let n = v.asInt() { return n as i32; }
+    }
+    return fallback;
+}
+
+fn _jf32(obj: json.JsonValue, key: String, fallback: f32) -> f32 {
+    if let v = obj.get(key) {
+        if let f = v.asFloat() { return f as f32; }
+    }
+    return fallback;
+}
+
+fn _jbool(obj: json.JsonValue, key: String, fallback: bool) -> bool {
+    if let v = obj.get(key) {
+        if let b = v.asBool() { return b; }
+    }
+    return fallback;
+}
+
+fn save_song*(path: String, song: Song) -> (bool, NSError?) {
+    let root = json.emptyObject();
+    json.set(root, "format", json.fromString("owsong"));
+    json.set(root, "version", json.fromInt(1));
+    json.set(root, "title", json.fromString(song.title));
+    json.set(root, "bpm", json.fromFloat(song.bpm as f64));
+    json.set(root, "ppq", json.fromInt(song.ppq as i64));
+    json.set(root, "loopStart", json.fromInt(song.loopStart as i64));
+    json.set(root, "loopEnd", json.fromInt(song.loopEnd as i64));
+
+    let tracksArr = json.emptyArray();
+    var ti: i64 = 0;
+    while ti < (song.tracks.count as i64) {
+        let tr = song.tracks[ti];
+        let tobj = json.emptyObject();
+        json.set(tobj, "name", json.fromString(tr.name));
+        json.set(tobj, "engine", json.fromString(tr.engine));
+        json.set(tobj, "channel", json.fromInt(tr.channel as i64));
+        json.set(tobj, "instrument", json.fromString(tr.instrument));
+        json.set(tobj, "volume", json.fromFloat(tr.volume as f64));
+        json.set(tobj, "pan", json.fromFloat(tr.pan as f64));
+        json.set(tobj, "mute", json.fromBool(tr.mute));
+        json.set(tobj, "solo", json.fromBool(tr.solo));
+
+        let narr = json.emptyArray();
+        var ni: i64 = 0;
+        while ni < (tr.notes.count as i64) {
+            let ev = tr.notes[ni];
+            let nobj = json.emptyObject();
+            json.set(nobj, "tick", json.fromInt(ev.tick as i64));
+            json.set(nobj, "note", json.fromInt(ev.note as i64));
+            json.set(nobj, "duration", json.fromInt(ev.duration as i64));
+            json.set(nobj, "velocity", json.fromFloat(ev.velocity as f64));
+            json.push(narr, nobj);
+            ni = ni + 1;
+        }
+        json.set(tobj, "notes", narr);
+        json.push(tracksArr, tobj);
+        ti = ti + 1;
+    }
+    json.set(root, "tracks", tracksArr);
+
+    guard let s = json.stringify(root, true) else {
+        return (false, makeError("owift_synth.sequencer", 1, "failed to serialize .owsong"));
+    }
+    return writeFile(path, s);
+}
+
+fn load_song*(path: String) -> (Song?, NSError?) {
+    let (content, err) = readFile(path);
+    if err != nil {
+        return (nil, err);
+    }
+    guard let text = content else {
+        return (nil, makeError("owift_synth.sequencer", 2, "empty .owsong file"));
+    }
+    guard let root = json.parse(text) else {
+        return (nil, makeError("owift_synth.sequencer", 3, "invalid JSON in .owsong"));
+    }
+    let song = Song();
+    song.title = _jstr(root, "title", "Untitled");
+    song.bpm = _jf32(root, "bpm", 120.0 as f32);
+    song.ppq = _jint(root, "ppq", 96);
+    song.loopStart = _jint(root, "loopStart", 0);
+    song.loopEnd = _jint(root, "loopEnd", 1536);
+
+    if let tarr = root.get("tracks") {
+        var ti: i64 = 0;
+        while ti < tarr.len() {
+            if let tobj = tarr.at(ti) {
+                let tr = Track();
+                tr.name = _jstr(tobj, "name", "Track");
+                tr.engine = _jstr(tobj, "engine", "chip");
+                tr.channel = _jint(tobj, "channel", 0);
+                tr.instrument = _jstr(tobj, "instrument", "lead");
+                tr.volume = _jf32(tobj, "volume", 0.8 as f32);
+                tr.pan = _jf32(tobj, "pan", 0.0 as f32);
+                tr.mute = _jbool(tobj, "mute", false);
+                tr.solo = _jbool(tobj, "solo", false);
+                if let narr = tobj.get("notes") {
+                    var ni: i64 = 0;
+                    while ni < narr.len() {
+                        if let nobj = narr.at(ni) {
+                            tr.addNote(
+                                _jint(nobj, "tick", 0),
+                                _jint(nobj, "note", 60),
+                                _jint(nobj, "duration", 48),
+                                _jf32(nobj, "velocity", 0.8 as f32)
+                            );
+                        }
+                        ni = ni + 1;
+                    }
+                }
+                song.addTrack(tr);
+            }
+            ti = ti + 1;
+        }
+    }
+    return (song, nil);
+}
+
+class SongPlayer* : NSObject {
+    var song*: Song? = nil;
+    var bank*: bnk.InstrumentBank? = nil;
+    var playing*: bool = false;
+    var looping*: bool = true;
+    var currentTick*: f32 = 0.0 as f32;
+    var lastTick*: i32 = -1;
+
+    fn load*(song: Song, bank: bnk.InstrumentBank) -> void {
+        self.song = song;
+        self.bank = bank;
+        self.reset();
+    }
+
+    fn reset*() -> void {
+        self.currentTick = 0.0 as f32;
+        self.lastTick = -1;
+    }
+
+    fn play*() -> void {
+        self.playing = true;
+    }
+
+    fn stop*() -> void {
+        self.playing = false;
+    }
+
+    fn update*(dt: f32, var mixerPtr: @cPtr<mx.SynthMixer>, var fmPtr: @cPtr<fm.FmSynth>) -> i32 {
+        if !self.playing {
+            return 0;
+        }
+        guard let song = self.song else {
+            return 0;
+        }
+        guard let bank = self.bank else {
+            return 0;
+        }
+
+        let ticksPerSec = (song.bpm / (60.0 as f32)) * (song.ppq as f32);
+        let prevTick = self.lastTick;
+        var nextTickF = self.currentTick + dt * ticksPerSec;
+        var loopLen = song.loopEnd;
+        if loopLen <= song.loopStart {
+            loopLen = song.loopStart + 96;
+        }
+
+        var wrapped = false;
+        if nextTickF >= (loopLen as f32) {
+            if self.looping {
+                nextTickF = (song.loopStart as f32) + (nextTickF - (loopLen as f32));
+                wrapped = true;
+            } else {
+                self.playing = false;
+                return 0;
+            }
+        }
+        let curTick = nextTickF as i32;
+        var fired: i32 = 0;
+
+        // Check if any track has solo enabled
+        var anySolo = false;
+        var st: i64 = 0;
+        while st < (song.tracks.count as i64) {
+            let trCheck = song.tracks[st];
+            if trCheck.solo {
+                anySolo = true;
+                break;
+            }
+            st = st + 1;
+        }
+
+        var ti: i64 = 0;
+        while ti < (song.tracks.count as i64) {
+            let tr = song.tracks[ti];
+            let audible = (!tr.mute) && (!anySolo || tr.solo);
+            if audible {
+                let instOpt = bank.find(tr.instrument);
+                var ni: i64 = 0;
+                while ni < (tr.notes.count as i64) {
+                    let ev = tr.notes[ni];
+                    let offTick = ev.tick + ev.duration;
+
+                    var hitOn = false;
+                    var hitOff = false;
+                    if !wrapped {
+                        hitOn = (ev.tick > prevTick && ev.tick <= curTick);
+                        hitOff = (offTick > prevTick && offTick <= curTick);
+                    } else {
+                        hitOn = (ev.tick > prevTick && ev.tick < loopLen) || (ev.tick >= song.loopStart && ev.tick <= curTick);
+                        hitOff = (offTick > prevTick && offTick < loopLen) || (offTick >= song.loopStart && offTick <= curTick);
+                    }
+
+                    if hitOff {
+                        if tr.engine == "fm" {
+                            if fmPtr != nil { fm.fm_note_off(fmPtr, tr.channel); }
+                        } else {
+                            if mixerPtr != nil { mx.mixer_note_off(mixerPtr, tr.channel); }
+                        }
+                    }
+                    if hitOn {
+                        let vel = clamp(ev.velocity * tr.volume, 0.0 as f32, 1.0 as f32);
+                        let freq = dsp.midi_to_hz(ev.note as f32);
+                        if tr.engine == "fm" {
+                            if fmPtr != nil {
+                                if let inst = instOpt {
+                                    fm.fm_note_on(fmPtr, tr.channel, freq, vel, inst.toFm());
+                                    fm.fm_set_channel_pan(fmPtr, tr.channel, tr.pan);
+                                    fired = fired + 1;
+                                }
+                            }
+                        } else {
+                            if mixerPtr != nil {
+                                if let inst = instOpt {
+                                    mx.mixer_note_on_inst(mixerPtr, tr.channel, freq, vel, inst.toChip());
+                                    mx.mixer_set_channel_pan(mixerPtr, tr.channel, tr.pan);
+                                    fired = fired + 1;
+                                }
+                            }
+                        }
+                    }
+                    ni = ni + 1;
+                }
+            }
+            ti = ti + 1;
+        }
+
+        self.currentTick = nextTickF;
+        self.lastTick = curTick;
+        return fired;
+    }
+}

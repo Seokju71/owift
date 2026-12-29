@@ -16,7 +16,11 @@ libs/user/owift_synth/
     ├── mixer.ow        # 16보이스 풀 + 스테레오 팬/볼륨 + SNES풍 필터 에코 딜레이 + tanhf 리미터
     ├── presets.ow      # 바로 쓸 수 있는 레트로/SNES풍 악기·드럼·효과음 프리셋 9종
     ├── fm.ow           # @noarc 16채널 × 4오퍼레이터 LUT FM 엔진 (OPL2 4파형, 4알고리즘, 프리셋 5종)
-    └── synth_test.ow   # 오실레이터/MIDI/멀티보이스/에코/피치 스윕/4-OP FM 단위 테스트
+    ├── bank.ow         # .owins / .owbnk JSON 악기·뱅크 직렬화 (default_bank() 14종 내장)
+    ├── sequencer.ow    # .owsong JSON 시퀀서 포맷 & SongPlayer (Mute/Solo/Loop, chip+fm 라우팅)
+    └── synth_test.ow   # 오실레이터/MIDI/멀티보이스/에코/피치 스윕/4-OP FM/뱅크·시퀀서 왕복 테스트
+assets/
+    └── wizard_theme.owsong  # raylib_demo에서 재생하는 4트랙 샘플 곡
 ```
 
 - **엔진과 시퀀서 분리:** `mixer.ow`는 곡 구조를 모르고 `mixer_note_on` / `mixer_note_on_inst` / `mixer_note_off` 이벤트만 받습니다. 추후 MML 파서, 트래커 시퀀서, MIDI 파일 플레이어(`owift_audio.midi` 포함)를 어떤 방식으로 붙여도 엔진 코드는 그대로 유지됩니다.
@@ -85,6 +89,24 @@ fm.fm_note_on(s, 1, dsp.midi_to_hz(64.0 as f32), 0.7 as f32, fm.fm_preset_brass(
 fm.fm_render(s, buf, 256, 2);
 ```
 > 칩튠 + 4-OP FM을 동시에 믹싱하는 실전 예제는 [examples/raylib_demo/src/sound.ow](../../examples/raylib_demo/src/sound.ow)를 참고하세요.
+
+### 2.4 `.owins` / `.owbnk` / `.owsong` 포맷 & `SongPlayer`
+```owift
+import owift_synth.bank as bnk
+import owift_synth.sequencer as seq
+
+let bank = bnk.default_bank();
+let (songOpt, err) = seq.load_song("libs/user/owift_synth/assets/wizard_theme.owsong");
+if let song = songOpt {
+    let player = seq.SongPlayer();
+    player.load(song, bank);
+    player.play();
+    // 매 프레임 호출: player.update(dt, mixerPtr, fmPtr);
+}
+```
+- **`.owins`:** 단일 악기 프리셋 JSON (`engine`: `"chip"` \| `"fm"`)
+- **`.owbnk`:** 여러 `.owins`를 묶은 악기 뱅크 JSON (`default_bank()`로 14종 기본 생성)
+- **`.owsong`:** BPM, PPQ, 루프 구간, 트랙 목록(채널·악기·볼륨·팬·Mute/Solo), 노트 이벤트 JSON
 
 ---
 
@@ -237,6 +259,44 @@ fm.fm_render(s, buf, 256, 2);
   - `@noarc fn sfx_coin*() -> dsp.Instrument`
   - `@noarc fn sfx_magic*() -> dsp.Instrument`
 
+### `owift_synth.bank` (`bank.ow`)
+- **타입 (`object` / `class`):**
+  - `class InstDef*`
+    - `var name*: String = ""`
+    - `var engine*: String = "chip"`
+    - `var wave*: i32 = 0`
+    - `var duty*: f32 = 0.5 as f32`
+    - `var attack*: f32 = 0.008 as f32`
+    - `var decay*: f32 = 0.12 as f32`
+    - `var sustain*: f32 = 0.55 as f32`
+    - `var rel*: f32 = 0.16 as f32`
+    - `var pitchSweep*: f32 = 0.0 as f32`
+    - `var algorithm*: i32 = 1`
+    - `var feedback*: f32 = 0.1 as f32`
+    - `var fmRatio*: [f32] = [1.0f32, 1.0f32, 2.0f32, 1.0f32]`
+    - `var fmLevel*: [f32] = [0.8f32, 0.9f32, 0.5f32, 0.9f32]`
+    - `var fmIndex*: [f32] = [0.35f32, 0.0f32, 0.25f32, 0.0f32]`
+    - `var fmDecayMul*: [f32] = [0.9997f32, 0.9999f32, 0.9992f32, 0.99985f32]`
+    - `var fmWave*: [i32] = [0, 0, 0, 0]`
+    - `fn toChip*() -> dsp.Instrument`
+    - `fn toFm*() -> dsp.FmPreset`
+  - `class InstrumentBank*`
+    - `var name*: String = "default"`
+    - `var items*: [InstDef] = []`
+    - `fn add*(inst: InstDef) -> void`
+    - `fn count*() -> i64`
+    - `fn find*(name: String) -> InstDef?`
+- **함수:**
+  - `fn make_chip_def*(name: String, inst: dsp.Instrument) -> InstDef`
+  - `fn make_fm_def*(name: String, p: dsp.FmPreset) -> InstDef`
+  - `fn default_bank*() -> InstrumentBank`
+  - `fn inst_to_json*(inst: InstDef) -> json.JsonValue`
+  - `fn inst_from_json*(obj: json.JsonValue) -> InstDef?`
+  - `fn save_instrument*(path: String, inst: InstDef) -> (bool, NSError?)`
+  - `fn load_instrument*(path: String) -> (InstDef?, NSError?)`
+  - `fn save_bank*(path: String, ib: InstrumentBank) -> (bool, NSError?)`
+  - `fn load_bank*(path: String) -> (InstrumentBank?, NSError?)`
+
 ### `owift_synth.fm` (`fm.ow`)
 - **상수 / 전역 변수:**
   - `let FM_MAX_VOICES*: i32 = 16`
@@ -268,5 +328,47 @@ fm.fm_render(s, buf, 256, 2);
   - `@noarc fn fm_preset_bass*() -> dsp.FmPreset`
   - `@noarc fn fm_preset_bell*() -> dsp.FmPreset`
   - `@noarc fn fm_preset_organ*() -> dsp.FmPreset`
+
+### `owift_synth.sequencer` (`sequencer.ow`)
+- **타입 (`object` / `class`):**
+  - `class NoteEvent*`
+    - `var tick*: i32 = 0`
+    - `var note*: i32 = 60`
+    - `var duration*: i32 = 48`
+    - `var velocity*: f32 = 0.8 as f32`
+  - `class Track*`
+    - `var name*: String = "Track"`
+    - `var engine*: String = "chip"`
+    - `var channel*: i32 = 0`
+    - `var instrument*: String = "lead"`
+    - `var volume*: f32 = 0.8 as f32`
+    - `var pan*: f32 = 0.0 as f32`
+    - `var mute*: bool = false`
+    - `var solo*: bool = false`
+    - `var notes*: [NoteEvent] = []`
+    - `fn addNote*(tick: i32, note: i32, duration: i32, velocity: f32) -> void`
+  - `class Song*`
+    - `var title*: String = "Untitled"`
+    - `var bpm*: f32 = 136.0 as f32`
+    - `var ppq*: i32 = 96`
+    - `var loopStart*: i32 = 0`
+    - `var loopEnd*: i32 = 1536`
+    - `var tracks*: [Track] = []`
+    - `fn addTrack*(t: Track) -> void`
+  - `class SongPlayer*`
+    - `var song*: Song? = nil`
+    - `var bank*: bnk.InstrumentBank? = nil`
+    - `var playing*: bool = false`
+    - `var looping*: bool = true`
+    - `var currentTick*: f32 = 0.0 as f32`
+    - `var lastTick*: i32 = -1`
+    - `fn load*(song: Song, bank: bnk.InstrumentBank) -> void`
+    - `fn reset*() -> void`
+    - `fn play*() -> void`
+    - `fn stop*() -> void`
+    - `fn update*(dt: f32, var mixerPtr: @cPtr<mx.SynthMixer>, var fmPtr: @cPtr<fm.FmSynth>) -> i32`
+- **함수:**
+  - `fn save_song*(path: String, song: Song) -> (bool, NSError?)`
+  - `fn load_song*(path: String) -> (Song?, NSError?)`
 
 <!-- END AUTO-API -->
