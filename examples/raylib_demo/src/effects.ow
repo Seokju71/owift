@@ -1,0 +1,151 @@
+// effects.ow — Magic bolt projectiles and coin-destruction spark particles
+import raylib.raylib as rl
+
+class MagicBolt* : NSObject {
+    var active*: bool;
+    var x*: f32;
+    var y*: f32;
+    var vx*: f32;
+    var vy*: f32;
+    var life*: f32;
+}
+
+class Spark* : NSObject {
+    var active*: bool;
+    var x*: f32;
+    var y*: f32;
+    var vx*: f32;
+    var vy*: f32;
+    var life*: f32;
+}
+
+fn create_bolts*(count: i32) -> [MagicBolt] {
+    var bolts: [MagicBolt] = [];
+    var i: i32 = 0;
+    while i < count {
+        let nb = MagicBolt();
+        nb.active = false;
+        bolts.append(nb);
+        i = i + 1;
+    }
+    return bolts;
+}
+
+fn create_sparks*(count: i32) -> [Spark] {
+    var sparks: [Spark] = [];
+    var i: i32 = 0;
+    while i < count {
+        let ns = Spark();
+        ns.active = false;
+        sparks.append(ns);
+        i = i + 1;
+    }
+    return sparks;
+}
+
+fn draw_bolt*(b: MagicBolt) -> void {
+    let cx = b.x as i32;
+    let cy = b.y as i32;
+    var dirSign: i32 = -1;
+    if b.vx < 0.0f32 {
+        dirSign = 1;
+    }
+    rl.draw_circle(cx + dirSign * 14, cy, 5.0f32, rl.rgba(72, 218, 255, 110));
+    rl.draw_circle(cx + dirSign * 7, cy, 7.0f32, rl.rgba(120, 235, 255, 170));
+    rl.draw_circle(cx, cy, 9.0f32, rl.rgb(72, 218, 255));
+    rl.draw_circle(cx, cy, 5.0f32, rl.rgb(235, 252, 255));
+}
+
+fn fire_bolt*(var bolts: [MagicBolt], x: f32, y: f32, dir: f32) -> void {
+    var j: i64 = 0;
+    while j < (bolts.count as i64) {
+        let b = bolts[j];
+        if !b.active {
+            b.active = true;
+            b.x = x;
+            b.y = y;
+            b.vx = dir * 560.0f32;
+            b.vy = 0.0f32;
+            b.life = 1.5f32;
+            break;
+        }
+        j = j + 1;
+    }
+}
+
+fn spawn_burst*(var sparks: [Spark], cx: f32, cy: f32) -> void {
+    let n = sparks.count as i64;
+    var spawned: i32 = 0;
+    var i: i64 = 0;
+    while i < n && spawned < 12 {
+        let sp = sparks[i];
+        if !sp.active {
+            sp.active = true;
+            sp.x = cx;
+            sp.y = cy;
+            let angleDeg = spawned * 30;
+            var vx: f32 = 160.0f32;
+            var vy: f32 = 0.0f32;
+            if angleDeg == 30 { vx = 140.0f32; vy = 80.0f32; }
+            else if angleDeg == 60 { vx = 80.0f32; vy = 140.0f32; }
+            else if angleDeg == 90 { vx = 0.0f32; vy = 160.0f32; }
+            else if angleDeg == 120 { vx = -80.0f32; vy = 140.0f32; }
+            else if angleDeg == 150 { vx = -140.0f32; vy = 80.0f32; }
+            else if angleDeg == 180 { vx = -160.0f32; vy = 0.0f32; }
+            else if angleDeg == 210 { vx = -140.0f32; vy = -80.0f32; }
+            else if angleDeg == 240 { vx = -80.0f32; vy = -140.0f32; }
+            else if angleDeg == 270 { vx = 0.0f32; vy = -160.0f32; }
+            else if angleDeg == 300 { vx = 80.0f32; vy = -140.0f32; }
+            else if angleDeg == 330 { vx = 140.0f32; vy = -80.0f32; }
+            sp.vx = vx + (rl.random_int(-35, 35) as f32);
+            sp.vy = vy + (rl.random_int(-35, 35) as f32);
+            sp.life = 0.42f32;
+            spawned = spawned + 1;
+        }
+        i = i + 1;
+    }
+}
+
+fn update_sparks*(var sparks: [Spark], dt: f32) -> void {
+    var k: i64 = 0;
+    while k < (sparks.count as i64) {
+        let sp = sparks[k];
+        if sp.active {
+            sp.x = sp.x + sp.vx * dt;
+            sp.y = sp.y + sp.vy * dt;
+            sp.life = sp.life - dt;
+            if sp.life <= 0.0f32 {
+                sp.active = false;
+            }
+        }
+        k = k + 1;
+    }
+}
+
+fn draw_sparks*(sparks: [Spark]) -> void {
+    let sparkGold = rl.rgb(255, 224, 90);
+    let sparkCyan = rl.rgb(130, 240, 255);
+    var ds: i64 = 0;
+    while ds < (sparks.count as i64) {
+        let sp = sparks[ds];
+        if sp.active {
+            var c = sparkGold;
+            if (ds % 3) == 0 {
+                c = sparkCyan;
+            }
+            rl.draw_rect((sp.x as i32) - 3, (sp.y as i32) - 3, 6, 6, c);
+        }
+        ds = ds + 1;
+    }
+}
+
+fn draw_bolts*(bolts: [MagicBolt]) -> void {
+    var db: i64 = 0;
+    while db < (bolts.count as i64) {
+        let b = bolts[db];
+        if b.active {
+            draw_bolt(b);
+        }
+        db = db + 1;
+    }
+}

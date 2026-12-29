@@ -54,6 +54,58 @@
     BOOL _ow_rl_is_key_down(int32_t key) { return IsKeyDown(key) ? YES : NO; }
     BOOL _ow_rl_is_key_pressed(int32_t key) { return IsKeyPressed(key) ? YES : NO; }
     BOOL _ow_rl_is_mouse_pressed(int32_t btn) { return IsMouseButtonPressed(btn) ? YES : NO; }
+
+    void *_ow_rl_load_texture(const char *path) {
+        if (!path) return NULL;
+        Texture2D tex = LoadTexture(path);
+        if (tex.id == 0) return NULL;
+        Texture2D *heap = (Texture2D *)calloc(1, sizeof(Texture2D));
+        if (!heap) {
+            UnloadTexture(tex);
+            return NULL;
+        }
+        *heap = tex;
+        return heap;
+    }
+
+    void _ow_rl_unload_texture(void *ptr) {
+        if (!ptr) return;
+        Texture2D *tex = (Texture2D *)ptr;
+        UnloadTexture(*tex);
+        free(tex);
+    }
+
+    int32_t _ow_rl_texture_width(void *ptr) {
+        return ptr ? (int32_t)((Texture2D *)ptr)->width : 0;
+    }
+
+    int32_t _ow_rl_texture_height(void *ptr) {
+        return ptr ? (int32_t)((Texture2D *)ptr)->height : 0;
+    }
+
+    void _ow_rl_draw_texture(void *ptr, int32_t x, int32_t y, int32_t r, int32_t g, int32_t b, int32_t a) {
+        if (!ptr) return;
+        DrawTexture(*(Texture2D *)ptr, x, y, _rl_rgba(r, g, b, a));
+    }
+
+    void _ow_rl_draw_texture_ex(void *ptr, float x, float y, float rotation, float scale, int32_t r, int32_t g, int32_t b, int32_t a) {
+        if (!ptr) return;
+        DrawTextureEx(*(Texture2D *)ptr, (Vector2){ x, y }, rotation, scale, _rl_rgba(r, g, b, a));
+    }
+
+    void _ow_rl_draw_texture_pro(
+        void *ptr,
+        float srcX, float srcY, float srcW, float srcH,
+        float dstX, float dstY, float dstW, float dstH,
+        float originX, float originY, float rotation,
+        int32_t r, int32_t g, int32_t b, int32_t a
+    ) {
+        if (!ptr) return;
+        Rectangle src = { srcX, srcY, srcW, srcH };
+        Rectangle dst = { dstX, dstY, dstW, dstH };
+        Vector2 origin = { originX, originY };
+        DrawTexturePro(*(Texture2D *)ptr, src, dst, origin, rotation, _rl_rgba(r, g, b, a));
+    }
 }
 
 extern "C" fn _ow_rl_clear_bg(r: i32, g: i32, b: i32, a: i32) -> void;
@@ -70,6 +122,13 @@ extern "C" fn _ow_rl_window_should_close() -> bool;
 extern "C" fn _ow_rl_is_key_down(key: i32) -> bool;
 extern "C" fn _ow_rl_is_key_pressed(key: i32) -> bool;
 extern "C" fn _ow_rl_is_mouse_pressed(btn: i32) -> bool;
+extern "C" fn _ow_rl_load_texture(path: @cStr) -> @cPtr;
+extern "C" fn _ow_rl_unload_texture(ptr: @cPtr) -> void;
+extern "C" fn _ow_rl_texture_width(ptr: @cPtr) -> i32;
+extern "C" fn _ow_rl_texture_height(ptr: @cPtr) -> i32;
+extern "C" fn _ow_rl_draw_texture(ptr: @cPtr, x: i32, y: i32, r: i32, g: i32, b: i32, a: i32) -> void;
+extern "C" fn _ow_rl_draw_texture_ex(ptr: @cPtr, x: f32, y: f32, rotation: f32, scale: f32, r: i32, g: i32, b: i32, a: i32) -> void;
+extern "C" fn _ow_rl_draw_texture_pro(ptr: @cPtr, srcX: f32, srcY: f32, srcW: f32, srcH: f32, dstX: f32, dstY: f32, dstW: f32, dstH: f32, originX: f32, originY: f32, rotation: f32, r: i32, g: i32, b: i32, a: i32) -> void;
 
 // Reuse auto-generated window/input/timing externs from raylib_raw.ow
 extern "C" fn InitWindow(width: i32, height: i32, title: @cStr) -> void;
@@ -216,4 +275,83 @@ fn check_collision_recs*(x1: f32, y1: f32, w1: f32, h1: f32, x2: f32, y2: f32, w
 
 fn random_int*(minVal: i32, maxVal: i32) -> i32 {
     return _ow_rl_random(minVal, maxVal);
+}
+
+class Texture* : NSObject {
+    var handle: @cPtr;
+    var texWidth: i32;
+    var texHeight: i32;
+
+    fn width*() -> i32 {
+        return self.texWidth;
+    }
+
+    fn height*() -> i32 {
+        return self.texHeight;
+    }
+
+    fn isValid*() -> bool {
+        return self.handle != nil;
+    }
+
+    fn unload*() -> void {
+        if self.handle != nil {
+            _ow_rl_unload_texture(self.handle);
+            self.handle = nil;
+            self.texWidth = 0;
+            self.texHeight = 0;
+        }
+    }
+
+    deinit {
+        if self.handle != nil {
+            _ow_rl_unload_texture(self.handle);
+            self.handle = nil;
+        }
+    }
+}
+
+fn load_texture*(path: String) -> Texture? {
+    let ptr = _ow_rl_load_texture(path.UTF8String());
+    if ptr == nil {
+        return nil;
+    }
+    let tex = Texture();
+    tex.handle = ptr;
+    tex.texWidth = _ow_rl_texture_width(ptr);
+    tex.texHeight = _ow_rl_texture_height(ptr);
+    return tex;
+}
+
+fn draw_texture*(tex: Texture, x: i32, y: i32, tint: RGBA) -> void {
+    if tex.handle == nil {
+        return;
+    }
+    _ow_rl_draw_texture(tex.handle, x, y, tint.r, tint.g, tint.b, tint.a);
+}
+
+fn draw_texture_ex*(tex: Texture, x: f32, y: f32, rotation: f32, scale: f32, tint: RGBA) -> void {
+    if tex.handle == nil {
+        return;
+    }
+    _ow_rl_draw_texture_ex(tex.handle, x, y, rotation, scale, tint.r, tint.g, tint.b, tint.a);
+}
+
+fn draw_texture_pro*(
+    tex: Texture,
+    srcX: f32, srcY: f32, srcW: f32, srcH: f32,
+    dstX: f32, dstY: f32, dstW: f32, dstH: f32,
+    originX: f32, originY: f32, rotation: f32,
+    tint: RGBA
+) -> void {
+    if tex.handle == nil {
+        return;
+    }
+    _ow_rl_draw_texture_pro(
+        tex.handle,
+        srcX, srcY, srcW, srcH,
+        dstX, dstY, dstW, dstH,
+        originX, originY, rotation,
+        tint.r, tint.g, tint.b, tint.a
+    );
 }

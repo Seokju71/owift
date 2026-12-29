@@ -1,0 +1,92 @@
+// wizard.ow — 16x16 pixel-art wizard sprite renderer
+import raylib.raylib as rl
+
+fn draw_wizard_row(row: String, baseX: i32, baseY: i32, scale: i32, flipX: bool, orbBright: bool) -> void {
+    let outline = rl.rgb(24, 20, 37);
+    let indigo = rl.rgb(58, 64, 136);
+    let highlight = rl.rgb(98, 112, 214);
+    let shadow = rl.rgb(38, 42, 94);
+    let gold = rl.rgb(255, 210, 65);
+    let skin = rl.rgb(255, 207, 176);
+    let cheek = rl.rgb(255, 138, 162);
+    let white = rl.rgb(255, 248, 240);
+    let wood = rl.rgb(148, 96, 62);
+    var orb = rl.rgb(72, 218, 255);
+    if orbBright {
+        orb = rl.rgb(160, 248, 255);
+    }
+
+    var x: i32 = 0;
+    while x < 16 {
+        let ch = row.slice(x as i64, 1);
+        var drawX: i32 = x;
+        if flipX {
+            drawX = 15 - x;
+        }
+        let px = baseX + drawX * scale;
+
+        if ch == "K" {
+            rl.draw_rect(px, baseY, scale, scale, outline);
+        } else if ch == "H" {
+            rl.draw_rect(px, baseY, scale, scale, indigo);
+        } else if ch == "h" {
+            rl.draw_rect(px, baseY, scale, scale, highlight);
+        } else if ch == "d" {
+            rl.draw_rect(px, baseY, scale, scale, shadow);
+        } else if ch == "G" {
+            rl.draw_rect(px, baseY, scale, scale, gold);
+        } else if ch == "S" {
+            rl.draw_rect(px, baseY, scale, scale, skin);
+        } else if ch == "P" {
+            rl.draw_rect(px, baseY, scale, scale, cheek);
+        } else if ch == "W" {
+            rl.draw_rect(px, baseY, scale, scale, white);
+        } else if ch == "B" {
+            rl.draw_rect(px, baseY, scale, scale, wood);
+        } else if ch == "C" {
+            rl.draw_rect(px, baseY, scale, scale, orb);
+        }
+        x = x + 1;
+    }
+}
+
+fn draw_wizard*(cx: i32, cy: i32, scale: i32, flipX: bool, walkFrame: i32, orbBright: bool) -> void {
+    let halfW = 8 * scale;
+    let halfH = 8 * scale;
+    let baseX = cx - halfW;
+    let baseY = cy - halfH;
+
+    // Soft ground shadow
+    rl.draw_circle(cx, baseY + 15 * scale + 2, (scale * 5) as f32, rl.rgba(10, 12, 22, 120));
+
+    let rows: [String] = [
+        "........KK......",
+        ".......KhHK.....",
+        "......KhHHK.....",
+        ".....KhGHHHK.KK.",
+        "....KHHHHHHKKWCK",
+        "..KKGGGGGGGGKCCK",
+        ".KHHHHHHHHHKKBK.",
+        "..KKKKKKKKKK.BK.",
+        "...KSSSSSSK..BK.",
+        "...KSKSSKSK..BK.",
+        "...KPSSSSPK..BK.",
+        "..KHHGGGGHHKKBK.",
+        ".KHHHHHHHHHKKBK.",
+        ".KddHHHHHHddKBK.",
+        "..KddK..KddK.K..",
+        "...KK....KK....."
+    ];
+
+    var y: i32 = 0;
+    while y < 16 {
+        var row = rows[y as i64];
+        if walkFrame == 1 && y == 14 {
+            row = "...KddKKddK..K..";
+        } else if walkFrame == 1 && y == 15 {
+            row = "....KK..KK......";
+        }
+        draw_wizard_row(row, baseX, baseY + y * scale, scale, flipX, orbBright);
+        y = y + 1;
+    }
+}

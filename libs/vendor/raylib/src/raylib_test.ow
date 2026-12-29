@@ -13,4 +13,11 @@ fn test_raylib_pure_helpers() -> void {
 
     let r = rl.random_int(1, 10);
     assert(r >= 1 && r <= 10);
+
+    // Texture wrapper sanity (without active GL window)
+    let tex = rl.Texture();
+    assert(!tex.isValid());
+    assertEq(tex.width(), 0);
+    assertEq(tex.height(), 0);
+    tex.unload();
 }

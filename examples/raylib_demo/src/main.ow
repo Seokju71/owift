@@ -1,44 +1,62 @@
-// Minimal playable 2D coin-collector game in pure Owift using raylib 5.5
+// Playable 2D coin-collector & magic-caster game in pure Owift using raylib 5.5
+// Modules: wizard.ow (sprite), coin.ow (pickup), effects.ow (magic bolts & sparks)
 import raylib.raylib as rl
+import wizard as wz
+import coin as cn
+import effects as fx
 
 fn main() -> void {
     let width: i32 = 800;
     let height: i32 = 500;
-    rl.init_window(width, height, "Owift + raylib 2D Demo");
+    rl.init_window(width, height, "Owift + raylib 2D Wizard Demo");
     rl.set_target_fps(60);
+
+    let scale: i32 = 4;
+    let halfSize: f32 = (8 * scale) as f32;
 
     var px: f32 = 400.0f32;
     var py: f32 = 250.0f32;
-    let pRadius: f32 = 22.0f32;
+    let pRadius: f32 = 26.0f32;
     let speed: f32 = 280.0f32;
+    var facingLeft: bool = false;
+    var animTimer: f32 = 0.0f32;
+    var walkFrame: i32 = 0;
 
     var coinX: f32 = 200.0f32;
     var coinY: f32 = 160.0f32;
     let coinRadius: f32 = 14.0f32;
 
+    var bolts = fx.create_bolts(8);
+    var sparks = fx.create_sparks(32);
+
     var score: i32 = 0;
 
     let bg = rl.rgb(22, 26, 38);
-    let playerColor = rl.rgb(70, 175, 255);
-    let coinColor = rl.rgb(255, 210, 65);
     let borderColor = rl.rgb(90, 105, 135);
     let textColor = rl.rgb(235, 240, 248);
     let mutedColor = rl.rgb(150, 165, 190);
 
     while !rl.window_should_close() {
         let dt = rl.frame_time();
+        var moving: bool = false;
 
         if rl.is_key_down(rl.KEY_RIGHT) || rl.is_key_down(rl.KEY_D) {
             px = px + speed * dt;
+            facingLeft = false;
+            moving = true;
         }
         if rl.is_key_down(rl.KEY_LEFT) || rl.is_key_down(rl.KEY_A) {
             px = px - speed * dt;
+            facingLeft = true;
+            moving = true;
         }
         if rl.is_key_down(rl.KEY_DOWN) || rl.is_key_down(rl.KEY_S) {
             py = py + speed * dt;
+            moving = true;
         }
         if rl.is_key_down(rl.KEY_UP) || rl.is_key_down(rl.KEY_W) {
             py = py - speed * dt;
+            moving = true;
         }
         if rl.is_key_pressed(rl.KEY_R) {
             px = 400.0f32;
@@ -46,28 +64,92 @@ fn main() -> void {
             score = 0;
         }
 
-        // Clamp player to arena
-        if px < pRadius + 20.0f32 { px = pRadius + 20.0f32; }
-        if px > (width as f32) - pRadius - 20.0f32 { px = (width as f32) - pRadius - 20.0f32; }
-        if py < pRadius + 60.0f32 { py = pRadius + 60.0f32; }
-        if py > (height as f32) - pRadius - 20.0f32 { py = (height as f32) - pRadius - 20.0f32; }
+        // Fire magic bolt from the wizard's staff on SPACE
+        if rl.is_key_pressed(rl.KEY_SPACE) {
+            var dir: f32 = 1.0f32;
+            if facingLeft {
+                dir = -1.0f32;
+            }
+            fx.fire_bolt(bolts, px + dir * 28.0f32, py - 8.0f32, dir);
+        }
 
-        // Coin pickup
+        animTimer = animTimer + dt;
+        var bobY: i32 = 0;
+        if moving {
+            if animTimer > 0.14f32 {
+                animTimer = 0.0f32;
+                if walkFrame == 0 {
+                    walkFrame = 1;
+                } else {
+                    walkFrame = 0;
+                }
+            }
+            if walkFrame == 1 {
+                bobY = -3;
+            }
+        } else {
+            walkFrame = 0;
+            if animTimer > 0.8f32 {
+                animTimer = 0.0f32;
+            }
+            if animTimer > 0.4f32 {
+                bobY = -2;
+            }
+        }
+
+        let orbBright = animTimer > 0.2f32;
+
+        // Clamp player to arena
+        if px < halfSize + 20.0f32 { px = halfSize + 20.0f32; }
+        if px > (width as f32) - halfSize - 20.0f32 { px = (width as f32) - halfSize - 20.0f32; }
+        if py < halfSize + 60.0f32 { py = halfSize + 60.0f32; }
+        if py > (height as f32) - halfSize - 20.0f32 { py = (height as f32) - halfSize - 20.0f32; }
+
+        // Direct player coin pickup
         if rl.check_collision_circles(px, py, pRadius, coinX, coinY, coinRadius) {
+            fx.spawn_burst(sparks, coinX, coinY);
             score = score + 1;
             coinX = rl.random_int(60, width - 60) as f32;
             coinY = rl.random_int(90, height - 50) as f32;
         }
 
+        // Update magic bolts & coin destruction
+        var u: i64 = 0;
+        while u < (bolts.count as i64) {
+            let b = bolts[u];
+            if b.active {
+                b.x = b.x + b.vx * dt;
+                b.y = b.y + b.vy * dt;
+                b.life = b.life - dt;
+
+                if rl.check_collision_circles(b.x, b.y, 10.0f32, coinX, coinY, coinRadius) {
+                    fx.spawn_burst(sparks, coinX, coinY);
+                    score = score + 1;
+                    coinX = rl.random_int(60, width - 60) as f32;
+                    coinY = rl.random_int(90, height - 50) as f32;
+                    b.active = false;
+                }
+
+                if b.life <= 0.0f32 || b.x < 18.0f32 || b.x > (width - 18) as f32 {
+                    b.active = false;
+                }
+            }
+            u = u + 1;
+        }
+
+        fx.update_sparks(sparks, dt);
+
         rl.begin_drawing();
         rl.clear_bg(bg);
 
         rl.draw_rect_lines(18, 58, width - 36, height - 76, borderColor);
-        rl.draw_circle(coinX as i32, coinY as i32, coinRadius, coinColor);
-        rl.draw_circle(px as i32, py as i32, pRadius, playerColor);
+        cn.draw_coin(coinX as i32, coinY as i32, coinRadius, orbBright);
+        fx.draw_sparks(sparks);
+        fx.draw_bolts(bolts);
+        wz.draw_wizard(px as i32, (py as i32) + bobY, scale, !facingLeft, walkFrame, orbBright);
 
-        rl.draw_text("Owift 2D  |  Score: ${score}", 20, 18, 24, textColor);
-        rl.draw_text("Arrow / WASD: Move   R: Reset   ESC: Quit", 20, height - 38, 16, mutedColor);
+        rl.draw_text("Owift Wizard  |  Score: ${score}", 20, 18, 24, textColor);
+        rl.draw_text("Arrow/WASD: Move   SPACE: Cast Magic   R: Reset   ESC: Quit", 20, height - 38, 16, mutedColor);
         rl.draw_fps(width - 100, 20);
 
         rl.end_drawing();

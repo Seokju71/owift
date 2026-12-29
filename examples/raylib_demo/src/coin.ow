@@ -1,0 +1,16 @@
+// coin.ow — Coin pickup renderer
+import raylib.raylib as rl
+
+fn draw_coin*(cx: i32, cy: i32, radius: f32, pulse: bool) -> void {
+    let goldOuter = rl.rgb(255, 190, 40);
+    let goldInner = rl.rgb(255, 232, 110);
+    let shine = rl.rgb(255, 252, 220);
+
+    var r = radius;
+    if pulse {
+        r = radius + 1.5f32;
+    }
+    rl.draw_circle(cx, cy, r, goldOuter);
+    rl.draw_circle(cx, cy, r - 3.5f32, goldInner);
+    rl.draw_rect(cx - 2, cy - 5, 4, 10, shine);
+}
