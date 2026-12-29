@@ -130,6 +130,8 @@ identifier = "com.owift.myapp"
   ```
   - Semicolon after `import` is optional (`import a.b` and `import a.b;` are both valid; omitting `;` is the canonical style).
   - **Automatic `std.*` resolution:** `import std.json`, `import std.fs`, `import std.path`, `import std.regex`, `import std.process`, `import std.http` are automatically resolved from `libs/core/std/src/` (via `$OWIFT_HOME/libs`, `<exe>/../libs`, `~/.owift/libs`, or `./libs`) in both single-file and project modes without declaring `[dependencies]` in `owift.toml`.
+  - **Direct macOS framework imports:** Single-segment, unaliased imports matching a macOS SDK `.framework` (e.g. `import Cocoa`, `import Accelerate`, `import OpenGL`) that are not local Owift modules are automatically added to `[build].frameworks` (no `owift.toml` duplication needed) and excluded from module `#import "<mod>.h"` generation.
+  - **Recursive `[dependencies]` loading:** Both `owift build`/`run`/`check` and `owift test` recursively load transitive `[dependencies]` via BFS with cycle/diamond deduplication, automatically merging each dependency's `.ow` sources, `[build].frameworks`, and `[c_libs]`.
   - Circular imports are rejected via DAG check.
   - Aliases are module-only, file-scoped, >= 2 chars, and cannot be shadowed by local/module symbols.
   - Member resolution priority for `X.Y`: `1. Module/Alias` → `2. Type` → `3. Variable`.

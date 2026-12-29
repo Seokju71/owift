@@ -4,9 +4,8 @@ name = "raylib_demo"
 entry = "src/main.ow"
 
 [build]
-macos_min = "10.9"
+macos_min = "10.13"
 arch = "x86_64"
-frameworks = ["Foundation", "Cocoa", "OpenGL", "IOKit", "CoreVideo", "CoreAudio", "AudioToolbox"]
 
 [dependencies]
 raylib = "vendor/raylib"

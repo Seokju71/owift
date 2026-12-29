@@ -89,28 +89,13 @@ func cmdTest(root string, args []string) error {
 
 	if hasToml {
 		resolveCLibsDirs(cfg, projectRoot)
-		// Load dependencies
-		for depName, depRel := range cfg.Dependencies {
-			depRoot := resolveDependencyRoot(projectRoot, depName, depRel)
-			mergeDepCLibs(cfg, depRoot)
-			depSrc := filepath.Join(depRoot, "src")
-			if _, err := os.Stat(depSrc); err != nil {
-				return fmt.Errorf("dependency %q src directory not found at %s", depName, depSrc)
-			}
-			err := filepath.WalkDir(depSrc, func(p string, d fs.DirEntry, walkErr error) error {
-				if walkErr != nil {
-					return walkErr
-				}
-				if !d.IsDir() && strings.HasSuffix(p, ".ow") && !strings.HasSuffix(p, "_test.ow") {
-					relInside, _ := filepath.Rel(depSrc, p)
-					logical := filepath.Join(depName, relInside)
-					addEntry(logical, p, false)
-				}
-				return nil
-			})
-			if err != nil {
-				return err
-			}
+		// Load dependencies recursively
+		depEntries, err := collectDependencyEntries(projectRoot, cfg)
+		if err != nil {
+			return err
+		}
+		for _, de := range depEntries {
+			addEntry(de.logicalPath, de.diskPath, false)
 		}
 
 		// Load project non-test source files from src/
@@ -212,10 +197,13 @@ func cmdTest(root string, args []string) error {
 		return fmt.Errorf("%s", bag.Render(sources))
 	}
 
+	resolveFrameworkImports(cfg, parsedFiles)
+
 	reg := bridge.NewRegistry("12.0", cfg.Build.MacOSMin)
 	bridge.ApplyBuiltins(reg)
 	checker := analyzer.NewChecker(bag, reg)
 	checker.SetSelfPackage(cfg.Package.Name)
+	checker.SetFrameworks(cfg.Build.Frameworks)
 	analysis := checker.CheckFiles(parsedFiles)
 	if bag.HasErrors() {
 		return fmt.Errorf("%s", bag.Render(sources))

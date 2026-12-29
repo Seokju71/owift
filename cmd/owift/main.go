@@ -664,13 +664,137 @@ func resolveStdImports(
 	return parsedFiles, nil
 }
 
+type sourceEntry struct {
+	logicalPath string
+	diskPath    string
+}
+
+// collectDependencyEntries recursively loads [dependencies] (BFS) across
+// transitive owift.toml manifests, preventing cycles and diamond duplicates,
+// and merges each dependency's [build].frameworks and [c_libs] into cfg.
+func collectDependencyEntries(projectRoot string, cfg *config.Config) ([]sourceEntry, error) {
+	type depItem struct {
+		baseDir string
+		name    string
+		rel     string
+	}
+	var queue []depItem
+	for depName, depRel := range cfg.Dependencies {
+		queue = append(queue, depItem{baseDir: projectRoot, name: depName, rel: depRel})
+	}
+
+	visitedRoots := make(map[string]bool)
+	visitedNames := make(map[string]bool)
+	if absProj, err := filepath.Abs(projectRoot); err == nil {
+		visitedRoots[absProj] = true
+	}
+
+	var entries []sourceEntry
+	for len(queue) > 0 {
+		item := queue[0]
+		queue = queue[1:]
+
+		depRoot := resolveDependencyRoot(item.baseDir, item.name, item.rel)
+		absRoot, err := filepath.Abs(depRoot)
+		if err != nil {
+			absRoot = depRoot
+		}
+		if visitedRoots[absRoot] {
+			continue
+		}
+		visitedRoots[absRoot] = true
+
+		mergeDepCLibs(cfg, depRoot)
+		depSrc := filepath.Join(depRoot, "src")
+		if _, err := os.Stat(depSrc); err != nil {
+			return nil, fmt.Errorf("dependency %q src directory not found at %s", item.name, depSrc)
+		}
+		if !visitedNames[item.name] {
+			visitedNames[item.name] = true
+			err = filepath.WalkDir(depSrc, func(p string, d fs.DirEntry, walkErr error) error {
+				if walkErr != nil {
+					return walkErr
+				}
+				if !d.IsDir() && strings.HasSuffix(p, ".ow") && !strings.HasSuffix(p, "_test.ow") {
+					relInside, _ := filepath.Rel(depSrc, p)
+					logical := filepath.ToSlash(filepath.Join(item.name, relInside))
+					entries = append(entries, sourceEntry{logicalPath: logical, diskPath: p})
+				}
+				return nil
+			})
+			if err != nil {
+				return nil, err
+			}
+		}
+
+		if depCfg, err := config.LoadFile(filepath.Join(depRoot, "owift.toml")); err == nil {
+			for subName, subRel := range depCfg.Dependencies {
+				queue = append(queue, depItem{baseDir: depRoot, name: subName, rel: subRel})
+			}
+		}
+	}
+	return entries, nil
+}
+
+func macOSFrameworkRoots() []string {
+	var roots []string
+	if out, err := exec.Command("xcrun", "--show-sdk-path").Output(); err == nil {
+		sdk := strings.TrimSpace(string(out))
+		if sdk != "" {
+			roots = append(roots, filepath.Join(sdk, "System", "Library", "Frameworks"))
+		}
+	}
+	roots = append(roots,
+		"/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/Frameworks",
+		"/System/Library/Frameworks",
+	)
+	return roots
+}
+
+// resolveFrameworkImports scans parsed files for single-segment unaliased
+// imports (e.g. `import Cocoa`, `import OpenGL`, `import AudioToolbox`) that
+// match a macOS SDK .framework and are not already local Owift modules, then
+// appends them to cfg.Build.Frameworks automatically.
+func resolveFrameworkImports(cfg *config.Config, parsedFiles []*ast.File) {
+	if cfg == nil || len(parsedFiles) == 0 {
+		return
+	}
+	knownMods := make(map[string]bool, len(parsedFiles))
+	for _, f := range parsedFiles {
+		knownMods[analyzer.DeriveModuleName(f.Path)] = true
+	}
+
+	var roots []string
+	rootsLoaded := false
+
+	for _, f := range parsedFiles {
+		for _, d := range f.Decls {
+			imp, ok := d.(*ast.ImportDecl)
+			if !ok || len(imp.Path) != 1 || imp.Alias != "" {
+				continue
+			}
+			name := imp.Path[0]
+			if knownMods[name] {
+				continue
+			}
+			if !rootsLoaded {
+				roots = macOSFrameworkRoots()
+				rootsLoaded = true
+			}
+			for _, r := range roots {
+				cand := filepath.Join(r, name+".framework")
+				if st, err := os.Stat(cand); err == nil && st.IsDir() {
+					appendUniqueStr(&cfg.Build.Frameworks, name)
+					break
+				}
+			}
+		}
+	}
+}
+
 func analyzeProject(root, singleFile string) (*analyzer.Result, *config.Config, string, *bridge.Registry, *diagnostic.Bag, map[string]string, string, error) {
 	var cfg *config.Config
 	var cfgRaw string
-	type sourceEntry struct {
-		logicalPath string
-		diskPath    string
-	}
 	var entries []sourceEntry
 	var entryModName string
 
@@ -695,29 +819,12 @@ func analyzeProject(root, singleFile string) (*analyzer.Result, *config.Config, 
 		entryModName = analyzer.DeriveModuleName(cfg.Package.Entry)
 		resolveCLibsDirs(cfg, root)
 
-		// Collect shared dependency modules from [dependencies]
-		for depName, depRel := range cfg.Dependencies {
-			depRoot := resolveDependencyRoot(root, depName, depRel)
-			mergeDepCLibs(cfg, depRoot)
-			depSrc := filepath.Join(depRoot, "src")
-			if _, err := os.Stat(depSrc); err != nil {
-				return nil, nil, "", nil, nil, nil, "", fmt.Errorf("dependency %q src directory not found at %s", depName, depSrc)
-			}
-			err = filepath.WalkDir(depSrc, func(p string, d fs.DirEntry, walkErr error) error {
-				if walkErr != nil {
-					return walkErr
-				}
-				if !d.IsDir() && strings.HasSuffix(p, ".ow") && !strings.HasSuffix(p, "_test.ow") {
-					relInside, _ := filepath.Rel(depSrc, p)
-					logical := filepath.ToSlash(filepath.Join(depName, relInside))
-					entries = append(entries, sourceEntry{logicalPath: logical, diskPath: p})
-				}
-				return nil
-			})
-			if err != nil {
-				return nil, nil, "", nil, nil, nil, "", err
-			}
+		// Collect shared dependency modules recursively from [dependencies]
+		depEntries, err := collectDependencyEntries(root, cfg)
+		if err != nil {
+			return nil, nil, "", nil, nil, nil, "", err
 		}
+		entries = append(entries, depEntries...)
 
 		srcRoot := filepath.Join(root, "src")
 		if _, err := os.Stat(srcRoot); err == nil {
@@ -773,10 +880,13 @@ func analyzeProject(root, singleFile string) (*analyzer.Result, *config.Config, 
 		return nil, nil, "", nil, bag, sources, "", fmt.Errorf("%s", bag.Render(sources))
 	}
 
+	resolveFrameworkImports(cfg, parsedFiles)
+
 	reg := bridge.NewRegistry("12.0", cfg.Build.MacOSMin)
 	bridge.ApplyBuiltins(reg)
 	checker := analyzer.NewChecker(bag, reg)
 	checker.SetSelfPackage(cfg.Package.Name)
+	checker.SetFrameworks(cfg.Build.Frameworks)
 	analysis := checker.CheckFiles(parsedFiles)
 	if bag.HasErrors() {
 		return nil, nil, "", nil, bag, sources, "", fmt.Errorf("%s", bag.Render(sources))

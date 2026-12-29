@@ -31,6 +31,7 @@ type Checker struct {
 	seenGenericFuncs   map[string]bool
 	inferredTypeArgs   map[*ast.CallExpr][]ast.TypeExpr
 	selfPkg            string
+	frameworks         map[string]bool
 	tainted            map[string]string
 	uninitLets         map[string]token.Pos
 }
@@ -40,6 +41,30 @@ type Checker struct {
 // check/build/test runs.
 func (c *Checker) SetSelfPackage(pkg string) {
 	c.selfPkg = pkg
+}
+
+// SetFrameworks registers macOS system frameworks (from owift.toml or SDK
+// auto-resolution) so single-segment `import Cocoa` statements are accepted
+// without trying to resolve an Owift module.
+func (c *Checker) SetFrameworks(names []string) {
+	if len(names) == 0 {
+		c.frameworks = nil
+		return
+	}
+	m := make(map[string]bool, len(names))
+	for _, n := range names {
+		if n != "" {
+			m[n] = true
+		}
+	}
+	c.frameworks = m
+}
+
+func (c *Checker) isFrameworkImport(parts []string, alias string) bool {
+	if len(parts) != 1 || alias != "" || len(c.frameworks) == 0 {
+		return false
+	}
+	return c.frameworks[parts[0]] && !c.modules.Has(parts[0])
 }
 
 // NewChecker creates a semantic Checker.
@@ -123,6 +148,9 @@ func (c *Checker) collectTopLevel(mod *ModuleInfo) {
 	for _, d := range mod.File.Decls {
 		switch n := d.(type) {
 		case *ast.ImportDecl:
+			if c.isFrameworkImport(n.Path, n.Alias) {
+				continue
+			}
 			target := c.resolveImportTarget(n.Path)
 			mod.Imports = append(mod.Imports, target)
 			if n.Alias != "" {
@@ -177,6 +205,9 @@ func (c *Checker) checkImports(mod *ModuleInfo, verifyMissing bool) {
 		for _, d := range mod.File.Decls {
 			imp, ok := d.(*ast.ImportDecl)
 			if !ok {
+				continue
+			}
+			if c.isFrameworkImport(imp.Path, imp.Alias) {
 				continue
 			}
 			target := c.resolveImportTarget(imp.Path)
