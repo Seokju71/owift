@@ -1,11 +1,24 @@
-// cocoa_ui.menu — Standard macOS main menu & Edit shortcuts (macOS 10.9+)
+// cocoa_ui.menu — Standard macOS main menu & custom closure-based menu builder (macOS 10.9+)
 
 @objc {
+    @interface _OwMenuActionTarget : NSObject
+    @property (nonatomic, copy) void (^handler)(void);
+    - (void)fire:(id)sender;
+    @end
+
+    @implementation _OwMenuActionTarget
+    - (void)fire:(id)sender {
+        (void)sender;
+        if (self.handler) self.handler();
+    }
+    @end
+
+    static NSMutableArray *_ow_menu_targets = nil;
+
     void _ow_menu_install_default(NSString *appName) {
         NSString *name = (appName != nil && [appName length] > 0) ? appName : @"Owift App";
         NSMenu *mainMenu = [[NSMenu alloc] init];
 
-        // App menu
         NSMenuItem *appMenuItem = [[NSMenuItem alloc] init];
         [mainMenu addItem:appMenuItem];
         NSMenu *appMenu = [[NSMenu alloc] init];
@@ -16,7 +29,6 @@
         [appMenu addItem:quitItem];
         [appMenuItem setSubmenu:appMenu];
 
-        // Edit menu (enables Cmd+X/C/V/A in TextField / TextView)
         NSMenuItem *editMenuItem = [[NSMenuItem alloc] init];
         [mainMenu addItem:editMenuItem];
         NSMenu *editMenu = [[NSMenu alloc] initWithTitle:@"Edit"];
@@ -28,9 +40,99 @@
 
         [NSApp setMainMenu:mainMenu];
     }
+
+    NSObject *_ow_menu_bar_new(void) {
+        _ow_menu_targets = [NSMutableArray array];
+        return [[NSMenu alloc] init];
+    }
+
+    NSObject *_ow_menu_add_submenu(NSObject *barObj, NSString *title) {
+        NSMenu *bar = (NSMenu *)barObj;
+        NSMenuItem *item = [[NSMenuItem alloc] init];
+        [bar addItem:item];
+        NSMenu *sub = [[NSMenu alloc] initWithTitle:title ?: @""];
+        [item setSubmenu:sub];
+        return sub;
+    }
+
+    void _ow_menu_add_quit(NSObject *menuObj, NSString *title) {
+        NSMenu *menu = (NSMenu *)menuObj;
+        [menu addItemWithTitle:(title ?: @"Quit") action:@selector(terminate:) keyEquivalent:@"q"];
+    }
+
+    void _ow_menu_add_separator(NSObject *menuObj) {
+        [(NSMenu *)menuObj addItem:[NSMenuItem separatorItem]];
+    }
+
+    void _ow_menu_add_item(NSObject *menuObj, NSString *title, NSString *key, uint64_t modFlags, void (^cb)(void)) {
+        NSMenu *menu = (NSMenu *)menuObj;
+        _OwMenuActionTarget *tgt = [[_OwMenuActionTarget alloc] init];
+        tgt.handler = cb;
+        if (!_ow_menu_targets) _ow_menu_targets = [NSMutableArray array];
+        [_ow_menu_targets addObject:tgt];
+        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:(title ?: @"")
+                                                      action:@selector(fire:)
+                                               keyEquivalent:(key ?: @"")];
+        [item setTarget:tgt];
+        [item setKeyEquivalentModifierMask:(NSEventModifierFlags)modFlags];
+        [menu addItem:item];
+    }
+
+    void _ow_menu_bar_install(NSObject *barObj) {
+        [NSApp setMainMenu:(NSMenu *)barObj];
+    }
 }
 
 extern "C" fn _ow_menu_install_default(appName: String) -> void;
+extern "C" fn _ow_menu_bar_new() -> NSObject?;
+extern "C" fn _ow_menu_add_submenu(barObj: NSObject?, title: String) -> NSObject?;
+extern "C" fn _ow_menu_add_quit(menuObj: NSObject?, title: String) -> void;
+extern "C" fn _ow_menu_add_separator(menuObj: NSObject?) -> void;
+extern "C" fn _ow_menu_add_item(menuObj: NSObject?, title: String, key: String, modFlags: ui64, cb: () -> void) -> void;
+extern "C" fn _ow_menu_bar_install(barObj: NSObject?) -> void;
+
+// Modifier mask helpers matching NSEventModifierFlag*
+let MOD_NONE*: ui64 = 0;
+let MOD_SHIFT*: ui64 = 131072;   // 1 << 17
+let MOD_CONTROL*: ui64 = 262144; // 1 << 18
+let MOD_OPTION*: ui64 = 524288;  // 1 << 19
+let MOD_CMD*: ui64 = 1048576;    // 1 << 20
+
+class Menu* : NSObject {
+    var _raw: NSObject?;
+
+    fn add_item*(title: String, key: String, mods: ui64, action: () -> void) -> void {
+        _ow_menu_add_item(self._raw, title, key, mods, action);
+    }
+
+    fn add_quit*(title: String) -> void {
+        _ow_menu_add_quit(self._raw, title);
+    }
+
+    fn add_separator*() -> void {
+        _ow_menu_add_separator(self._raw);
+    }
+}
+
+class MenuBar* : NSObject {
+    var _raw: NSObject?;
+
+    fn add_menu*(title: String) -> Menu {
+        let m = Menu();
+        m._raw = _ow_menu_add_submenu(self._raw, title);
+        return m;
+    }
+
+    fn install*() -> void {
+        _ow_menu_bar_install(self._raw);
+    }
+}
+
+fn create_menu_bar*() -> MenuBar {
+    let mb = MenuBar();
+    mb._raw = _ow_menu_bar_new();
+    return mb;
+}
 
 fn install_default_menu*(appName: String) -> void {
     _ow_menu_install_default(appName);

@@ -1,0 +1,672 @@
+// owift_metal.ui_sdf — Pure Owift wrapper for event-driven Metal instanced SDF rendering (macOS 10.11+)
+// No header files required: all Objective-C / MetalKit / MSL internals stay in the shim below.
+// Exposes Color, rgb/rgba, SdfBatch, SdfView, and draw_text as pure Owift APIs.
+
+@objc {
+#import <Foundation/Foundation.h>
+#import <AppKit/AppKit.h>
+#import <Metal/Metal.h>
+#import <MetalKit/MetalKit.h>
+#import <QuartzCore/QuartzCore.h>
+#include <math.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct {
+    float rect[4];
+    float fillColor[4];
+    float borderColor[4];
+    float params[4]; // radius, borderW, topShade, kind(0=rect, 1=circle)
+} OwRectInst;
+
+typedef struct {
+    float viewport[2];
+    float pad[2];
+} OwUniforms;
+
+typedef struct { float r, g, b, a; } OwColor;
+
+static inline OwColor ow_rgb(int r, int g, int b) {
+    OwColor c = { r / 255.0f, g / 255.0f, b / 255.0f, 1.0f };
+    return c;
+}
+
+static inline OwColor ow_rgba(int r, int g, int b, float a) {
+    OwColor c = { r / 255.0f, g / 255.0f, b / 255.0f, a };
+    return c;
+}
+
+static inline void ow_draw_text(NSString *str, CGFloat x, CGFloat y, CGFloat size, NSColor *color, BOOL bold, NSTextAlignment align, CGFloat w) {
+    if (!str) return;
+    static NSMutableDictionary<NSNumber *, NSFont *> *s_fontCache = nil;
+    static NSParagraphStyle *s_psLeft = nil;
+    static NSParagraphStyle *s_psRight = nil;
+    static NSParagraphStyle *s_psCenter = nil;
+    if (!s_fontCache) {
+        s_fontCache = [NSMutableDictionary dictionary];
+        NSMutableParagraphStyle *pl = [[NSMutableParagraphStyle alloc] init];
+        pl.alignment = NSTextAlignmentLeft; pl.lineBreakMode = NSLineBreakByTruncatingTail;
+        s_psLeft = [pl copy];
+        NSMutableParagraphStyle *pr = [[NSMutableParagraphStyle alloc] init];
+        pr.alignment = NSTextAlignmentRight; pr.lineBreakMode = NSLineBreakByTruncatingTail;
+        s_psRight = [pr copy];
+        NSMutableParagraphStyle *pc = [[NSMutableParagraphStyle alloc] init];
+        pc.alignment = NSTextAlignmentCenter; pc.lineBreakMode = NSLineBreakByTruncatingTail;
+        s_psCenter = [pc copy];
+    }
+    NSInteger keyInt = ((NSInteger)llround(size * 10.0) << 1) | (bold ? 1 : 0);
+    NSNumber *key = @(keyInt);
+    NSFont *font = s_fontCache[key];
+    if (!font) {
+        font = bold
+            ? [NSFont systemFontOfSize:size weight:NSFontWeightSemibold]
+            : [NSFont systemFontOfSize:size weight:NSFontWeightRegular];
+        s_fontCache[key] = font;
+    }
+    NSParagraphStyle *ps = (align == NSTextAlignmentRight) ? s_psRight
+                         : ((align == NSTextAlignmentCenter) ? s_psCenter : s_psLeft);
+    [str drawInRect:NSMakeRect(x, y, w, size + 5.0)
+     withAttributes:@{
+         NSFontAttributeName: font,
+         NSForegroundColorAttributeName: color,
+         NSParagraphStyleAttributeName: ps
+     }];
+}
+
+@interface OwMetalBatch : NSObject {
+@public
+    OwRectInst *_items;
+    NSUInteger _count;
+    NSUInteger _capacity;
+}
+- (void)reset;
+- (void)addRectX:(float)x y:(float)y w:(float)w h:(float)h radius:(float)r border:(float)bw shade:(float)shade fill:(OwColor)fill borderColor:(OwColor)bc;
+- (void)addCircleX:(float)cx y:(float)cy diameter:(float)d border:(float)bw shade:(float)shade fill:(OwColor)fill borderColor:(OwColor)bc;
+@end
+
+@interface OwMetalContext : NSObject
+@property (nonatomic, strong) id<MTLDevice> device;
+@property (nonatomic, strong) id<MTLCommandQueue> queue;
+@property (nonatomic, strong) id<MTLRenderPipelineState> pipeline;
++ (instancetype)shared;
+@end
+
+@interface OwTextOverlay : NSView
+@property (nonatomic, copy) void (^drawBlock)(CGSize size);
+@end
+
+@interface OwMetalBaseView : MTKView <MTKViewDelegate> {
+@public
+    OwMetalBatch *_batch;
+    OwTextOverlay *_textOverlay;
+    id<MTLBuffer> _instBuffer;
+    NSUInteger _instBufferCap;
+    BOOL _inDraw;
+}
+@property (nonatomic, copy) void (^onKeyEvent)(NSEvent *event);
+@property (nonatomic, copy) void (^onBuildGeometry)(CGSize size);
+@property (nonatomic, copy) void (^onDrawLabels)(CGSize size);
+@property (nonatomic, copy) void (^onMouseDownCb)(double x, double y, int32_t clicks);
+@property (nonatomic, copy) void (^onMouseDragCb)(double x, double y);
+@property (nonatomic, copy) void (^onMouseUpCb)(double x, double y);
+@property (nonatomic, copy) void (^onKeyCodeCb)(int32_t keyCode, uint64_t flags);
+- (void)buildGeometry:(CGSize)size;
+- (void)drawLabels:(CGSize)size;
+- (void)drawMetalNow;
+- (void)refreshView;
+- (void)refreshNow;
+@end
+
+static NSString *const kOwUiMetalSource =
+    @"#include <metal_stdlib>\n"
+     "using namespace metal;\n"
+     "struct RectInst {\n"
+     "    float4 rect;\n"
+     "    float4 fillColor;\n"
+     "    float4 borderColor;\n"
+     "    float4 params;\n"
+     "};\n"
+     "struct Uniforms { float2 viewport; float2 pad; };\n"
+     "struct VSOut {\n"
+     "    float4 pos [[position]];\n"
+     "    float2 localPos;\n"
+     "    float2 size;\n"
+     "    float4 fillColor;\n"
+     "    float4 borderColor;\n"
+     "    float4 params;\n"
+     "};\n"
+     "vertex VSOut ow_vs(uint vid [[vertex_id]], uint iid [[instance_id]],\n"
+     "                   const device RectInst *insts [[buffer(0)]],\n"
+     "                   constant Uniforms &u [[buffer(1)]]) {\n"
+     "    const float2 corners[6] = {\n"
+     "        float2(0,0), float2(1,0), float2(0,1),\n"
+     "        float2(1,0), float2(1,1), float2(0,1)\n"
+     "    };\n"
+     "    RectInst inst = insts[iid];\n"
+     "    float pad = 1.5;\n"
+     "    float2 p = inst.rect.xy - pad + corners[vid] * (inst.rect.zw + pad * 2.0);\n"
+     "    float2 ndc = float2((p.x / max(u.viewport.x, 1.0)) * 2.0 - 1.0,\n"
+     "                        1.0 - (p.y / max(u.viewport.y, 1.0)) * 2.0);\n"
+     "    VSOut out;\n"
+     "    out.pos = float4(ndc, 0.0, 1.0);\n"
+     "    out.localPos = p - inst.rect.xy;\n"
+     "    out.size = inst.rect.zw;\n"
+     "    out.fillColor = inst.fillColor;\n"
+     "    out.borderColor = inst.borderColor;\n"
+     "    out.params = inst.params;\n"
+     "    return out;\n"
+     "}\n"
+     "static float sdf_round_box(float2 p, float2 b, float r) {\n"
+     "    float2 q = abs(p) - b + r;\n"
+     "    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;\n"
+     "}\n"
+     "fragment float4 ow_fs(VSOut in [[stage_in]]) {\n"
+     "    float2 halfSize = in.size * 0.5;\n"
+     "    float2 p = in.localPos - halfSize;\n"
+     "    float r = min(in.params.x, min(halfSize.x, halfSize.y));\n"
+     "    float d = (in.params.w > 0.5) ? (length(p) - min(halfSize.x, halfSize.y)) : sdf_round_box(p, halfSize, max(r, 0.0));\n"
+     "    float aa = 0.75;\n"
+     "    float outerAlpha = 1.0 - smoothstep(-aa, aa, d);\n"
+     "    if (outerAlpha <= 0.001) discard_fragment();\n"
+     "    float ny = clamp(in.localPos.y / max(in.size.y, 1.0), 0.0, 1.0);\n"
+     "    float4 fillCol = float4(clamp(in.fillColor.rgb + (0.5 - ny) * in.params.z, 0.0, 1.0), in.fillColor.a);\n"
+     "    float4 col = fillCol;\n"
+     "    if (in.params.y > 0.0) {\n"
+     "        float innerMask = 1.0 - smoothstep(-in.params.y - aa, -in.params.y + aa, d);\n"
+     "        col = mix(in.borderColor, fillCol, innerMask);\n"
+     "    }\n"
+     "    col.a *= outerAlpha;\n"
+     "    return col;\n"
+     "}\n";
+
+@implementation OwMetalBatch
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _capacity = 4096;
+        _items = (OwRectInst *)calloc(_capacity, sizeof(OwRectInst));
+    }
+    return self;
+}
+- (void)dealloc {
+    if (_items) free(_items);
+}
+- (void)reset {
+    _count = 0;
+}
+- (void)ensureCap {
+    if (_count >= _capacity) {
+        NSUInteger nc = _capacity * 2;
+        OwRectInst *n = (OwRectInst *)realloc(_items, nc * sizeof(OwRectInst));
+        if (n) {
+            _items = n;
+            _capacity = nc;
+        }
+    }
+}
+- (void)addRectX:(float)x y:(float)y w:(float)w h:(float)h radius:(float)r border:(float)bw shade:(float)shade fill:(OwColor)fill borderColor:(OwColor)bc {
+    if (w <= 0.0f || h <= 0.0f) return;
+    [self ensureCap];
+    OwRectInst *it = &_items[_count++];
+    it->rect[0] = x; it->rect[1] = y; it->rect[2] = w; it->rect[3] = h;
+    it->fillColor[0] = fill.r; it->fillColor[1] = fill.g; it->fillColor[2] = fill.b; it->fillColor[3] = fill.a;
+    it->borderColor[0] = bc.r; it->borderColor[1] = bc.g; it->borderColor[2] = bc.b; it->borderColor[3] = bc.a;
+    it->params[0] = r; it->params[1] = bw; it->params[2] = shade; it->params[3] = 0.0f;
+}
+- (void)addCircleX:(float)cx y:(float)cy diameter:(float)d border:(float)bw shade:(float)shade fill:(OwColor)fill borderColor:(OwColor)bc {
+    if (d <= 0.0f) return;
+    [self ensureCap];
+    OwRectInst *it = &_items[_count++];
+    float half = d * 0.5f;
+    it->rect[0] = cx - half; it->rect[1] = cy - half; it->rect[2] = d; it->rect[3] = d;
+    it->fillColor[0] = fill.r; it->fillColor[1] = fill.g; it->fillColor[2] = fill.b; it->fillColor[3] = fill.a;
+    it->borderColor[0] = bc.r; it->borderColor[1] = bc.g; it->borderColor[2] = bc.b; it->borderColor[3] = bc.a;
+    it->params[0] = half; it->params[1] = bw; it->params[2] = shade; it->params[3] = 1.0f;
+}
+@end
+
+@implementation OwMetalContext
++ (instancetype)shared {
+    static OwMetalContext *s_ctx = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        s_ctx = [[OwMetalContext alloc] init];
+        s_ctx.device = MTLCreateSystemDefaultDevice();
+        if (s_ctx.device) {
+            s_ctx.queue = [s_ctx.device newCommandQueue];
+            NSError *err = nil;
+            id<MTLLibrary> lib = [s_ctx.device newLibraryWithSource:kOwUiMetalSource options:nil error:&err];
+            if (!lib) {
+                NSLog(@"[owift_metal.ui_sdf] shader error: %@", err);
+                return;
+            }
+            MTLRenderPipelineDescriptor *desc = [[MTLRenderPipelineDescriptor alloc] init];
+            desc.vertexFunction = [lib newFunctionWithName:@"ow_vs"];
+            desc.fragmentFunction = [lib newFunctionWithName:@"ow_fs"];
+            desc.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
+            desc.colorAttachments[0].blendingEnabled = YES;
+            desc.colorAttachments[0].rgbBlendOperation = MTLBlendOperationAdd;
+            desc.colorAttachments[0].alphaBlendOperation = MTLBlendOperationAdd;
+            desc.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
+            desc.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+            desc.colorAttachments[0].sourceAlphaBlendFactor = MTLBlendFactorOne;
+            desc.colorAttachments[0].destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+            s_ctx.pipeline = [s_ctx.device newRenderPipelineStateWithDescriptor:desc error:&err];
+        }
+    });
+    return s_ctx;
+}
+@end
+
+@implementation OwTextOverlay
+- (BOOL)isFlipped { return YES; }
+- (NSView *)hitTest:(NSPoint)point { (void)point; return nil; }
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    if (self.drawBlock) self.drawBlock(self.bounds.size);
+}
+@end
+
+@implementation OwMetalBaseView
+- (instancetype)initWithFrame:(NSRect)frame {
+    OwMetalContext *ctx = [OwMetalContext shared];
+    self = [super initWithFrame:frame device:ctx.device];
+    if (self) {
+        _batch = [[OwMetalBatch alloc] init];
+        self.colorPixelFormat = MTLPixelFormatBGRA8Unorm;
+        self.framebufferOnly = YES;
+        self.paused = YES;
+        self.enableSetNeedsDisplay = YES;
+        self.delegate = self;
+        self.clearColor = MTLClearColorMake(0.15, 0.15, 0.16, 1.0);
+        _textOverlay = [[OwTextOverlay alloc] initWithFrame:self.bounds];
+        _textOverlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        __weak OwMetalBaseView *weakSelf = self;
+        _textOverlay.drawBlock = ^(CGSize sz) { [weakSelf drawLabels:sz]; };
+        [self addSubview:_textOverlay];
+    }
+    return self;
+}
+- (BOOL)isFlipped { return YES; }
+- (BOOL)acceptsFirstResponder { return YES; }
+- (void)buildGeometry:(CGSize)size {
+    if (self.onBuildGeometry) self.onBuildGeometry(size);
+}
+- (void)drawLabels:(CGSize)size {
+    if (self.onDrawLabels) self.onDrawLabels(size);
+}
+- (void)drawMetalNow {
+    if (_inDraw || !self.window || !self.window.isVisible) return;
+    _inDraw = YES;
+    [self draw];
+    _inDraw = NO;
+}
+- (void)refreshView {
+    [self drawMetalNow];
+    [_textOverlay setNeedsDisplay:YES];
+}
+- (void)refreshNow {
+    [self drawMetalNow];
+    [_textOverlay setNeedsDisplay:YES];
+    [_textOverlay displayIfNeeded];
+}
+- (void)mouseDown:(NSEvent *)event {
+    if (self.onMouseDownCb) {
+        NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+        self.onMouseDownCb((double)p.x, (double)p.y, (int32_t)event.clickCount);
+        return;
+    }
+    [super mouseDown:event];
+}
+- (void)mouseDragged:(NSEvent *)event {
+    if (self.onMouseDragCb) {
+        NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+        self.onMouseDragCb((double)p.x, (double)p.y);
+        return;
+    }
+    [super mouseDragged:event];
+}
+- (void)mouseUp:(NSEvent *)event {
+    if (self.onMouseUpCb) {
+        NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+        self.onMouseUpCb((double)p.x, (double)p.y);
+        return;
+    }
+    [super mouseUp:event];
+}
+- (void)keyDown:(NSEvent *)event {
+    if (self.onKeyCodeCb) {
+        self.onKeyCodeCb((int32_t)event.keyCode, (uint64_t)event.modifierFlags);
+        return;
+    }
+    if (self.onKeyEvent) {
+        self.onKeyEvent(event);
+        return;
+    }
+    [super keyDown:event];
+}
+- (void)setFrameSize:(NSSize)newSize {
+    [super setFrameSize:newSize];
+    [_textOverlay setNeedsDisplay:YES];
+}
+- (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size {
+    (void)view; (void)size;
+    [self refreshView];
+}
+- (void)drawInMTKView:(MTKView *)view {
+    (void)view;
+    CGSize size = self.bounds.size;
+    OwMetalContext *ctx = [OwMetalContext shared];
+    id<CAMetalDrawable> drawable = self.currentDrawable;
+    MTLRenderPassDescriptor *rpd = self.currentRenderPassDescriptor;
+    if (!ctx.pipeline || !drawable || !rpd) return;
+    [_batch reset];
+    [self buildGeometry:size];
+    id<MTLCommandBuffer> cmd = [ctx.queue commandBuffer];
+    id<MTLRenderCommandEncoder> enc = [cmd renderCommandEncoderWithDescriptor:rpd];
+    if (_batch->_count > 0) {
+        NSUInteger needed = _batch->_count * sizeof(OwRectInst);
+        if (!_instBuffer || needed > _instBufferCap) {
+            NSUInteger allocBytes = MAX(needed, (NSUInteger)65536);
+            if (_instBufferCap > 0 && allocBytes < _instBufferCap * 2) allocBytes = _instBufferCap * 2;
+            _instBuffer = [ctx.device newBufferWithLength:allocBytes options:MTLResourceStorageModeShared];
+            _instBufferCap = _instBuffer ? allocBytes : 0;
+        }
+        if (_instBuffer) {
+            memcpy(_instBuffer.contents, _batch->_items, needed);
+            [enc setRenderPipelineState:ctx.pipeline];
+            OwUniforms u = { { (float)size.width, (float)size.height }, { 0.0f, 0.0f } };
+            [enc setVertexBuffer:_instBuffer offset:0 atIndex:0];
+            [enc setVertexBytes:&u length:sizeof(u) atIndex:1];
+            [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:_batch->_count];
+        }
+    }
+    [enc endEncoding];
+    [cmd presentDrawable:drawable];
+    [cmd commit];
+}
+@end
+
+// --- Thin C shims for pure Owift wrapper API ---
+
+NSObject *_ow_sdf_batch_new(void) {
+    return [[OwMetalBatch alloc] init];
+}
+
+void _ow_sdf_batch_reset(NSObject *raw) {
+    if (raw) [(OwMetalBatch *)raw reset];
+}
+
+int64_t _ow_sdf_batch_count(NSObject *raw) {
+    if (!raw) return 0;
+    return (int64_t)((OwMetalBatch *)raw)->_count;
+}
+
+void _ow_sdf_batch_rect(NSObject *raw, float x, float y, float w, float h, float r, float bw, float shade,
+                        float fr, float fg, float fb, float fa,
+                        float br, float bg, float bb, float ba) {
+    if (!raw) return;
+    OwColor fill = { fr, fg, fb, fa };
+    OwColor border = { br, bg, bb, ba };
+    [(OwMetalBatch *)raw addRectX:x y:y w:w h:h radius:r border:bw shade:shade fill:fill borderColor:border];
+}
+
+void _ow_sdf_batch_circle(NSObject *raw, float cx, float cy, float d, float bw, float shade,
+                          float fr, float fg, float fb, float fa,
+                          float br, float bg, float bb, float ba) {
+    if (!raw) return;
+    OwColor fill = { fr, fg, fb, fa };
+    OwColor border = { br, bg, bb, ba };
+    [(OwMetalBatch *)raw addCircleX:cx y:cy diameter:d border:bw shade:shade fill:fill borderColor:border];
+}
+
+NSObject *_ow_sdf_view_new(double x, double y, double w, double h) {
+    return [[OwMetalBaseView alloc] initWithFrame:NSMakeRect(x, y, w, h)];
+}
+
+NSObject *_ow_sdf_view_batch(NSObject *raw) {
+    if (!raw) return nil;
+    return ((OwMetalBaseView *)raw)->_batch;
+}
+
+void _ow_sdf_view_set_clear(NSObject *raw, double r, double g, double b, double a) {
+    if (raw) ((OwMetalBaseView *)raw).clearColor = MTLClearColorMake(r, g, b, a);
+}
+
+void _ow_sdf_view_refresh(NSObject *raw) {
+    if (raw) [(OwMetalBaseView *)raw refreshView];
+}
+
+void _ow_sdf_view_refresh_now(NSObject *raw) {
+    if (raw) [(OwMetalBaseView *)raw refreshNow];
+}
+
+void _ow_sdf_view_draw_metal_now(NSObject *raw) {
+    if (raw) [(OwMetalBaseView *)raw drawMetalNow];
+}
+
+double _ow_sdf_view_width(NSObject *raw) {
+    return raw ? (double)((OwMetalBaseView *)raw).bounds.size.width : 0.0;
+}
+
+double _ow_sdf_view_height(NSObject *raw) {
+    return raw ? (double)((OwMetalBaseView *)raw).bounds.size.height : 0.0;
+}
+
+void _ow_sdf_view_set_full_autoresize(NSObject *raw) {
+    if (raw) ((OwMetalBaseView *)raw).autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+}
+
+void _ow_sdf_view_set_on_build(NSObject *raw, void (^cb)(double, double)) {
+    if (!raw) return;
+    if (cb) {
+        ((OwMetalBaseView *)raw).onBuildGeometry = ^(CGSize sz) { cb((double)sz.width, (double)sz.height); };
+    } else {
+        ((OwMetalBaseView *)raw).onBuildGeometry = nil;
+    }
+}
+
+void _ow_sdf_view_set_on_labels(NSObject *raw, void (^cb)(double, double)) {
+    if (!raw) return;
+    if (cb) {
+        ((OwMetalBaseView *)raw).onDrawLabels = ^(CGSize sz) { cb((double)sz.width, (double)sz.height); };
+    } else {
+        ((OwMetalBaseView *)raw).onDrawLabels = nil;
+    }
+}
+
+void _ow_sdf_view_set_on_mouse_down(NSObject *raw, void (^cb)(double, double, int32_t)) {
+    if (raw) ((OwMetalBaseView *)raw).onMouseDownCb = cb;
+}
+
+void _ow_sdf_view_set_on_mouse_drag(NSObject *raw, void (^cb)(double, double)) {
+    if (raw) ((OwMetalBaseView *)raw).onMouseDragCb = cb;
+}
+
+void _ow_sdf_view_set_on_mouse_up(NSObject *raw, void (^cb)(double, double)) {
+    if (raw) ((OwMetalBaseView *)raw).onMouseUpCb = cb;
+}
+
+void _ow_sdf_view_set_on_key_down(NSObject *raw, void (^cb)(int32_t, uint64_t)) {
+    if (raw) ((OwMetalBaseView *)raw).onKeyCodeCb = cb;
+}
+
+void _ow_sdf_draw_text(NSString *str, double x, double y, double size,
+                       double r, double g, double b, double a,
+                       BOOL bold, int32_t align, double w) {
+    if (!str) return;
+    NSColor *col = [NSColor colorWithRed:r green:g blue:b alpha:a];
+    ow_draw_text(str, x, y, size, col, bold, (NSTextAlignment)align, w);
+}
+}
+
+extern "C" fn _ow_sdf_batch_new() -> NSObject?;
+extern "C" fn _ow_sdf_batch_reset(raw: NSObject?) -> void;
+extern "C" fn _ow_sdf_batch_count(raw: NSObject?) -> i64;
+extern "C" fn _ow_sdf_batch_rect(raw: NSObject?, x: f32, y: f32, w: f32, h: f32, r: f32, bw: f32, shade: f32,
+                                 fr: f32, fg: f32, fb: f32, fa: f32,
+                                 br: f32, bg: f32, bb: f32, ba: f32) -> void;
+extern "C" fn _ow_sdf_batch_circle(raw: NSObject?, cx: f32, cy: f32, d: f32, bw: f32, shade: f32,
+                                   fr: f32, fg: f32, fb: f32, fa: f32,
+                                   br: f32, bg: f32, bb: f32, ba: f32) -> void;
+extern "C" fn _ow_sdf_view_new(x: f64, y: f64, w: f64, h: f64) -> NSObject?;
+extern "C" fn _ow_sdf_view_batch(raw: NSObject?) -> NSObject?;
+extern "C" fn _ow_sdf_view_set_clear(raw: NSObject?, r: f64, g: f64, b: f64, a: f64) -> void;
+extern "C" fn _ow_sdf_view_refresh(raw: NSObject?) -> void;
+extern "C" fn _ow_sdf_view_refresh_now(raw: NSObject?) -> void;
+extern "C" fn _ow_sdf_view_draw_metal_now(raw: NSObject?) -> void;
+extern "C" fn _ow_sdf_view_width(raw: NSObject?) -> f64;
+extern "C" fn _ow_sdf_view_height(raw: NSObject?) -> f64;
+extern "C" fn _ow_sdf_view_set_full_autoresize(raw: NSObject?) -> void;
+extern "C" fn _ow_sdf_view_set_on_build(raw: NSObject?, cb: (f64, f64) -> void) -> void;
+extern "C" fn _ow_sdf_view_set_on_labels(raw: NSObject?, cb: (f64, f64) -> void) -> void;
+extern "C" fn _ow_sdf_view_set_on_mouse_down(raw: NSObject?, cb: (f64, f64, i32) -> void) -> void;
+extern "C" fn _ow_sdf_view_set_on_mouse_drag(raw: NSObject?, cb: (f64, f64) -> void) -> void;
+extern "C" fn _ow_sdf_view_set_on_mouse_up(raw: NSObject?, cb: (f64, f64) -> void) -> void;
+extern "C" fn _ow_sdf_view_set_on_key_down(raw: NSObject?, cb: (i32, ui64) -> void) -> void;
+extern "C" fn _ow_sdf_draw_text(str: String, x: f64, y: f64, size: f64,
+                                r: f64, g: f64, b: f64, a: f64,
+                                bold: bool, align: i32, w: f64) -> void;
+
+object Color* {
+    var r*: f32;
+    var g*: f32;
+    var b*: f32;
+    var a*: f32;
+}
+
+fn rgb*(r: i32, g: i32, b: i32) -> Color {
+    return Color(
+        r: (r as f32) / (255.0 as f32),
+        g: (g as f32) / (255.0 as f32),
+        b: (b as f32) / (255.0 as f32),
+        a: 1.0 as f32
+    );
+}
+
+fn rgba*(r: i32, g: i32, b: i32, a: f32) -> Color {
+    return Color(
+        r: (r as f32) / (255.0 as f32),
+        g: (g as f32) / (255.0 as f32),
+        b: (b as f32) / (255.0 as f32),
+        a: a
+    );
+}
+
+class SdfBatch* : NSObject {
+    var _raw: NSObject?;
+
+    fn reset*() -> void {
+        _ow_sdf_batch_reset(self._raw);
+    }
+
+    fn count*() -> i64 {
+        return _ow_sdf_batch_count(self._raw);
+    }
+
+    fn rect*(x: f32, y: f32, w: f32, h: f32, radius: f32, border: f32, shade: f32, fill: Color, borderColor: Color) -> void {
+        _ow_sdf_batch_rect(self._raw, x, y, w, h, radius, border, shade,
+                           fill.r, fill.g, fill.b, fill.a,
+                           borderColor.r, borderColor.g, borderColor.b, borderColor.a);
+    }
+
+    fn circle*(cx: f32, cy: f32, diameter: f32, border: f32, shade: f32, fill: Color, borderColor: Color) -> void {
+        _ow_sdf_batch_circle(self._raw, cx, cy, diameter, border, shade,
+                             fill.r, fill.g, fill.b, fill.a,
+                             borderColor.r, borderColor.g, borderColor.b, borderColor.a);
+    }
+}
+
+fn make_batch*() -> SdfBatch {
+    let b = SdfBatch();
+    b._raw = _ow_sdf_batch_new();
+    return b;
+}
+
+class SdfView* : NSObject {
+    var _raw: NSObject?;
+    var _batchWrap: SdfBatch?;
+
+    fn native_object*() -> NSObject? {
+        return self._raw;
+    }
+
+    fn batch*() -> SdfBatch {
+        if let cached = self._batchWrap {
+            return cached;
+        }
+        let b = SdfBatch();
+        b._raw = _ow_sdf_view_batch(self._raw);
+        self._batchWrap = b;
+        return b;
+    }
+
+    fn set_clear_color*(r: f64, g: f64, b: f64, a: f64) -> void {
+        _ow_sdf_view_set_clear(self._raw, r, g, b, a);
+    }
+
+    fn refresh*() -> void {
+        _ow_sdf_view_refresh(self._raw);
+    }
+
+    fn refresh_now*() -> void {
+        _ow_sdf_view_refresh_now(self._raw);
+    }
+
+    fn draw_metal_now*() -> void {
+        _ow_sdf_view_draw_metal_now(self._raw);
+    }
+
+    fn width*() -> f64 {
+        return _ow_sdf_view_width(self._raw);
+    }
+
+    fn height*() -> f64 {
+        return _ow_sdf_view_height(self._raw);
+    }
+
+    fn set_full_autoresize*() -> void {
+        _ow_sdf_view_set_full_autoresize(self._raw);
+    }
+
+    fn on_build_geometry*(cb: (f64, f64) -> void) -> void {
+        _ow_sdf_view_set_on_build(self._raw, cb);
+    }
+
+    fn on_draw_labels*(cb: (f64, f64) -> void) -> void {
+        _ow_sdf_view_set_on_labels(self._raw, cb);
+    }
+
+    fn on_mouse_down*(cb: (f64, f64, i32) -> void) -> void {
+        _ow_sdf_view_set_on_mouse_down(self._raw, cb);
+    }
+
+    fn on_mouse_dragged*(cb: (f64, f64) -> void) -> void {
+        _ow_sdf_view_set_on_mouse_drag(self._raw, cb);
+    }
+
+    fn on_mouse_up*(cb: (f64, f64) -> void) -> void {
+        _ow_sdf_view_set_on_mouse_up(self._raw, cb);
+    }
+
+    fn on_key_down*(cb: (i32, ui64) -> void) -> void {
+        _ow_sdf_view_set_on_key_down(self._raw, cb);
+    }
+}
+
+fn make_view*(x: f64, y: f64, w: f64, h: f64) -> SdfView {
+    let v = SdfView();
+    v._raw = _ow_sdf_view_new(x, y, w, h);
+    return v;
+}
+
+fn draw_text*(text: String, x: f64, y: f64, size: f64,
+              r: f64, g: f64, b: f64, a: f64,
+              bold: bool, align: i32, w: f64) -> void {
+    _ow_sdf_draw_text(text, x, y, size, r, g, b, a, bold, align, w);
+}
+
+fn ui_sdf_available*() -> bool {
+    return true;
+}

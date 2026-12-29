@@ -44,6 +44,68 @@ void _ow_app_win_close(NSWindow *win) {
     }
 }
 
+void _ow_app_win_set_min_size(NSWindow *win, double w, double h) {
+    if (win != nil) {
+        [win setMinSize:NSMakeSize((CGFloat)w, (CGFloat)h)];
+    }
+}
+
+void _ow_app_win_set_dark(NSWindow *win) {
+    if (win != nil) {
+        if (@available(macOS 10.14, *)) {
+            win.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+        }
+    }
+}
+
+void _ow_app_win_set_content_obj(NSWindow *win, NSObject *viewObj) {
+    if (win != nil && viewObj != nil && [viewObj isKindOfClass:[NSView class]]) {
+        [win setContentView:(NSView *)viewObj];
+    }
+}
+
+void _ow_app_win_set_released_on_close(NSWindow *win, BOOL flag) {
+    if (win != nil) {
+        [win setReleasedWhenClosed:flag];
+    }
+}
+
+void _ow_app_win_enable_fullscreen(NSWindow *win) {
+    if (win != nil) {
+        [win setCollectionBehavior:NSWindowCollectionBehaviorFullScreenPrimary];
+    }
+}
+
+void _ow_app_win_toggle_fullscreen(NSWindow *win) {
+    if (win != nil) {
+        [win toggleFullScreen:nil];
+    }
+}
+
+void _ow_app_win_hide(NSWindow *win) {
+    if (win != nil) {
+        [win orderOut:nil];
+    }
+}
+
+BOOL _ow_app_win_is_visible(NSWindow *win) {
+    return (win != nil && [win isVisible]) ? YES : NO;
+}
+
+BOOL _ow_app_win_is_key(NSWindow *win) {
+    return (win != nil && [win isKeyWindow]) ? YES : NO;
+}
+
+double _ow_app_now_sec(void) {
+    return CACurrentMediaTime();
+}
+
+void _ow_app_timer_add_common_modes(id timerObj) {
+    if (timerObj != nil && [timerObj isKindOfClass:[NSTimer class]]) {
+        [[NSRunLoop mainRunLoop] addTimer:(NSTimer *)timerObj forMode:NSRunLoopCommonModes];
+    }
+}
+
 void _ow_app_on_main(void (^blk)(void)) {
     if (blk == nil) return;
     if ([NSThread isMainThread]) {
@@ -82,6 +144,17 @@ extern "C" fn _ow_app_win_width(win: NSWindow?) -> f64;
 extern "C" fn _ow_app_win_height(win: NSWindow?) -> f64;
 extern "C" fn _ow_app_win_set_resizable(win: NSWindow?, resizable: bool) -> void;
 extern "C" fn _ow_app_win_close(win: NSWindow?) -> void;
+extern "C" fn _ow_app_win_set_min_size(win: NSWindow?, w: f64, h: f64) -> void;
+extern "C" fn _ow_app_win_set_dark(win: NSWindow?) -> void;
+extern "C" fn _ow_app_win_set_content_obj(win: NSWindow?, viewObj: NSObject?) -> void;
+extern "C" fn _ow_app_win_set_released_on_close(win: NSWindow?, flag: bool) -> void;
+extern "C" fn _ow_app_win_enable_fullscreen(win: NSWindow?) -> void;
+extern "C" fn _ow_app_win_toggle_fullscreen(win: NSWindow?) -> void;
+extern "C" fn _ow_app_win_hide(win: NSWindow?) -> void;
+extern "C" fn _ow_app_win_is_visible(win: NSWindow?) -> bool;
+extern "C" fn _ow_app_win_is_key(win: NSWindow?) -> bool;
+extern "C" fn _ow_app_now_sec() -> f64;
+extern "C" fn _ow_app_timer_add_common_modes(timerObj: NSObject?) -> void;
 extern "C" fn _ow_app_on_main(task: () -> void) -> void;
 extern "C" fn _ow_app_after(ms: i64, task: () -> void) -> void;
 extern "C" fn _ow_app_timer_start(ms: i64, target: NSObject) -> NSObject?;
@@ -131,6 +204,42 @@ class AppWindow* : NSObject {
 
     fn close*() -> void {
         _ow_app_win_close(self.raw);
+    }
+
+    fn setMinSize*(w: f64, h: f64) -> void {
+        _ow_app_win_set_min_size(self.raw, w, h);
+    }
+
+    fn setDarkAppearance*() -> void {
+        _ow_app_win_set_dark(self.raw);
+    }
+
+    fn setContentObject*(viewObj: NSObject?) -> void {
+        _ow_app_win_set_content_obj(self.raw, viewObj);
+    }
+
+    fn setReleasedWhenClosed*(flag: bool) -> void {
+        _ow_app_win_set_released_on_close(self.raw, flag);
+    }
+
+    fn enableFullScreen*() -> void {
+        _ow_app_win_enable_fullscreen(self.raw);
+    }
+
+    fn toggleFullScreen*() -> void {
+        _ow_app_win_toggle_fullscreen(self.raw);
+    }
+
+    fn hide*() -> void {
+        _ow_app_win_hide(self.raw);
+    }
+
+    fn isVisible*() -> bool {
+        return _ow_app_win_is_visible(self.raw);
+    }
+
+    fn isKeyWindow*() -> bool {
+        return _ow_app_win_is_key(self.raw);
     }
 }
 
@@ -209,7 +318,12 @@ fn every*(ms: i64, task: () -> void) -> Timer {
     t._cb = task;
     t._stopped = false;
     t._raw = _ow_app_timer_start(ms, t);
+    _ow_app_timer_add_common_modes(t._raw);
     return t;
+}
+
+fn now_sec*() -> f64 {
+    return _ow_app_now_sec();
 }
 
 fn run_with_options*(win: AppWindow, quitOnLastClosed: bool) -> void {

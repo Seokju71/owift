@@ -1,0 +1,854 @@
+// owift_synth.engine — Real-time @noarc dual-synth host bridge + Sample-Accurate Sequencer
+// Audio thread runs 32-frame (~0.72ms) sub-chunks locked to the 44.1kHz hardware clock.
+// Voices 0..47 per engine: @noarc audio-thread sequencer (zero lock, zero jitter).
+// Voices 48..63 per engine: live MIDI keyboard & UI audition (zero thread contention).
+import owift_audio.out as audio
+import owift_synth.dsp as dsp
+import owift_synth.mixer as mx
+import owift_synth.presets as pr
+import owift_synth.fm as fm
+import owift_synth.bank as bnk
+
+@objc {
+#import <Foundation/Foundation.h>
+NSString *_ow_synth_cstr_to_ns(const char *s) {
+    return s ? [NSString stringWithUTF8String:s] : @"";
+}
+}
+
+extern "C" fn _ow_synth_cstr_to_ns(s: @cStr) -> String;
+extern "C" fn calloc(count: usize, size: usize) -> @cPtr;
+extern "C" fn free(ptr: @cPtr) -> void;
+extern "C" fn tanhf(x: f32) -> f32;
+extern "C" fn fabsf(x: f32) -> f32;
+extern "C" fn floorf(x: f32) -> f32;
+
+let ENGINE_SAMPLE_RATE: f32 = 44100.0 as f32;
+let ENGINE_CHANNELS: i32 = 2;
+let ENGINE_CHUNK: i32 = 32; // 32 frames @ 44.1kHz = 0.725ms sample-accurate sub-chunk
+let ENGINE_MAX_VOICES: i32 = 64;
+let SEQ_VOICE_COUNT*: i32 = 48; // 0..47 sequencer, 48..63 live MIDI/audition
+let SEQ_MAX_EVENTS: i32 = 2048;
+
+@noarc fn master_hard_limit(x: f32) -> f32 {
+    // Transparent linear up to 0.85 (-1.4 dBFS), tight hard-knee ceiling at 0.985 (-0.13 dBFS)
+    let knee: f32 = 0.85 as f32;
+    let ceilSpan: f32 = 0.135 as f32;
+    let ax = fabsf(x);
+    if ax <= knee {
+        return x;
+    }
+    let shaped = knee + ceilSpan * tanhf((ax - knee) / ceilSpan);
+    if x < (0.0 as f32) {
+        return -shaped;
+    }
+    return shaped;
+}
+
+object SeqEvent {
+    var startBeat: f64;
+    var endBeat: f64;
+    var pitch: i32;
+    var trackIdx: i32;
+    var isFm: i32;
+    var vel01: f32;
+    var pan: f32;
+    var active: bool;
+    var voiceSlot: i32;
+    var chipInst: dsp.Instrument;
+    var fmPreset: dsp.FmPreset;
+}
+
+object EngineState {
+    var mixer: @cPtr<mx.SynthMixer>;
+    var fmSynth: @cPtr<fm.FmSynth>;
+    var chipBuf: @cPtr<f32>;
+    var fmBuf: @cPtr<f32>;
+    var masterGain: f32;
+    var sampleRate: f32;
+    var bitDepth: i32; // 16, 24, or 32 (float)
+    var bufferFrames: i32;
+    var deviceId: i32;
+    var peakL: f32;
+    var peakR: f32;
+    var running: bool;
+
+    // Sample-accurate @noarc sequencer state (double-buffered, lock-free)
+    var seqBufA: @cPtr<SeqEvent>;
+    var seqBufB: @cPtr<SeqEvent>;
+    var seqCountA: i32;
+    var seqCountB: i32;
+    var seqActiveBuf: i32; // 0 = A, 1 = B
+    var seqBufVersion: i32;
+    var seqSeenVersion: i32;
+    var seqPlaying: bool;
+    var seqWasPlaying: bool;
+    var seqLooping: bool;
+    var seqBpm: f32;
+    var seqPlayhead: f64;
+    var seqPrevBeat: f64;
+    var seqLoopStart: f64;
+    var seqLoopEnd: f64;
+    var seqSeekPending: bool;
+    var seqSeekTarget: f64;
+    var seqTick: i64;
+
+    // Real-time per-track mixer state (updated without rebuilding note buffer!)
+    var trackAudible: @cArray<bool, 16>;
+    var trackVol: @cArray<f32, 16>;
+
+    // Dedicated @noarc voice pool for sequencer (slots 0..47 per engine)
+    var chipUsed: @cArray<bool, 48>;
+    var chipOwner: @cArray<i32, 48>;
+    var chipEventIdx: @cArray<i32, 48>;
+    var chipAge: @cArray<i64, 48>;
+    var fmUsed: @cArray<bool, 48>;
+    var fmOwner: @cArray<i32, 48>;
+    var fmEventIdx: @cArray<i32, 48>;
+    var fmAge: @cArray<i64, 48>;
+}
+
+var g_engine_state: @cPtr<EngineState> = nil;
+var g_engine_out: audio.AudioOut? = nil;
+var g_engine_bank: bnk.InstrumentBank? = nil;
+var g_last_chip_valid: bool = false;
+var g_last_chip_name: String = "";
+var g_last_chip_inst: dsp.Instrument = dsp.Instrument();
+var g_last_fm_valid: bool = false;
+var g_last_fm_name: String = "";
+var g_last_fm_preset: dsp.FmPreset = dsp.FmPreset();
+var g_seq_write_buf: i32 = 1;
+var g_seq_write_count: i32 = 0;
+
+@noarc fn seq_alloc_voice(var st: @cPtr<EngineState>, isFm: i32, owner: i32, eventIdx: i32) -> i32 {
+    (*st).seqTick = (*st).seqTick + 1;
+    let tick = (*st).seqTick;
+    var slot: i32 = -1;
+    var oldestSlot: i32 = 0;
+    var oldestAge: i64 = tick + 1;
+    var i: i32 = 0;
+    while i < SEQ_VOICE_COUNT {
+        var used = false;
+        var age: i64 = 0;
+        if isFm != 0 {
+            used = (*st).fmUsed[i];
+            age = (*st).fmAge[i];
+        } else {
+            used = (*st).chipUsed[i];
+            age = (*st).chipAge[i];
+        }
+        if !used && slot < 0 {
+            slot = i;
+        }
+        if age < oldestAge {
+            oldestAge = age;
+            oldestSlot = i;
+        }
+        i = i + 1;
+    }
+    if slot < 0 { slot = oldestSlot; }
+    if isFm != 0 {
+        (*st).fmUsed[slot] = true;
+        (*st).fmOwner[slot] = owner;
+        (*st).fmEventIdx[slot] = eventIdx;
+        (*st).fmAge[slot] = tick;
+    } else {
+        (*st).chipUsed[slot] = true;
+        (*st).chipOwner[slot] = owner;
+        (*st).chipEventIdx[slot] = eventIdx;
+        (*st).chipAge[slot] = tick;
+    }
+    return slot;
+}
+
+@noarc fn seq_clear_buf_active(var buf: @cPtr<SeqEvent>, count: i32) -> void {
+    if buf == nil || count <= 0 { return; }
+    var k: i32 = 0;
+    while k < count {
+        buf[k].active = false;
+        buf[k].voiceSlot = -1;
+        k = k + 1;
+    }
+}
+
+@noarc fn seq_all_voices_off(var st: @cPtr<EngineState>) -> void {
+    let m = (*st).mixer;
+    let f = (*st).fmSynth;
+    var i: i32 = 0;
+    while i < SEQ_VOICE_COUNT {
+        if (*st).chipUsed[i] {
+            (*st).chipUsed[i] = false;
+            (*st).chipEventIdx[i] = -1;
+            if m != nil { mx.mixer_note_off(m, i); }
+        }
+        if (*st).fmUsed[i] {
+            (*st).fmUsed[i] = false;
+            (*st).fmEventIdx[i] = -1;
+            if f != nil { fm.fm_note_off(f, i); }
+        }
+        i = i + 1;
+    }
+}
+
+@noarc fn seq_step_chunk(var st: @cPtr<EngineState>, frames: i32) -> void {
+    var buf = (*st).seqBufA;
+    var count = (*st).seqCountA;
+    if (*st).seqActiveBuf != 0 {
+        buf = (*st).seqBufB;
+        count = (*st).seqCountB;
+    }
+
+    if !(*st).seqPlaying {
+        if (*st).seqWasPlaying {
+            (*st).seqWasPlaying = false;
+            seq_all_voices_off(st);
+            seq_clear_buf_active(buf, count);
+        }
+        if (*st).seqSeekPending {
+            let target = (*st).seqSeekTarget;
+            (*st).seqSeekPending = false;
+            (*st).seqPlayhead = target;
+            (*st).seqPrevBeat = target - 0.0001;
+            seq_clear_buf_active(buf, count);
+        }
+        return;
+    }
+
+    let justStarted = !(*st).seqWasPlaying;
+    (*st).seqWasPlaying = true;
+
+    var sr = (*st).sampleRate;
+    if sr <= (0.0 as f32) { sr = ENGINE_SAMPLE_RATE; }
+    let dtSec = (frames as f64) / (sr as f64);
+    let dtBeats = dtSec * (((*st).seqBpm as f64) / 60.0);
+
+    // Apply any pending seek atomically on the audio thread (zero UI/audio race)
+    if (*st).seqSeekPending {
+        let target = (*st).seqSeekTarget;
+        (*st).seqSeekPending = false;
+        seq_all_voices_off(st);
+        seq_clear_buf_active(buf, count);
+        (*st).seqPlayhead = target;
+        (*st).seqPrevBeat = target - 0.0001;
+    } else if justStarted {
+        seq_clear_buf_active(buf, count);
+        (*st).seqPrevBeat = (*st).seqPlayhead - 0.0001;
+    }
+
+    var prev = (*st).seqPrevBeat;
+    var cur = (*st).seqPlayhead + dtBeats;
+
+    // If UI swapped the note buffer (note/clip edit), cleanly release orphaned voices from old buffer
+    if (*st).seqBufVersion != (*st).seqSeenVersion {
+        (*st).seqSeenVersion = (*st).seqBufVersion;
+        seq_all_voices_off(st);
+        seq_clear_buf_active(buf, count);
+    }
+
+    let m = (*st).mixer;
+    let f = (*st).fmSynth;
+
+    // Immediately release any active sequencer voices whose track became muted / non-soloed
+    var vi: i32 = 0;
+    while vi < SEQ_VOICE_COUNT {
+        if (*st).chipUsed[vi] {
+            let own = (*st).chipOwner[vi];
+            if own >= 0 && own < 16 && !(*st).trackAudible[own] {
+                (*st).chipUsed[vi] = false;
+                (*st).chipEventIdx[vi] = -1;
+                if m != nil { mx.mixer_note_off(m, vi); }
+            }
+        }
+        if (*st).fmUsed[vi] {
+            let own = (*st).fmOwner[vi];
+            if own >= 0 && own < 16 && !(*st).trackAudible[own] {
+                (*st).fmUsed[vi] = false;
+                (*st).fmEventIdx[vi] = -1;
+                if f != nil { fm.fm_note_off(f, vi); }
+            }
+        }
+        vi = vi + 1;
+    }
+
+    let loopLen = (*st).seqLoopEnd - (*st).seqLoopStart;
+    if (*st).seqLooping && loopLen > 0.0 && cur >= (*st).seqLoopEnd {
+        seq_all_voices_off(st);
+        seq_clear_buf_active(buf, count);
+        var wrapped = cur - (*st).seqLoopEnd;
+        while wrapped >= loopLen {
+            wrapped = wrapped - loopLen;
+        }
+        cur = (*st).seqLoopStart + wrapped;
+        prev = (*st).seqLoopStart - 0.000001;
+    }
+
+    if buf != nil && count > 0 {
+        var i: i32 = 0;
+        while i < count {
+            let ns = buf[i].startBeat;
+            let ne = buf[i].endBeat;
+            let trIdx = buf[i].trackIdx;
+            var audible = true;
+            var trVol: f32 = 1.0 as f32;
+            if trIdx >= 0 && trIdx < 16 {
+                audible = (*st).trackAudible[trIdx];
+                trVol = (*st).trackVol[trIdx];
+            }
+            if audible && !buf[i].active && ns > prev && ns <= cur {
+                let slot = seq_alloc_voice(st, buf[i].isFm, trIdx, i);
+                buf[i].active = true;
+                buf[i].voiceSlot = slot;
+                let freq = dsp.midi_to_hz(buf[i].pitch as f32);
+                let vel = buf[i].vel01 * trVol;
+                if buf[i].isFm != 0 {
+                    if f != nil {
+                        fm.fm_set_channel_pan(f, slot, buf[i].pan);
+                        fm.fm_note_on_ptr(f, slot, freq, vel, &buf[i].fmPreset);
+                    }
+                } else {
+                    if m != nil {
+                        mx.mixer_set_channel_pan(m, slot, buf[i].pan);
+                        mx.mixer_note_on_inst(m, slot, freq, vel, buf[i].chipInst);
+                    }
+                }
+            } else if buf[i].active && (cur >= ne || !audible) {
+                let slot = buf[i].voiceSlot;
+                buf[i].active = false;
+                buf[i].voiceSlot = -1;
+                if slot >= 0 && slot < SEQ_VOICE_COUNT {
+                    if buf[i].isFm != 0 {
+                        if (*st).fmEventIdx[slot] == i {
+                            (*st).fmUsed[slot] = false;
+                            (*st).fmEventIdx[slot] = -1;
+                            if f != nil { fm.fm_note_off(f, slot); }
+                        }
+                    } else {
+                        if (*st).chipEventIdx[slot] == i {
+                            (*st).chipUsed[slot] = false;
+                            (*st).chipEventIdx[slot] = -1;
+                            if m != nil { mx.mixer_note_off(m, slot); }
+                        }
+                    }
+                }
+            }
+            i = i + 1;
+        }
+    }
+
+    (*st).seqPlayhead = cur;
+    (*st).seqPrevBeat = cur;
+}
+
+@noarc fn engine_render_cb(userData: @cPtr, outBuf: @cPtr, frames: i32, channels: i32) -> void {
+    if userData == nil || outBuf == nil || frames <= 0 || channels <= 0 {
+        return;
+    }
+    var st = userData as @cPtr<EngineState>;
+    var out = outBuf as @cPtr<f32>;
+    var chipPtr = (*st).chipBuf;
+    var fmPtr = (*st).fmBuf;
+    var m = (*st).mixer;
+    var f = (*st).fmSynth;
+    let gain = (*st).masterGain;
+    let bits = (*st).bitDepth;
+
+    var maxPeakL: f32 = 0.0 as f32;
+    var maxPeakR: f32 = 0.0 as f32;
+
+    var offset: i32 = 0;
+    while offset < frames {
+        var chunk = frames - offset;
+        if chunk > ENGINE_CHUNK { chunk = ENGINE_CHUNK; }
+        seq_step_chunk(st, chunk);
+        let total = chunk * channels;
+        if m != nil && chipPtr != nil { mx.mixer_render(m, chipPtr, chunk, channels); }
+        if f != nil && fmPtr != nil { fm.fm_render(f, fmPtr, chunk, channels); }
+        let base = offset * channels;
+        var i: i32 = 0;
+        while i < total {
+            var s: f32 = 0.0 as f32;
+            if chipPtr != nil { s = s + chipPtr[i]; }
+            if fmPtr != nil { s = s + fmPtr[i]; }
+            var lim = master_hard_limit(s * gain);
+            if !(lim == lim) { lim = 0.0 as f32; }
+            if bits == 16 {
+                lim = floorf(lim * (32767.0 as f32) + (0.5 as f32)) / (32767.0 as f32);
+            } else if bits == 24 {
+                lim = floorf(lim * (8388607.0 as f32) + (0.5 as f32)) / (8388607.0 as f32);
+            }
+            out[base + i] = lim;
+            let a = fabsf(lim);
+            if (i % channels) == 0 {
+                if a > maxPeakL { maxPeakL = a; }
+            } else {
+                if a > maxPeakR { maxPeakR = a; }
+            }
+            i = i + 1;
+        }
+        offset = offset + chunk;
+    }
+
+    let prevL = (*st).peakL * (0.82 as f32);
+    let prevR = (*st).peakR * (0.82 as f32);
+    if maxPeakL > prevL { (*st).peakL = maxPeakL; } else { (*st).peakL = prevL; }
+    if maxPeakR > prevR { (*st).peakR = maxPeakR; } else { (*st).peakR = prevR; }
+}
+
+fn find_chip_preset(name: String) -> dsp.Instrument {
+    if let ib = g_engine_bank {
+        let def = ib.find(name);
+        if def != nil && def.engine == "chip" {
+            return def.toChip();
+        }
+    }
+    if name == "kick" { return pr.kick(); }
+    if name == "snare" { return pr.snare(); }
+    if name == "hihat" { return pr.hihat(); }
+    if name == "bass" { return pr.bass(); }
+    if name == "pad" { return pr.pad(); }
+    if name == "flute" { return pr.flute(); }
+    return pr.lead();
+}
+
+fn find_fm_preset(name: String) -> dsp.FmPreset {
+    if let ib = g_engine_bank {
+        let def = ib.find(name);
+        if def != nil && def.engine == "fm" {
+            return def.toFm();
+        }
+    }
+    if name == "fm_bass" { return fm.fm_preset_bass(); }
+    if name == "fm_brass" { return fm.fm_preset_brass(); }
+    if name == "fm_bell" { return fm.fm_preset_bell(); }
+    if name == "fm_organ" { return fm.fm_preset_organ(); }
+    return fm.fm_preset_epiano();
+}
+
+fn init*() -> bool {
+    if g_engine_state != nil && (*g_engine_state).running { return true; }
+    let st = calloc(1, 4096) as @cPtr<EngineState>;
+    if st == nil { return false; }
+
+    let m = calloc(1, 262144) as @cPtr<mx.SynthMixer>;
+    let f = calloc(1, 65536) as @cPtr<fm.FmSynth>;
+    let cb = calloc((ENGINE_CHUNK * ENGINE_CHANNELS) as usize, 4) as @cPtr<f32>;
+    let fb = calloc((ENGINE_CHUNK * ENGINE_CHANNELS) as usize, 4) as @cPtr<f32>;
+    let sbA = calloc(SEQ_MAX_EVENTS as usize, 256) as @cPtr<SeqEvent>;
+    let sbB = calloc(SEQ_MAX_EVENTS as usize, 256) as @cPtr<SeqEvent>;
+    if m == nil || f == nil || cb == nil || fb == nil || sbA == nil || sbB == nil {
+        if m != nil { free(m as @cPtr); }
+        if f != nil { free(f as @cPtr); }
+        if cb != nil { free(cb as @cPtr); }
+        if fb != nil { free(fb as @cPtr); }
+        if sbA != nil { free(sbA as @cPtr); }
+        if sbB != nil { free(sbB as @cPtr); }
+        free(st as @cPtr);
+        return false;
+    }
+
+    mx.mixer_init(m, ENGINE_SAMPLE_RATE);
+    mx.mixer_set_echo(m, 180.0 as f32, 0.28 as f32, 0.16 as f32, 0.35 as f32);
+    fm.fm_init(f, ENGINE_SAMPLE_RATE);
+
+    (*st).mixer = m;
+    (*st).fmSynth = f;
+    (*st).chipBuf = cb;
+    (*st).fmBuf = fb;
+    (*st).seqBufA = sbA;
+    (*st).seqBufB = sbB;
+    (*st).seqCountA = 0;
+    (*st).seqCountB = 0;
+    (*st).seqActiveBuf = 0;
+    (*st).seqBufVersion = 0;
+    (*st).seqSeenVersion = 0;
+    (*st).seqPlaying = false;
+    (*st).seqWasPlaying = false;
+    (*st).seqLooping = true;
+    (*st).seqBpm = 120.0 as f32;
+    (*st).seqPlayhead = 0.0;
+    (*st).seqPrevBeat = -0.001;
+    (*st).seqLoopStart = 0.0;
+    (*st).seqLoopEnd = 16.0;
+    (*st).seqSeekPending = false;
+    (*st).seqSeekTarget = 0.0;
+    (*st).seqTick = 0;
+    var ti: i32 = 0;
+    while ti < 16 {
+        (*st).trackAudible[ti] = true;
+        (*st).trackVol[ti] = 0.50 as f32;
+        ti = ti + 1;
+    }
+    var vi: i32 = 0;
+    while vi < SEQ_VOICE_COUNT {
+        (*st).chipUsed[vi] = false;
+        (*st).chipOwner[vi] = -1;
+        (*st).chipEventIdx[vi] = -1;
+        (*st).chipAge[vi] = 0;
+        (*st).fmUsed[vi] = false;
+        (*st).fmOwner[vi] = -1;
+        (*st).fmEventIdx[vi] = -1;
+        (*st).fmAge[vi] = 0;
+        vi = vi + 1;
+    }
+
+    (*st).masterGain = 1.0 as f32;
+    (*st).sampleRate = ENGINE_SAMPLE_RATE;
+    (*st).bitDepth = 32;
+    (*st).bufferFrames = 256;
+    (*st).deviceId = 0;
+    (*st).peakL = 0.0 as f32;
+    (*st).peakR = 0.0 as f32;
+    (*st).running = false;
+    g_engine_state = st;
+    g_engine_bank = bnk.default_bank();
+
+    let (devOpt, err) = audio.open_output(ENGINE_SAMPLE_RATE as f64, ENGINE_CHANNELS, engine_render_cb, st as @cPtr);
+    if err != nil { return false; }
+    guard let dev = devOpt else { return false; }
+    let (ok, _) = dev.start();
+    if !ok { return false; }
+    g_engine_out = dev;
+    (*st).running = true;
+    return true;
+}
+
+fn reconfigure*(deviceId: i32, sampleRate: f32, bufferFrames: i32, bitDepth: i32) -> bool {
+    if g_engine_state == nil {
+        if !init() { return false; }
+    }
+    if g_engine_state == nil { return false; }
+    let st = g_engine_state;
+    let wasPlaying = (*st).seqPlaying;
+    (*st).seqPlaying = false;
+    if let dev = g_engine_out {
+        let _ = dev.stop();
+        dev.close();
+        g_engine_out = nil;
+    }
+    var sr = sampleRate;
+    if sr < (22050.0 as f32) { sr = 44100.0 as f32; }
+    if sr > (192000.0 as f32) { sr = 192000.0 as f32; }
+    var bf = bufferFrames;
+    if bf < 64 { bf = 256; }
+    var bd = bitDepth;
+    if bd != 16 && bd != 24 && bd != 32 { bd = 32; }
+
+    let m = (*st).mixer;
+    let f = (*st).fmSynth;
+    if m != nil {
+        mx.mixer_init(m, sr);
+        mx.mixer_set_echo(m, 180.0 as f32, 0.28 as f32, 0.16 as f32, 0.35 as f32);
+    }
+    if f != nil {
+        fm.fm_init(f, sr);
+    }
+    var vi: i32 = 0;
+    while vi < SEQ_VOICE_COUNT {
+        (*st).chipUsed[vi] = false;
+        (*st).chipEventIdx[vi] = -1;
+        (*st).fmUsed[vi] = false;
+        (*st).fmEventIdx[vi] = -1;
+        vi = vi + 1;
+    }
+    seq_clear_buf_active((*st).seqBufA, (*st).seqCountA);
+    seq_clear_buf_active((*st).seqBufB, (*st).seqCountB);
+    (*st).seqWasPlaying = false;
+    (*st).sampleRate = sr;
+    (*st).bufferFrames = bf;
+    (*st).bitDepth = bd;
+    (*st).deviceId = deviceId;
+    (*st).peakL = 0.0 as f32;
+    (*st).peakR = 0.0 as f32;
+
+    let (devOpt, err) = audio.open_output_configured(deviceId, sr as f64, ENGINE_CHANNELS, bf, engine_render_cb, st as @cPtr);
+    if err != nil {
+        (*st).running = false;
+        return false;
+    }
+    guard let newDev = devOpt else {
+        (*st).running = false;
+        return false;
+    }
+    let (ok, _) = newDev.start();
+    if !ok {
+        (*st).running = false;
+        return false;
+    }
+    g_engine_out = newDev;
+    (*st).running = true;
+    (*st).seqPrevBeat = (*st).seqPlayhead - 0.0001;
+    (*st).seqPlaying = wasPlaying;
+    return true;
+}
+
+fn shutdown*() -> void {
+    if let dev = g_engine_out {
+        let _ = dev.stop();
+        g_engine_out = nil;
+    }
+    if g_engine_state != nil {
+        if (*g_engine_state).mixer != nil { free((*g_engine_state).mixer as @cPtr); }
+        if (*g_engine_state).fmSynth != nil { free((*g_engine_state).fmSynth as @cPtr); }
+        if (*g_engine_state).chipBuf != nil { free((*g_engine_state).chipBuf as @cPtr); }
+        if (*g_engine_state).fmBuf != nil { free((*g_engine_state).fmBuf as @cPtr); }
+        if (*g_engine_state).seqBufA != nil { free((*g_engine_state).seqBufA as @cPtr); }
+        if (*g_engine_state).seqBufB != nil { free((*g_engine_state).seqBufB as @cPtr); }
+        free(g_engine_state as @cPtr);
+        g_engine_state = nil;
+    }
+}
+
+// --- Sample-Accurate Sequencer Control API (called from UI thread) ---
+
+fn seq_begin*() -> void {
+    if g_engine_state == nil { return; }
+    if (*g_engine_state).seqActiveBuf == 0 {
+        g_seq_write_buf = 1;
+    } else {
+        g_seq_write_buf = 0;
+    }
+    g_seq_write_count = 0;
+}
+
+fn seq_add_event*(startBeat: f64, endBeat: f64, pitch: i32, trackIdx: i32,
+                  isFm: bool, vel01: f32, pan: f32, instName: String) -> void {
+    if g_engine_state == nil || g_seq_write_count >= SEQ_MAX_EVENTS { return; }
+    var buf = (*g_engine_state).seqBufA;
+    if g_seq_write_buf != 0 { buf = (*g_engine_state).seqBufB; }
+    if buf == nil { return; }
+
+    let idx = g_seq_write_count;
+    buf[idx].startBeat = startBeat;
+    buf[idx].endBeat = endBeat;
+    buf[idx].pitch = pitch;
+    buf[idx].trackIdx = trackIdx;
+    if isFm {
+        buf[idx].isFm = 1;
+        buf[idx].fmPreset = find_fm_preset(instName);
+    } else {
+        buf[idx].isFm = 0;
+        buf[idx].chipInst = find_chip_preset(instName);
+    }
+    buf[idx].vel01 = vel01;
+    buf[idx].pan = pan;
+    buf[idx].active = false;
+    buf[idx].voiceSlot = -1;
+    g_seq_write_count = idx + 1;
+}
+
+fn seq_commit*() -> void {
+    if g_engine_state == nil { return; }
+    if g_seq_write_buf == 0 {
+        (*g_engine_state).seqCountA = g_seq_write_count;
+        (*g_engine_state).seqActiveBuf = 0;
+    } else {
+        (*g_engine_state).seqCountB = g_seq_write_count;
+        (*g_engine_state).seqActiveBuf = 1;
+    }
+    (*g_engine_state).seqBufVersion = (*g_engine_state).seqBufVersion + 1;
+}
+
+fn seq_set_track_mix*(trackIdx: i32, audible: bool, vol: f32) -> void {
+    if g_engine_state == nil || trackIdx < 0 || trackIdx >= 16 { return; }
+    (*g_engine_state).trackAudible[trackIdx] = audible;
+    var v = vol;
+    if v < (0.0 as f32) { v = 0.0 as f32; }
+    if v > (1.5 as f32) { v = 1.5 as f32; }
+    (*g_engine_state).trackVol[trackIdx] = v;
+}
+
+fn seq_set_transport*(playing: bool, looping: bool, bpm: f32, loopStart: f64, loopEnd: f64) -> void {
+    if g_engine_state == nil { return; }
+    (*g_engine_state).seqLooping = looping;
+    if bpm >= (20.0 as f32) && bpm <= (300.0 as f32) {
+        (*g_engine_state).seqBpm = bpm;
+    }
+    (*g_engine_state).seqLoopStart = loopStart;
+    (*g_engine_state).seqLoopEnd = loopEnd;
+    if playing && !(*g_engine_state).seqPlaying {
+        (*g_engine_state).seqPrevBeat = (*g_engine_state).seqPlayhead - 0.0001;
+    }
+    (*g_engine_state).seqPlaying = playing;
+}
+
+fn seq_seek*(beat: f64) -> void {
+    if g_engine_state == nil { return; }
+    var b = beat;
+    if b < 0.0 { b = 0.0; }
+    (*g_engine_state).seqSeekTarget = b;
+    (*g_engine_state).seqSeekPending = true;
+    if !(*g_engine_state).seqPlaying {
+        (*g_engine_state).seqPlayhead = b;
+        (*g_engine_state).seqPrevBeat = b - 0.0001;
+    }
+}
+
+fn seq_get_playhead*() -> f64 {
+    if g_engine_state == nil { return 0.0; }
+    if (*g_engine_state).seqSeekPending {
+        return (*g_engine_state).seqSeekTarget;
+    }
+    return (*g_engine_state).seqPlayhead;
+}
+
+fn seq_get_track_peaks*(isFm: bool, trackIdx: i32) -> (f32, f32) {
+    if g_engine_state == nil { return (0.0 as f32, 0.0 as f32); }
+    var sumL: f32 = 0.0 as f32;
+    var sumR: f32 = 0.0 as f32;
+    let m = (*g_engine_state).mixer;
+    let f = (*g_engine_state).fmSynth;
+    var i: i32 = 0;
+    while i < SEQ_VOICE_COUNT {
+        if isFm {
+            if (*g_engine_state).fmOwner[i] == trackIdx && f != nil {
+                sumL = sumL + (*f).voicePeakL[i];
+                sumR = sumR + (*f).voicePeakR[i];
+            }
+        } else {
+            if (*g_engine_state).chipOwner[i] == trackIdx && m != nil {
+                sumL = sumL + (*m).voicePeakL[i];
+                sumR = sumR + (*m).voicePeakR[i];
+            }
+        }
+        i = i + 1;
+    }
+    return (sumL, sumR);
+}
+
+// --- Direct Note API (used by live MIDI & UI audition on voices 48..63) ---
+
+@export("ow_synth_note_on")
+fn note_on_c(isFm: i32, ch: i32, midiNote: i32, vel01: f32, pan: f32, instName: @cStr) -> void {
+    if g_engine_state == nil || !(*g_engine_state).running { return; }
+    var c: i32 = ch;
+    if c < 0 { c = 0; }
+    if c >= ENGINE_MAX_VOICES { c = ENGINE_MAX_VOICES - 1; }
+    let freq = dsp.midi_to_hz(midiNote as f32);
+    let name = _ow_synth_cstr_to_ns(instName);
+    if isFm != 0 {
+        let f = (*g_engine_state).fmSynth;
+        if f != nil {
+            fm.fm_set_channel_pan(f, c, pan);
+            if !g_last_fm_valid || name != g_last_fm_name {
+                g_last_fm_preset = find_fm_preset(name);
+                g_last_fm_name = name;
+                g_last_fm_valid = true;
+            }
+            fm.fm_note_on_ptr(f, c, freq, vel01, &g_last_fm_preset);
+        }
+    } else {
+        let m = (*g_engine_state).mixer;
+        if m != nil {
+            mx.mixer_set_channel_pan(m, c, pan);
+            if !g_last_chip_valid || name != g_last_chip_name {
+                g_last_chip_inst = find_chip_preset(name);
+                g_last_chip_name = name;
+                g_last_chip_valid = true;
+            }
+            mx.mixer_note_on_inst(m, c, freq, vel01, g_last_chip_inst);
+        }
+    }
+}
+
+fn note_on*(isFm: bool, ch: i32, midiNote: i32, vel01: f32, pan: f32, instName: String) -> void {
+    var flag: i32 = 0;
+    if isFm { flag = 1; }
+    note_on_c(flag, ch, midiNote, vel01, pan, instName.UTF8String());
+}
+
+fn note_off*(isFm: i32, ch: i32) -> void {
+    if g_engine_state == nil || !(*g_engine_state).running { return; }
+    var c: i32 = ch;
+    if c < 0 { c = 0; }
+    if c >= ENGINE_MAX_VOICES { c = ENGINE_MAX_VOICES - 1; }
+    if isFm != 0 {
+        let f = (*g_engine_state).fmSynth;
+        if f != nil { fm.fm_note_off(f, c); }
+    } else {
+        let m = (*g_engine_state).mixer;
+        if m != nil { mx.mixer_note_off(m, c); }
+    }
+}
+
+fn all_notes_off*() -> void {
+    if g_engine_state == nil { return; }
+    let m = (*g_engine_state).mixer;
+    let f = (*g_engine_state).fmSynth;
+    var c: i32 = 0;
+    while c < ENGINE_MAX_VOICES {
+        if m != nil { mx.mixer_note_off(m, c); }
+        if f != nil { fm.fm_note_off(f, c); }
+        c = c + 1;
+    }
+}
+
+fn set_master*(gain: f32) -> void {
+    if g_engine_state == nil { return; }
+    var g: f32 = gain;
+    if g < 0.0 as f32 { g = 0.0 as f32; }
+    if g > 1.5 as f32 { g = 1.5 as f32; }
+    (*g_engine_state).masterGain = g;
+}
+
+fn set_echo*(wet: f32, cutoff: f32) -> void {
+    if g_engine_state == nil { return; }
+    let m = (*g_engine_state).mixer;
+    if m != nil { mx.mixer_set_echo(m, 180.0 as f32, 0.28 as f32, wet, cutoff); }
+}
+
+@export("ow_synth_get_peaks")
+fn get_peaks_c(var outL: @cPtr<f32>, var outR: @cPtr<f32>) -> void {
+    if g_engine_state == nil {
+        if outL != nil { outL[0] = 0.0 as f32; }
+        if outR != nil { outR[0] = 0.0 as f32; }
+        return;
+    }
+    if outL != nil { outL[0] = (*g_engine_state).peakL; }
+    if outR != nil { outR[0] = (*g_engine_state).peakR; }
+}
+
+fn get_peaks*() -> (f32, f32) {
+    if g_engine_state == nil {
+        return (0.0 as f32, 0.0 as f32);
+    }
+    return ((*g_engine_state).peakL, (*g_engine_state).peakR);
+}
+
+fn get_voice_peaks*(isFm: bool, ch: i32) -> (f32, f32) {
+    if g_engine_state == nil || ch < 0 || ch >= ENGINE_MAX_VOICES {
+        return (0.0 as f32, 0.0 as f32);
+    }
+    if isFm {
+        let f = (*g_engine_state).fmSynth;
+        if f != nil {
+            return ((*f).voicePeakL[ch], (*f).voicePeakR[ch]);
+        }
+    } else {
+        let m = (*g_engine_state).mixer;
+        if m != nil {
+            return ((*m).voicePeakL[ch], (*m).voicePeakR[ch]);
+        }
+    }
+    return (0.0 as f32, 0.0 as f32);
+}
+
+@export("ow_synth_load_bank")
+fn load_bank_c(path: @cStr) -> bool {
+    if path == nil { return false; }
+    let p = _ow_synth_cstr_to_ns(path);
+    let (ibOpt, err) = bnk.load_bank(p);
+    if err != nil { return false; }
+    if let ib = ibOpt {
+        g_engine_bank = ib;
+        g_last_chip_valid = false;
+        g_last_chip_name = "";
+        g_last_fm_valid = false;
+        g_last_fm_name = "";
+        return true;
+    }
+    return false;
+}
+
+fn load_bank*(path: String) -> bool {
+    return load_bank_c(path.UTF8String());
+}

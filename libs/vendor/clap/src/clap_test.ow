@@ -1,4 +1,21 @@
 import clap.clap as clap
+import clap.host as host
+import clap.plugin_builder as pb
+
+@noarc fn test_custom_dsp(userData: @cPtr, inL: @cPtr<f32>, inR: @cPtr<f32>, var outL: @cPtr<f32>, var outR: @cPtr<f32>, frames: i32, paramVals: @cPtr<f64>, paramCount: i32) -> i32 {
+    let _ = userData;
+    var drive: f32 = 1.0 as f32;
+    if paramVals != nil && paramCount > 0 {
+        drive = paramVals[0] as f32;
+    }
+    var i: i32 = 0;
+    while i < frames {
+        if inL != nil && outL != nil { outL[i] = inL[i] * drive; }
+        if inR != nil && outR != nil { outR[i] = inR[i] * drive; }
+        i = i + 1;
+    }
+    return host.PROCESS_CONTINUE;
+}
 
 fn test_clap_version_and_paths() -> void {
     assertEq(clap.version_major(), 1, "CLAP major == 1");
@@ -11,16 +28,140 @@ fn test_clap_version_and_paths() -> void {
     assertEq(paths[0], "/Library/Audio/Plug-Ins/CLAP");
 }
 
-fn test_clap_loopback_host_and_plugin() -> void {
+fn test_clap_loopback_host_and_extensions() -> void {
     let infos = clap.loopback_plugin_infos();
     assertEq(infos.count as i64, 1, "1 loopback plugin");
     let info = infos[0];
     assertEq(info.pluginId, "org.owift.clap.loopback-gain");
     assertEq(info.name, "Owift Loopback Gain");
-    assertEq(info.vendor, "Owift");
+    assert(info.is_audio_effect(), "loopback is audio-effect");
 
     let out = clap.loopback_process_gain(0.8f32, 0.5f32);
     assert(out > 0.399f32 && out < 0.401f32, "gain 0.8 * 0.5 == 0.4");
+
+    // Full ClapHost + ClapPlugin lifecycle & extensions test
+    let h = host.create_host("OwiftStudio", "Owift", "https://github.com/owift", "1.0.0");
+    h.set_track_info("Lead", 2, 80, 180, 110, false, false, false);
+    let (plOpt, err) = host.create_plugin_from_entry(clap.loopback_entry(), h, "org.owift.clap.loopback-gain");
+    assert(err == nil && plOpt != nil, "create loopback plugin");
+    guard let pl = plOpt else { return; }
+
+    assert(pl.init_plugin(), "init");
+    assert(pl.activate(44100.0, 32, 512), "activate");
+    assert(pl.start_processing(), "start_processing");
+
+    // Audio & Note ports
+    assertEq(pl.audio_port_count(true), 1, "1 audio in port");
+    assertEq(pl.audio_port_count(false), 1, "1 audio out port");
+    if let ap = pl.audio_port_info(0, false) {
+        assertEq(ap.channelCount as i32, 2, "stereo out");
+        assert(ap.is_main(), "main port");
+    }
+    assertEq(pl.note_port_count(true), 1, "1 note in port");
+    if let np = pl.note_port_info(0, true) {
+        assert(np.supports_clap() && np.supports_midi(), "supports CLAP + MIDI");
+    }
+
+    // Latency, Tail, VoiceInfo
+    assertEq(pl.latency_samples() as i32, 16, "latency 16");
+    assertEq(pl.tail_samples() as i32, 64, "tail 64");
+    if let vi = pl.voice_info() {
+        assertEq(vi.voiceCount as i32, 16, "16 voices");
+        assertEq(vi.voiceCapacity as i32, 64, "64 cap");
+        assert(vi.supportsOverlappingNotes, "overlapping notes");
+    }
+
+    // Params + Flush + State Round-Trip
+    assertEq(pl.param_count(), 2, "2 params");
+    let params = pl.list_params();
+    let p0 = params[0];
+    assertEq(p0.name, "Gain");
+    assert(p0.is_automatable() && p0.is_modulatable(), "automatable+modulatable");
+
+    let _ = pl.push_param_value(0, 100, 1.25);
+    pl.flush_params();
+    let (okVal, curGain) = pl.get_param_value(100);
+    assert(okVal && curGain > 1.24 && curGain < 1.26, "param updated via flush");
+
+    let savedOpt = pl.save_state_base64();
+    assert(savedOpt != nil, "state saved");
+    guard let saved = savedOpt else { return; }
+
+    let _ = pl.push_param_value(0, 100, 0.25);
+    pl.flush_params();
+    assert(pl.load_state_base64(saved), "state restored");
+    let (okVal2, restoredGain) = pl.get_param_value(100);
+    assert(okVal2 && restoredGain > 1.24 && restoredGain < 1.26, "restored gain == 1.25");
+
+    // Real-time stereo processing + Transport + Note event
+    pl.set_transport(true, false, true, 128.0, 4.0, 4.0, 1, 0.0, 16.0, 4, 4);
+    let _ = pl.push_note_on(0, 0, 0, 60, 1, 0.9);
+    var inL: @cArray<f32, 4>;
+    var inR: @cArray<f32, 4>;
+    var outL: @cArray<f32, 4>;
+    var outR: @cArray<f32, 4>;
+    inL[0] = 0.4f32; inR[0] = -0.4f32;
+    let st = pl.process_stereo(&inL as @cPtr<f32>, &inR as @cPtr<f32>, &outL as @cPtr<f32>, &outR as @cPtr<f32>, 4, 0);
+    assertEq(st, host.PROCESS_CONTINUE, "process continue");
+    assert(outL[0] > 0.499f32 && outL[0] < 0.501f32, "0.4 * 1.25 == 0.5");
+    assert(outR[0] < -0.499f32 && outR[0] > -0.501f32, "-0.4 * 1.25 == -0.5");
+
+    pl.stop_processing();
+    pl.deactivate();
+    pl.destroy();
+    h.close();
+}
+
+fn test_clap_plugin_builder_authoring() -> void {
+    let builder = pb.new_plugin_builder(
+        "org.owift.custom.drive",
+        "Owift Drive",
+        "Owift",
+        "https://github.com/owift",
+        "1.0.0",
+        "Custom Owift-authored CLAP plugin"
+    );
+    builder.add_feature("audio-effect");
+    builder.add_feature("stereo");
+    builder.set_ports(true, true, true, false);
+    builder.set_meta(0, 32, 8, 64);
+    let _ = builder.add_param(1, "Drive", "Main", 0.0, 4.0, 2.0, host.PARAM_IS_AUTOMATABLE);
+    builder.set_callbacks(test_custom_dsp, nil, nil, nil);
+
+    let entry = builder.build_entry();
+    assert(entry != nil, "built custom CLAP entry");
+
+    let h = host.create_host("OwiftStudio", "Owift", "https://github.com/owift", "1.0.0");
+    let (plOpt, err) = host.create_plugin_from_entry(entry, h, "org.owift.custom.drive");
+    assert(err == nil && plOpt != nil, "instantiate custom Owift CLAP plugin");
+    guard let pl = plOpt else { return; }
+
+    assert(pl.init_plugin(), "custom init");
+    assert(pl.activate(48000.0, 32, 512), "custom activate");
+    assert(pl.start_processing(), "custom start");
+
+    var inL: @cArray<f32, 4>;
+    var inR: @cArray<f32, 4>;
+    var outL: @cArray<f32, 4>;
+    var outR: @cArray<f32, 4>;
+    inL[0] = 0.25f32; inR[0] = 0.25f32;
+    let st = pl.process_stereo(&inL as @cPtr<f32>, &inR as @cPtr<f32>, &outL as @cPtr<f32>, &outR as @cPtr<f32>, 4, 0);
+    assertEq(st, host.PROCESS_CONTINUE, "custom process");
+    assert(outL[0] > 0.499f32 && outL[0] < 0.501f32, "0.25 * 2.0 == 0.5");
+
+    // Change param -> save -> reset -> load
+    let _ = pl.push_param_value(0, 1, 3.0);
+    pl.flush_params();
+    guard let snap = pl.save_state_base64() else { assert(false, "custom save failed"); return; }
+    let _ = pl.push_param_value(0, 1, 0.5);
+    pl.flush_params();
+    assert(pl.load_state_base64(snap), "custom load");
+    let (ok, val) = pl.get_param_value(1);
+    assert(ok && val > 2.99 && val < 3.01, "custom restored drive == 3.0");
+
+    pl.destroy();
+    h.close();
+    builder.close();
 }
 
 fn test_clap_invalid_bundle() -> void {

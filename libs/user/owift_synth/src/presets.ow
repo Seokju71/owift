@@ -54,33 +54,33 @@ import owift_synth.dsp as dsp
         wave: dsp.WAVE_TRIANGLE,
         duty: 0.5 as f32,
         attack: 0.002 as f32,
-        decay: 0.11 as f32,
+        decay: 0.14 as f32,
         sustain: 0.0 as f32,
         release: 0.05 as f32,
-        pitchSweep: -480.0 as f32
+        pitchSweep: -280.0 as f32
     );
 }
 
 @noarc fn snare*() -> dsp.Instrument {
     return dsp.Instrument(
         wave: dsp.WAVE_NOISE,
-        duty: 0.5 as f32,
+        duty: 0.25 as f32,
         attack: 0.002 as f32,
-        decay: 0.12 as f32,
+        decay: 0.16 as f32,
         sustain: 0.0 as f32,
-        release: 0.04 as f32,
-        pitchSweep: -900.0 as f32
+        release: 0.05 as f32,
+        pitchSweep: -180.0 as f32
     );
 }
 
 @noarc fn hihat*() -> dsp.Instrument {
     return dsp.Instrument(
         wave: dsp.WAVE_NOISE,
-        duty: 0.5 as f32,
+        duty: 0.80 as f32,
         attack: 0.001 as f32,
-        decay: 0.035 as f32,
+        decay: 0.055 as f32,
         sustain: 0.0 as f32,
-        release: 0.02 as f32,
+        release: 0.025 as f32,
         pitchSweep: 0.0 as f32
     );
 }

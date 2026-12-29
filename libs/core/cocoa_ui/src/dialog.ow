@@ -79,3 +79,17 @@ fn confirm*(title: String, message: String, okLabel: String, cancelLabel: String
     }
     return a.runModal() == NSAlertFirstButtonReturn;
 }
+
+fn prompt_text*(title: String, initial: String) -> String? {
+    let a = NSAlert();
+    a.setMessageText(title);
+    a.addButtonWithTitle("OK");
+    a.addButtonWithTitle("Cancel");
+    let tf = NSTextField(frame: NSMakeRect(0.0, 0.0, 240.0, 24.0));
+    tf.setStringValue(initial);
+    a.setAccessoryView(tf);
+    if a.runModal() == NSAlertFirstButtonReturn {
+        return tf.stringValue();
+    }
+    return nil;
+}

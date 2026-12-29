@@ -1,0 +1,197 @@
+// cocoa_ui.vector — Pure Owift CoreGraphics (Quartz 2D) vector drawing wrapper (macOS 10.9+)
+// Draws crisp Retina anti-aliased paths, arcs, Bezier curves, gradients, and DAW transport icons
+// directly into the active NSGraphicsContext (e.g. inside OwTextOverlay / draw_labels).
+
+@objc {
+#import <AppKit/AppKit.h>
+#import <CoreGraphics/CoreGraphics.h>
+#include <math.h>
+
+static inline CGContextRef _ow_vec_ctx(void) {
+    NSGraphicsContext *gc = [NSGraphicsContext currentContext];
+    return gc ? [gc CGContext] : NULL;
+}
+
+void _ow_vec_line(double x1, double y1, double x2, double y2, double lw, double r, double g, double b, double a) {
+    CGContextRef ctx = _ow_vec_ctx();
+    if (!ctx) return;
+    CGContextSaveGState(ctx);
+    CGContextSetRGBStrokeColor(ctx, r, g, b, a);
+    CGContextSetLineWidth(ctx, lw);
+    CGContextSetLineCap(ctx, kCGLineCapRound);
+    CGContextBeginPath(ctx);
+    CGContextMoveToPoint(ctx, x1, y1);
+    CGContextAddLineToPoint(ctx, x2, y2);
+    CGContextStrokePath(ctx);
+    CGContextRestoreGState(ctx);
+}
+
+void _ow_vec_arc(double cx, double cy, double radius, double startDeg, double endDeg, double lw, double r, double g, double b, double a) {
+    CGContextRef ctx = _ow_vec_ctx();
+    if (!ctx || radius <= 0.0) return;
+    double sRad = startDeg * (M_PI / 180.0);
+    double eRad = endDeg * (M_PI / 180.0);
+    int clockwise = (eRad < sRad) ? 1 : 0;
+    CGContextSaveGState(ctx);
+    CGContextSetRGBStrokeColor(ctx, r, g, b, a);
+    CGContextSetLineWidth(ctx, lw);
+    CGContextSetLineCap(ctx, kCGLineCapRound);
+    CGContextBeginPath(ctx);
+    CGContextAddArc(ctx, cx, cy, radius, sRad, eRad, clockwise);
+    CGContextStrokePath(ctx);
+    CGContextRestoreGState(ctx);
+}
+
+void _ow_vec_circle_fill(double cx, double cy, double radius, double r, double g, double b, double a) {
+    CGContextRef ctx = _ow_vec_ctx();
+    if (!ctx || radius <= 0.0) return;
+    CGContextSaveGState(ctx);
+    CGContextSetRGBFillColor(ctx, r, g, b, a);
+    CGContextFillEllipseInRect(ctx, CGRectMake(cx - radius, cy - radius, radius * 2.0, radius * 2.0));
+    CGContextRestoreGState(ctx);
+}
+
+void _ow_vec_circle_stroke(double cx, double cy, double radius, double lw, double r, double g, double b, double a) {
+    CGContextRef ctx = _ow_vec_ctx();
+    if (!ctx || radius <= 0.0) return;
+    CGContextSaveGState(ctx);
+    CGContextSetRGBStrokeColor(ctx, r, g, b, a);
+    CGContextSetLineWidth(ctx, lw);
+    CGContextStrokeEllipseInRect(ctx, CGRectMake(cx - radius, cy - radius, radius * 2.0, radius * 2.0));
+    CGContextRestoreGState(ctx);
+}
+
+void _ow_vec_triangle_fill(double x1, double y1, double x2, double y2, double x3, double y3, double r, double g, double b, double a) {
+    CGContextRef ctx = _ow_vec_ctx();
+    if (!ctx) return;
+    CGContextSaveGState(ctx);
+    CGContextSetRGBFillColor(ctx, r, g, b, a);
+    CGContextBeginPath(ctx);
+    CGContextMoveToPoint(ctx, x1, y1);
+    CGContextAddLineToPoint(ctx, x2, y2);
+    CGContextAddLineToPoint(ctx, x3, y3);
+    CGContextClosePath(ctx);
+    CGContextFillPath(ctx);
+    CGContextRestoreGState(ctx);
+}
+
+void _ow_vec_round_rect_fill(double x, double y, double w, double h, double rad, double r, double g, double b, double a) {
+    CGContextRef ctx = _ow_vec_ctx();
+    if (!ctx || w <= 0.0 || h <= 0.0) return;
+    CGContextSaveGState(ctx);
+    NSBezierPath *bp = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x, y, w, h) xRadius:rad yRadius:rad];
+    [[NSColor colorWithRed:r green:g blue:b alpha:a] setFill];
+    [bp fill];
+    CGContextRestoreGState(ctx);
+}
+
+void _ow_vec_round_rect_grad(double x, double y, double w, double h, double rad,
+                             double r1, double g1, double b1, double a1,
+                             double r2, double g2, double b2, double a2) {
+    CGContextRef ctx = _ow_vec_ctx();
+    if (!ctx || w <= 0.0 || h <= 0.0) return;
+    CGContextSaveGState(ctx);
+    NSBezierPath *bp = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x, y, w, h) xRadius:rad yRadius:rad];
+    [bp addClip];
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGFloat comps[8] = { r1, g1, b1, a1, r2, g2, b2, a2 };
+    CGFloat locs[2] = { 0.0, 1.0 };
+    CGGradientRef grad = CGGradientCreateWithColorComponents(cs, comps, locs, 2);
+    if (grad) {
+        CGContextDrawLinearGradient(ctx, grad, CGPointMake(x, y), CGPointMake(x, y + h), 0);
+        CGGradientRelease(grad);
+    }
+    CGColorSpaceRelease(cs);
+    CGContextRestoreGState(ctx);
+}
+
+void _ow_vec_bezier(double x1, double y1, double cx1, double cy1, double cx2, double cy2, double x2, double y2,
+                    double lw, double r, double g, double b, double a) {
+    CGContextRef ctx = _ow_vec_ctx();
+    if (!ctx) return;
+    CGContextSaveGState(ctx);
+    CGContextSetRGBStrokeColor(ctx, r, g, b, a);
+    CGContextSetLineWidth(ctx, lw);
+    CGContextSetLineCap(ctx, kCGLineCapRound);
+    CGContextBeginPath(ctx);
+    CGContextMoveToPoint(ctx, x1, y1);
+    CGContextAddCurveToPoint(ctx, cx1, cy1, cx2, cy2, x2, y2);
+    CGContextStrokePath(ctx);
+    CGContextRestoreGState(ctx);
+}
+}
+
+extern "C" fn _ow_vec_line(x1: f64, y1: f64, x2: f64, y2: f64, lw: f64, r: f64, g: f64, b: f64, a: f64) -> void;
+extern "C" fn _ow_vec_arc(cx: f64, cy: f64, radius: f64, startDeg: f64, endDeg: f64, lw: f64, r: f64, g: f64, b: f64, a: f64) -> void;
+extern "C" fn _ow_vec_circle_fill(cx: f64, cy: f64, radius: f64, r: f64, g: f64, b: f64, a: f64) -> void;
+extern "C" fn _ow_vec_circle_stroke(cx: f64, cy: f64, radius: f64, lw: f64, r: f64, g: f64, b: f64, a: f64) -> void;
+extern "C" fn _ow_vec_triangle_fill(x1: f64, y1: f64, x2: f64, y2: f64, x3: f64, y3: f64, r: f64, g: f64, b: f64, a: f64) -> void;
+extern "C" fn _ow_vec_round_rect_fill(x: f64, y: f64, w: f64, h: f64, rad: f64, r: f64, g: f64, b: f64, a: f64) -> void;
+extern "C" fn _ow_vec_round_rect_grad(x: f64, y: f64, w: f64, h: f64, rad: f64,
+                                      r1: f64, g1: f64, b1: f64, a1: f64,
+                                      r2: f64, g2: f64, b2: f64, a2: f64) -> void;
+extern "C" fn _ow_vec_bezier(x1: f64, y1: f64, cx1: f64, cy1: f64, cx2: f64, cy2: f64, x2: f64, y2: f64,
+                             lw: f64, r: f64, g: f64, b: f64, a: f64) -> void;
+
+fn line*(x1: f64, y1: f64, x2: f64, y2: f64, lw: f64, r: f64, g: f64, b: f64, a: f64) -> void {
+    _ow_vec_line(x1, y1, x2, y2, lw, r, g, b, a);
+}
+
+fn arc*(cx: f64, cy: f64, radius: f64, startDeg: f64, endDeg: f64, lw: f64, r: f64, g: f64, b: f64, a: f64) -> void {
+    _ow_vec_arc(cx, cy, radius, startDeg, endDeg, lw, r, g, b, a);
+}
+
+fn circle_fill*(cx: f64, cy: f64, radius: f64, r: f64, g: f64, b: f64, a: f64) -> void {
+    _ow_vec_circle_fill(cx, cy, radius, r, g, b, a);
+}
+
+fn circle_stroke*(cx: f64, cy: f64, radius: f64, lw: f64, r: f64, g: f64, b: f64, a: f64) -> void {
+    _ow_vec_circle_stroke(cx, cy, radius, lw, r, g, b, a);
+}
+
+fn triangle_fill*(x1: f64, y1: f64, x2: f64, y2: f64, x3: f64, y3: f64, r: f64, g: f64, b: f64, a: f64) -> void {
+    _ow_vec_triangle_fill(x1, y1, x2, y2, x3, y3, r, g, b, a);
+}
+
+fn round_rect_fill*(x: f64, y: f64, w: f64, h: f64, rad: f64, r: f64, g: f64, b: f64, a: f64) -> void {
+    _ow_vec_round_rect_fill(x, y, w, h, rad, r, g, b, a);
+}
+
+fn round_rect_gradient*(x: f64, y: f64, w: f64, h: f64, rad: f64,
+                        r1: f64, g1: f64, b1: f64, a1: f64,
+                        r2: f64, g2: f64, b2: f64, a2: f64) -> void {
+    _ow_vec_round_rect_grad(x, y, w, h, rad, r1, g1, b1, a1, r2, g2, b2, a2);
+}
+
+fn bezier_curve*(x1: f64, y1: f64, cx1: f64, cy1: f64, cx2: f64, cy2: f64, x2: f64, y2: f64,
+                 lw: f64, r: f64, g: f64, b: f64, a: f64) -> void {
+    _ow_vec_bezier(x1, y1, cx1, cy1, cx2, cy2, x2, y2, lw, r, g, b, a);
+}
+
+// --- Built-in crisp vector DAW Transport Icons ---
+
+fn icon_play*(cx: f64, cy: f64, sz: f64, r: f64, g: f64, b: f64, a: f64) -> void {
+    let h = sz * 0.5;
+    triangle_fill(cx - h * 0.72, cy - h, cx + h * 0.95, cy, cx - h * 0.72, cy + h, r, g, b, a);
+}
+
+fn icon_stop*(cx: f64, cy: f64, sz: f64, r: f64, g: f64, b: f64, a: f64) -> void {
+    let h = sz * 0.46;
+    round_rect_fill(cx - h, cy - h, h * 2.0, h * 2.0, 1.5, r, g, b, a);
+}
+
+fn icon_record*(cx: f64, cy: f64, sz: f64, r: f64, g: f64, b: f64, a: f64) -> void {
+    circle_fill(cx, cy, sz * 0.45, r, g, b, a);
+}
+
+fn icon_loop*(cx: f64, cy: f64, sz: f64, r: f64, g: f64, b: f64, a: f64) -> void {
+    let w = sz * 0.58;
+    let h = sz * 0.34;
+    line(cx - w, cy - h, cx + w * 0.65, cy - h, 1.6, r, g, b, a);
+    line(cx + w, cy + h, cx - w * 0.65, cy + h, 1.6, r, g, b, a);
+    line(cx - w, cy - h, cx - w, cy + h * 0.3, 1.6, r, g, b, a);
+    line(cx + w, cy + h, cx + w, cy - h * 0.3, 1.6, r, g, b, a);
+    // Arrowheads
+    triangle_fill(cx + w * 0.45, cy - h - 2.6, cx + w + 0.8, cy - h, cx + w * 0.45, cy - h + 2.6, r, g, b, a);
+    triangle_fill(cx - w * 0.45, cy + h - 2.6, cx - w - 0.8, cy + h, cx - w * 0.45, cy + h + 2.6, r, g, b, a);
+}

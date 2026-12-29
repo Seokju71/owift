@@ -3,8 +3,9 @@
 import owift_synth.dsp as dsp
 
 extern "C" fn tanhf(x: f32) -> f32;
+extern "C" fn fabsf(x: f32) -> f32;
 
-let MAX_VOICES*: i32 = 16;
+let MAX_VOICES*: i32 = 64;
 let ECHO_MAX_SAMPLES*: i32 = 24000;
 
 object SynthMixer* {
@@ -18,7 +19,9 @@ object SynthMixer* {
     var echoLpfR*: dsp.OnePoleLPF;
     var echoBufL*: @cArray<f32, 24000>;
     var echoBufR*: @cArray<f32, 24000>;
-    var voices*: @cArray<dsp.Voice, 16>;
+    var voices*: @cArray<dsp.Voice, 64>;
+    var voicePeakL*: @cArray<f32, 64>;
+    var voicePeakR*: @cArray<f32, 64>;
 }
 
 @noarc fn mixer_set_echo*(var m: @cPtr<SynthMixer>, delayMs: f32, feedback: f32, wet: f32, cutoffNorm: f32) -> void {
@@ -41,6 +44,8 @@ object SynthMixer* {
     (*m).sampleRate = max(sampleRate, 8000.0 as f32);
     (*m).masterVol = 0.35 as f32;
     (*m).echoWriteIdx = 0;
+    (*m).echoLpfL.z1 = 0.0 as f32;
+    (*m).echoLpfR.z1 = 0.0 as f32;
 
     var i: i32 = 0;
     while i < ECHO_MAX_SAMPLES {
@@ -139,6 +144,13 @@ object SynthMixer* {
     let delaySamples = (*m).echoDelaySamples;
     let fb = (*m).echoFeedback;
     let wet = (*m).echoWet;
+
+    var pv: i32 = 0;
+    while pv < MAX_VOICES {
+        (*m).voicePeakL[pv] = (*m).voicePeakL[pv] * (0.78 as f32);
+        (*m).voicePeakR[pv] = (*m).voicePeakR[pv] * (0.78 as f32);
+        pv = pv + 1;
+    }
     let dry = (1.0 as f32) - wet * (0.35 as f32);
 
     var writeIdx = (*m).echoWriteIdx;
@@ -157,16 +169,21 @@ object SynthMixer* {
                     let phase = (*m).voices[v].phase;
                     let curFreq = clamp((*m).voices[v].freq + (*m).voices[v].pitchSweep * invSr, 20.0 as f32, 20000.0 as f32);
                     (*m).voices[v].freq = curFreq;
-                    let inc = curFreq * invSr;
+                    let w = (*m).voices[v].wave;
+                    var inc = curFreq * invSr;
+                    if w == dsp.WAVE_NOISE {
+                        // Clock LFSR at crisp audio-rate (1.4kHz..22kHz) instead of low MIDI note pitch
+                        let noiseFreq = clamp(curFreq * (96.0 as f32), 1400.0 as f32, 22050.0 as f32);
+                        inc = noiseFreq * invSr;
+                    }
                     var sample: f32 = 0.0 as f32;
 
-                    let w = (*m).voices[v].wave;
                     if w == dsp.WAVE_PULSE {
-                        sample = dsp.osc_pulse(phase, (*m).voices[v].duty);
+                        sample = dsp.osc_pulse_aa(phase, (*m).voices[v].duty, inc);
                     } else if w == dsp.WAVE_TRIANGLE {
                         sample = dsp.osc_triangle(phase);
                     } else if w == dsp.WAVE_SAW {
-                        sample = dsp.osc_saw(phase);
+                        sample = dsp.osc_saw_aa(phase, inc);
                     } else {
                         sample = (*m).voices[v].noiseHold;
                     }
@@ -174,20 +191,44 @@ object SynthMixer* {
                     var nextPhase = phase + inc;
                     if nextPhase >= (1.0 as f32) {
                         nextPhase = nextPhase - (1.0 as f32);
+                        if nextPhase >= (1.0 as f32) { nextPhase = 0.0 as f32; }
                         if w == dsp.WAVE_NOISE {
+                            let prevN = (*m).voices[v].noiseHold;
                             var reg: ui32 = (*m).voices[v].lfsr;
-                            (*m).voices[v].noiseHold = dsp.osc_noise_step(&reg);
+                            let rawN = dsp.osc_noise_step(&reg);
                             (*m).voices[v].lfsr = reg;
+                            let d = (*m).voices[v].duty;
+                            if d >= (0.65 as f32) {
+                                // Crisp 1-pole high-pass noise for metallic HiHat
+                                (*m).voices[v].noiseHold = (rawN - prevN) * (0.55 as f32);
+                            } else if d <= (0.35 as f32) {
+                                // Band-shaped punchy noise for Snare
+                                (*m).voices[v].noiseHold = rawN * (0.68 as f32) - prevN * (0.28 as f32);
+                            } else {
+                                (*m).voices[v].noiseHold = rawN * (0.80 as f32);
+                            }
+                            sample = (*m).voices[v].noiseHold;
                         }
                     }
                     (*m).voices[v].phase = nextPhase;
 
-                    let amp = sample * envVal * (*m).voices[v].volume;
+                    // Exponential decay curve for percussive (sustain == 0) voices
+                    var shapedEnv = envVal;
+                    if (*m).voices[v].env.sustain <= (0.001 as f32) {
+                        shapedEnv = envVal * envVal;
+                    }
+                    let amp = sample * shapedEnv * (*m).voices[v].volume;
                     let p = (*m).voices[v].pan;
                     let gainL = ((1.0 as f32) - p) * (0.5 as f32);
                     let gainR = ((1.0 as f32) + p) * (0.5 as f32);
-                    sumL = sumL + amp * gainL;
-                    sumR = sumR + amp * gainR;
+                    let vL = amp * gainL;
+                    let vR = amp * gainR;
+                    let aL = fabsf(vL * master);
+                    let aR = fabsf(vR * master);
+                    if aL > (*m).voicePeakL[v] { (*m).voicePeakL[v] = aL; }
+                    if aR > (*m).voicePeakR[v] { (*m).voicePeakR[v] = aR; }
+                    sumL = sumL + vL;
+                    sumR = sumR + vR;
                 }
             }
             v = v + 1;

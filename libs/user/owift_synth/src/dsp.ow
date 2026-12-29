@@ -39,6 +39,40 @@ let ENV_RELEASE*: i32 = 4;
     return (2.0 as f32) * phase - (1.0 as f32);
 }
 
+// PolyBLEP anti-aliasing residual (2nd-order polynomial band-limited step)
+@noarc fn poly_blep*(t: f32, dt: f32) -> f32 {
+    if dt <= (0.0 as f32) {
+        return 0.0 as f32;
+    }
+    if t < dt {
+        let u = t / dt;
+        return u + u - u * u - (1.0 as f32);
+    }
+    if t > (1.0 as f32) - dt {
+        let u = (t - (1.0 as f32)) / dt;
+        return u * u + u + u + (1.0 as f32);
+    }
+    return 0.0 as f32;
+}
+
+@noarc fn osc_saw_aa*(phase: f32, dt: f32) -> f32 {
+    return (2.0 as f32) * phase - (1.0 as f32) - poly_blep(phase, dt);
+}
+
+@noarc fn osc_pulse_aa*(phase: f32, duty: f32, dt: f32) -> f32 {
+    var val: f32 = -1.0 as f32;
+    if phase < duty {
+        val = 1.0 as f32;
+    }
+    val = val + poly_blep(phase, dt);
+    var p2 = phase - duty;
+    if p2 < (0.0 as f32) {
+        p2 = p2 + (1.0 as f32);
+    }
+    val = val - poly_blep(p2, dt);
+    return val;
+}
+
 // 15-bit retro LFSR noise generator (NES/SNES style)
 @noarc fn osc_noise_step*(lfsr: inout ui32) -> f32 {
     var reg: ui32 = lfsr;

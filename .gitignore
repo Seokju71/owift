@@ -9,7 +9,7 @@
 .owift-build/
 .owiftc-build/
 .csrc-build/
-/dist/
+dist/
 /compiler/owiftc/owiftc
 *.app/
 *.o

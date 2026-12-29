@@ -1,6 +1,6 @@
 # `owift_synth` 매뉴얼 (`doc/manual/OWIFT_SYNTH.md`)
 
-> **패키지 위치:** `libs/user/owift_synth/` (순수 `@noarc`, 0할당, 16보이스 칩튠 신스 + SNES풍 에코 믹서 + **16보이스 4-OP LUT FM 엔진**)  
+> **패키지 위치:** `libs/user/owift_synth/` (순수 `@noarc`, 0할당, **64보이스 칩튠 신스(PolyBLEP AA) + SNES풍 에코 믹서 + 64보이스 4-OP LUT FM 엔진 = 총 128보이스** + `@noarc` 32샘플 샘플-정확 시퀀서)  
 > **컴파일 옵션:** `owift.toml`에 `cflags = ["-O3", "-ffast-math"]` 기본 적용  
 > **자동 갱신:** `owift_synth` 모듈(`.ow`)의 공개 API(`*`)를 추가·수정한 뒤 `make docs`를 실행하면 하단 API 레퍼런스가 자동 업데이트됩니다.
 
@@ -12,10 +12,11 @@
 libs/user/owift_synth/
 ├── owift.toml          # [build].cflags = ["-O3", "-ffast-math"]
 └── src/
-    ├── dsp.ow          # @noarc 오실레이터(Pulse/Tri/Saw/15-bit LFSR Noise), ADSR, OnePoleLPF, Instrument, Voice
-    ├── mixer.ow        # 16보이스 풀 + 스테레오 팬/볼륨 + SNES풍 필터 에코 딜레이 + tanhf 리미터
+    ├── dsp.ow          # @noarc 오실레이터(PolyBLEP AA Pulse/Saw, Tri, 15-bit LFSR Noise), ADSR, OnePoleLPF, Instrument, Voice
+    ├── mixer.ow        # 64보이스 풀 + 스테레오 팬/볼륨 + SNES풍 필터 에코 딜레이 + 보이스별 실측 피크 + tanhf 리미터
     ├── presets.ow      # 바로 쓸 수 있는 레트로/SNES풍 악기·드럼·효과음 프리셋 9종
-    ├── fm.ow           # @noarc 16채널 × 4오퍼레이터 LUT FM 엔진 (OPL2 4파형, 4알고리즘, 프리셋 5종)
+    ├── fm.ow           # @noarc 64채널 × 4오퍼레이터 LUT FM 엔진 (OPL2 4파형, 4알고리즘, 고음역 키-스케일링, 프리셋 5종)
+    ├── engine.ow       # @noarc 32샘플(0.725ms) 샘플-정확 시퀀서 + 락프리 더블버퍼 + 실시간 트랙 믹서 + 하드-니 마스터 리미터 + reconfigure()
     ├── bank.ow         # .owins / .owbnk JSON 악기·뱅크 직렬화 (default_bank() 14종 내장)
     ├── sequencer.ow    # .owsong JSON 시퀀서 포맷 & SongPlayer (Mute/Solo/Loop, chip+fm 라우팅)
     └── synth_test.ow   # 오실레이터/MIDI/멀티보이스/에코/피치 스윕/4-OP FM/뱅크·시퀀서 왕복 테스트
@@ -216,11 +217,14 @@ if let song = songOpt {
   - `@noarc fn osc_pulse*(phase: f32, duty: f32) -> f32`
   - `@noarc fn osc_triangle*(phase: f32) -> f32`
   - `@noarc fn osc_saw*(phase: f32) -> f32`
+  - `@noarc fn poly_blep*(t: f32, dt: f32) -> f32`
+  - `@noarc fn osc_saw_aa*(phase: f32, dt: f32) -> f32`
+  - `@noarc fn osc_pulse_aa*(phase: f32, duty: f32, dt: f32) -> f32`
   - `@noarc fn osc_noise_step*(lfsr: inout ui32) -> f32`
 
 ### `owift_synth.mixer` (`mixer.ow`)
 - **상수 / 전역 변수:**
-  - `let MAX_VOICES*: i32 = 16`
+  - `let MAX_VOICES*: i32 = 64`
   - `let ECHO_MAX_SAMPLES*: i32 = 24000`
 - **타입 (`object` / `class`):**
   - `object SynthMixer*`
@@ -234,7 +238,9 @@ if let song = songOpt {
     - `var echoLpfR*: dsp.OnePoleLPF`
     - `var echoBufL*: @cArray<f32, 24000>`
     - `var echoBufR*: @cArray<f32, 24000>`
-    - `var voices*: @cArray<dsp.Voice, 16>`
+    - `var voices*: @cArray<dsp.Voice, 64>`
+    - `var voicePeakL*: @cArray<f32, 64>`
+    - `var voicePeakR*: @cArray<f32, 64>`
 - **함수:**
   - `@noarc fn mixer_set_echo*(var m: @cPtr<SynthMixer>, delayMs: f32, feedback: f32, wet: f32, cutoffNorm: f32) -> void`
   - `@noarc fn mixer_init*(var m: @cPtr<SynthMixer>, sampleRate: f32) -> void`
@@ -297,9 +303,33 @@ if let song = songOpt {
   - `fn save_bank*(path: String, ib: InstrumentBank) -> (bool, NSError?)`
   - `fn load_bank*(path: String) -> (InstrumentBank?, NSError?)`
 
+### `owift_synth.engine` (`engine.ow`)
+- **상수 / 전역 변수:**
+  - `let SEQ_VOICE_COUNT*: i32 = 48`
+- **함수:**
+  - `fn init*() -> bool`
+  - `fn reconfigure*(deviceId: i32, sampleRate: f32, bufferFrames: i32, bitDepth: i32) -> bool`
+  - `fn shutdown*() -> void`
+  - `fn seq_begin*() -> void`
+  - `fn seq_add_event*(startBeat: f64, endBeat: f64, pitch: i32, trackIdx: i32, isFm: bool, vel01: f32, pan: f32, instName: String) -> void`
+  - `fn seq_commit*() -> void`
+  - `fn seq_set_track_mix*(trackIdx: i32, audible: bool, vol: f32) -> void`
+  - `fn seq_set_transport*(playing: bool, looping: bool, bpm: f32, loopStart: f64, loopEnd: f64) -> void`
+  - `fn seq_seek*(beat: f64) -> void`
+  - `fn seq_get_playhead*() -> f64`
+  - `fn seq_get_track_peaks*(isFm: bool, trackIdx: i32) -> (f32, f32)`
+  - `fn note_on*(isFm: bool, ch: i32, midiNote: i32, vel01: f32, pan: f32, instName: String) -> void`
+  - `fn note_off*(isFm: i32, ch: i32) -> void`
+  - `fn all_notes_off*() -> void`
+  - `fn set_master*(gain: f32) -> void`
+  - `fn set_echo*(wet: f32, cutoff: f32) -> void`
+  - `fn get_peaks*() -> (f32, f32)`
+  - `fn get_voice_peaks*(isFm: bool, ch: i32) -> (f32, f32)`
+  - `fn load_bank*(path: String) -> bool`
+
 ### `owift_synth.fm` (`fm.ow`)
 - **상수 / 전역 변수:**
-  - `let FM_MAX_VOICES*: i32 = 16`
+  - `let FM_MAX_VOICES*: i32 = 64`
   - `let FM_LUT_SIZE*: i32 = 1024`
   - `let FM_LUT_MASK*: i32 = 1023`
   - `let FM_WAVE_SINE*: i32 = 0`
@@ -315,10 +345,13 @@ if let song = songOpt {
     - `var sampleRate*: f32`
     - `var masterVol*: f32`
     - `var lut*: @cArray<f32, 1024>`
-    - `var voices*: @cArray<dsp.FmVoice, 16>`
+    - `var voices*: @cArray<dsp.FmVoice, 64>`
+    - `var voicePeakL*: @cArray<f32, 64>`
+    - `var voicePeakR*: @cArray<f32, 64>`
 - **함수:**
   - `@noarc fn fm_init*(var s: @cPtr<FmSynth>, sampleRate: f32) -> void`
   - `@noarc fn fm_note_on*(var s: @cPtr<FmSynth>, ch: i32, freq: f32, velocity: f32, preset: dsp.FmPreset) -> void`
+  - `@noarc fn fm_note_on_ptr*(var s: @cPtr<FmSynth>, ch: i32, freq: f32, velocity: f32, preset: inout dsp.FmPreset) -> void`
   - `@noarc fn fm_note_off*(var s: @cPtr<FmSynth>, ch: i32) -> void`
   - `@noarc fn fm_set_channel_pan*(var s: @cPtr<FmSynth>, ch: i32, pan: f32) -> void`
   - `@noarc fn fm_render*(var s: @cPtr<FmSynth>, var outBuf: @cPtr<f32>, frames: i32, channels: i32) -> void`

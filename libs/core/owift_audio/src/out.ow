@@ -123,6 +123,89 @@ NSError *_ow_audio_open(double sampleRate, int32_t channels, void *callback, voi
     *ctxPtr = (void *)ctx;
     return nil;
 }
+
+NSError *_ow_audio_open_ex(int32_t deviceId, double sampleRate, int32_t channels, int32_t bufferFrames, void *callback, void *userData, void *outUnit, void *outCtx) {
+    void **unitPtr = (void **)outUnit;
+    void **ctxPtr = (void **)outCtx;
+    *unitPtr = NULL;
+    *ctxPtr = NULL;
+    if (sampleRate <= 0.0 || channels <= 0) {
+        return _ow_audio_err(@"owift.audio", -2, @"sampleRate and channels must be positive");
+    }
+    AudioComponentDescription desc;
+    memset(&desc, 0, sizeof(desc));
+    desc.componentType = kAudioUnitType_Output;
+    desc.componentSubType = (deviceId > 0) ? kAudioUnitSubType_HALOutput : kAudioUnitSubType_DefaultOutput;
+    desc.componentManufacturer = kAudioUnitManufacturer_Apple;
+
+    AudioComponent comp = AudioComponentFindNext(NULL, &desc);
+    if (comp == NULL) {
+        return _ow_audio_err(NSOSStatusErrorDomain, -1, @"Audio output component not found");
+    }
+    AudioUnit unit = NULL;
+    OSStatus st = AudioComponentInstanceNew(comp, &unit);
+    if (st != noErr || unit == NULL) {
+        return _ow_audio_err(NSOSStatusErrorDomain, (NSInteger)st, @"AudioComponentInstanceNew failed");
+    }
+    AudioDeviceID targetDev = (AudioDeviceID)deviceId;
+    if (deviceId > 0) {
+        st = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &targetDev, sizeof(targetDev));
+        if (st != noErr) {
+            AudioComponentInstanceDispose(unit);
+            return _ow_audio_err(NSOSStatusErrorDomain, (NSInteger)st, @"Failed to select output audio device");
+        }
+    } else {
+        AudioObjectPropertyAddress defAddr = { kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMaster };
+        UInt32 sz = sizeof(targetDev);
+        AudioObjectGetPropertyData(kAudioObjectSystemObject, &defAddr, 0, NULL, &sz, &targetDev);
+    }
+    if (targetDev != 0 && bufferFrames > 0) {
+        UInt32 bf = (UInt32)bufferFrames;
+        AudioObjectPropertyAddress bufAddr = { kAudioDevicePropertyBufferFrameSize, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMaster };
+        AudioObjectSetPropertyData(targetDev, &bufAddr, 0, NULL, sizeof(bf), &bf);
+    }
+    AudioStreamBasicDescription asbd;
+    memset(&asbd, 0, sizeof(asbd));
+    asbd.mSampleRate = sampleRate;
+    asbd.mFormatID = kAudioFormatLinearPCM;
+    asbd.mFormatFlags = kAudioFormatFlagsNativeFloatPacked;
+    asbd.mFramesPerPacket = 1;
+    asbd.mChannelsPerFrame = (UInt32)channels;
+    asbd.mBitsPerChannel = 32;
+    asbd.mBytesPerFrame = (UInt32)channels * sizeof(float);
+    asbd.mBytesPerPacket = asbd.mBytesPerFrame;
+
+    st = AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &asbd, sizeof(asbd));
+    if (st != noErr) {
+        AudioComponentInstanceDispose(unit);
+        return _ow_audio_err(NSOSStatusErrorDomain, (NSInteger)st, @"Failed to set audio stream format");
+    }
+    _OwAudioRenderCtx *ctx = (_OwAudioRenderCtx *)calloc(1, sizeof(_OwAudioRenderCtx));
+    ctx->callback = (_OwAudioRenderFn)callback;
+    ctx->userData = userData;
+    ctx->channels = channels;
+
+    AURenderCallbackStruct cb;
+    memset(&cb, 0, sizeof(cb));
+    cb.inputProc = _ow_audio_render_trampoline;
+    cb.inputProcRefCon = ctx;
+
+    st = AudioUnitSetProperty(unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &cb, sizeof(cb));
+    if (st != noErr) {
+        free(ctx);
+        AudioComponentInstanceDispose(unit);
+        return _ow_audio_err(NSOSStatusErrorDomain, (NSInteger)st, @"Failed to set audio render callback");
+    }
+    st = AudioUnitInitialize(unit);
+    if (st != noErr) {
+        free(ctx);
+        AudioComponentInstanceDispose(unit);
+        return _ow_audio_err(NSOSStatusErrorDomain, (NSInteger)st, @"AudioUnitInitialize failed");
+    }
+    *unitPtr = (void *)unit;
+    *ctxPtr = (void *)ctx;
+    return nil;
+}
 }
 
 extern "C" fn _ow_audio_err(domain: String, code: isize, msg: String) -> NSError?;
@@ -130,6 +213,7 @@ extern "C" fn _ow_audio_start(rawUnit: @cPtr) -> NSError?;
 extern "C" fn _ow_audio_stop(rawUnit: @cPtr) -> NSError?;
 extern "C" fn _ow_audio_dispose(rawUnit: @cPtr, rawCtx: @cPtr, running: bool) -> void;
 extern "C" fn _ow_audio_open(sampleRate: f64, channels: i32, callback: @cPtr, userData: @cPtr, outUnit: @cPtr, outCtx: @cPtr) -> NSError?;
+extern "C" fn _ow_audio_open_ex(deviceId: i32, sampleRate: f64, channels: i32, bufferFrames: i32, callback: @cPtr, userData: @cPtr, outUnit: @cPtr, outCtx: @cPtr) -> NSError?;
 
 class AudioOut* : NSObject {
     var _unit: @cPtr;
@@ -203,6 +287,30 @@ fn open_output*(
     var unit: @cPtr = nil;
     var ctx: @cPtr = nil;
     let err = _ow_audio_open(sampleRate, channels, callback as @cPtr, userData, &unit, &ctx);
+    if err != nil {
+        return (nil, err);
+    }
+    let dev = AudioOut();
+    dev._unit = unit;
+    dev._ctx = ctx;
+    dev._running = false;
+    dev._closed = false;
+    dev._sampleRate = sampleRate;
+    dev._channels = channels;
+    return (dev, nil);
+}
+
+fn open_output_configured*(
+    deviceId: i32,
+    sampleRate: f64,
+    channels: i32,
+    bufferFrames: i32,
+    callback: @cFn(@cPtr, @cPtr, i32, i32) -> void,
+    userData: @cPtr
+) -> (AudioOut?, NSError?) {
+    var unit: @cPtr = nil;
+    var ctx: @cPtr = nil;
+    let err = _ow_audio_open_ex(deviceId, sampleRate, channels, bufferFrames, callback as @cPtr, userData, &unit, &ctx);
     if err != nil {
         return (nil, err);
     }

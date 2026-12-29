@@ -4,8 +4,9 @@ import owift_synth.dsp as dsp
 
 extern "C" fn sinf(x: f32) -> f32;
 extern "C" fn tanhf(x: f32) -> f32;
+extern "C" fn fabsf(x: f32) -> f32;
 
-let FM_MAX_VOICES*: i32 = 16;
+let FM_MAX_VOICES*: i32 = 64;
 let FM_LUT_SIZE*: i32 = 1024;
 let FM_LUT_MASK*: i32 = 1023;
 
@@ -25,7 +26,9 @@ object FmSynth* {
     var sampleRate*: f32;
     var masterVol*: f32;
     var lut*: @cArray<f32, 1024>;
-    var voices*: @cArray<dsp.FmVoice, 16>;
+    var voices*: @cArray<dsp.FmVoice, 64>;
+    var voicePeakL*: @cArray<f32, 64>;
+    var voicePeakR*: @cArray<f32, 64>;
 }
 
 @noarc fn fm_lut_wave(var s: @cPtr<FmSynth>, phase: f32, wave: i32) -> f32 {
@@ -108,6 +111,10 @@ object FmSynth* {
     (*s).voices[ch].prev0 = 0.0 as f32;
     (*s).voices[ch].volume = clamp(velocity, 0.0 as f32, 1.0 as f32);
 
+    var idxScale: f32 = 1.0 as f32;
+    if baseFreq > (880.0 as f32) {
+        idxScale = (1.0 as f32) / ((1.0 as f32) + (baseFreq - (880.0 as f32)) / (2200.0 as f32));
+    }
     var k: i32 = 0;
     while k < 4 {
         (*s).voices[ch].phase[k] = 0.0 as f32;
@@ -115,7 +122,38 @@ object FmSynth* {
         (*s).voices[ch].env[k] = 1.0 as f32;
         (*s).voices[ch].envMul[k] = clamp(preset.decayMul[k], 0.9 as f32, 1.0 as f32);
         (*s).voices[ch].level[k] = preset.level[k];
-        (*s).voices[ch].index[k] = preset.index[k];
+        (*s).voices[ch].index[k] = preset.index[k] * idxScale;
+        (*s).voices[ch].wave[k] = preset.wave[k];
+        k = k + 1;
+    }
+}
+
+@noarc fn fm_note_on_ptr*(var s: @cPtr<FmSynth>, ch: i32, freq: f32, velocity: f32, preset: inout dsp.FmPreset) -> void {
+    if s == nil || ch < 0 || ch >= FM_MAX_VOICES {
+        return;
+    }
+    let invSr = (1.0 as f32) / (*s).sampleRate;
+    let baseFreq = max(freq, 20.0 as f32);
+
+    (*s).voices[ch].active = true;
+    (*s).voices[ch].releasing = false;
+    (*s).voices[ch].algorithm = preset.algorithm;
+    (*s).voices[ch].feedback = preset.feedback;
+    (*s).voices[ch].prev0 = 0.0 as f32;
+    (*s).voices[ch].volume = clamp(velocity, 0.0 as f32, 1.0 as f32);
+
+    var idxScale: f32 = 1.0 as f32;
+    if baseFreq > (880.0 as f32) {
+        idxScale = (1.0 as f32) / ((1.0 as f32) + (baseFreq - (880.0 as f32)) / (2200.0 as f32));
+    }
+    var k: i32 = 0;
+    while k < 4 {
+        (*s).voices[ch].phase[k] = 0.0 as f32;
+        (*s).voices[ch].inc[k] = (baseFreq * preset.ratio[k]) * invSr;
+        (*s).voices[ch].env[k] = 1.0 as f32;
+        (*s).voices[ch].envMul[k] = clamp(preset.decayMul[k], 0.9 as f32, 1.0 as f32);
+        (*s).voices[ch].level[k] = preset.level[k];
+        (*s).voices[ch].index[k] = preset.index[k] * idxScale;
         (*s).voices[ch].wave[k] = preset.wave[k];
         k = k + 1;
     }
@@ -145,6 +183,12 @@ object FmSynth* {
         return;
     }
     let master = (*s).masterVol;
+    var pv: i32 = 0;
+    while pv < FM_MAX_VOICES {
+        (*s).voicePeakL[pv] = (*s).voicePeakL[pv] * (0.78 as f32);
+        (*s).voicePeakR[pv] = (*s).voicePeakR[pv] * (0.78 as f32);
+        pv = pv + 1;
+    }
     var f: i32 = 0;
     while f < frames {
         var sumL: f32 = 0.0 as f32;
@@ -205,8 +249,14 @@ object FmSynth* {
 
                 let amp = sample * (*s).voices[v].volume;
                 let p = (*s).voices[v].pan;
-                sumL = sumL + amp * (((1.0 as f32) - p) * (0.5 as f32));
-                sumR = sumR + amp * (((1.0 as f32) + p) * (0.5 as f32));
+                let vL = amp * (((1.0 as f32) - p) * (0.5 as f32));
+                let vR = amp * (((1.0 as f32) + p) * (0.5 as f32));
+                let aL = fabsf(vL * master);
+                let aR = fabsf(vR * master);
+                if aL > (*s).voicePeakL[v] { (*s).voicePeakL[v] = aL; }
+                if aR > (*s).voicePeakR[v] { (*s).voicePeakR[v] = aR; }
+                sumL = sumL + vL;
+                sumR = sumR + vR;
             }
             v = v + 1;
         }

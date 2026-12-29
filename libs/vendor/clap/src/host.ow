@@ -1,0 +1,1716 @@
+// clap.host — Full CLAP 1.2.11 Host, Plugin Instance, @noarc Process/Events, Extensions & Cocoa GUI
+// Covers: clap_host_t + all standard host extensions, real-time 0-ARC stereo/event processing,
+// Params, State/StateContext, AudioPorts/Config/Activation, NotePorts, Latency, Tail, Render,
+// NoteName, VoiceInfo, RemoteControls, PresetLoad, ParamIndication, TrackInfo, Timer, and Cocoa GUI.
+import clap.clap as core
+
+@objc {
+#import <Foundation/Foundation.h>
+#import <AppKit/AppKit.h>
+#include <stdlib.h>
+#include <string.h>
+#include <pthread.h>
+#include <clap/clap.h>
+
+#define OW_CLAP_MAX_EVENTS 512
+
+    typedef union {
+        clap_event_header_t header;
+        clap_event_note_t note;
+        clap_event_note_expression_t note_expr;
+        clap_event_param_value_t param_value;
+        clap_event_param_mod_t param_mod;
+        clap_event_param_gesture_t param_gesture;
+        clap_event_midi_t midi;
+        clap_event_midi2_t midi2;
+    } _OwClapEventStorage;
+
+    typedef struct {
+        clap_input_events_t in_iface;
+        clap_output_events_t out_iface;
+        _OwClapEventStorage events[OW_CLAP_MAX_EVENTS];
+        uint32_t count;
+    } _OwClapEventQueue;
+
+    static uint32_t _ow_evq_size(const clap_input_events_t *list) {
+        _OwClapEventQueue *q = (_OwClapEventQueue *)list->ctx;
+        return q ? q->count : 0;
+    }
+    static const clap_event_header_t *_ow_evq_get(const clap_input_events_t *list, uint32_t index) {
+        _OwClapEventQueue *q = (_OwClapEventQueue *)list->ctx;
+        if (!q || index >= q->count) return NULL;
+        return &q->events[index].header;
+    }
+    static bool _ow_evq_try_push(const clap_output_events_t *list, const clap_event_header_t *ev) {
+        _OwClapEventQueue *q = (_OwClapEventQueue *)list->ctx;
+        if (!q || !ev || q->count >= OW_CLAP_MAX_EVENTS) return false;
+        if (ev->size > sizeof(_OwClapEventStorage)) return false;
+        memset(&q->events[q->count], 0, sizeof(_OwClapEventStorage));
+        memcpy(&q->events[q->count], ev, ev->size);
+        q->count++;
+        return true;
+    }
+    static void _ow_evq_init(_OwClapEventQueue *q) {
+        memset(q, 0, sizeof(*q));
+        q->in_iface.ctx = q;
+        q->in_iface.size = _ow_evq_size;
+        q->in_iface.get = _ow_evq_get;
+        q->out_iface.ctx = q;
+        q->out_iface.try_push = _ow_evq_try_push;
+    }
+
+    // ---- Host State & All Standard Host Extensions ----
+
+    typedef struct {
+        clap_host_t host;
+        char name[128];
+        char vendor[128];
+        char url[256];
+        char version[64];
+        char track_name[CLAP_NAME_SIZE];
+        int32_t track_channels;
+        bool track_is_return;
+        bool track_is_bus;
+        bool track_is_master;
+        clap_color_t track_color;
+
+        bool restart_requested;
+        bool process_requested;
+        bool callback_requested;
+        uint32_t params_rescan_flags;
+        bool params_flush_requested;
+        bool latency_changed;
+        bool tail_changed;
+        bool state_dirty;
+        bool audio_ports_changed;
+        bool note_ports_changed;
+        bool note_name_changed;
+        bool voice_info_changed;
+        bool remote_controls_changed;
+        uint32_t gui_req_w;
+        uint32_t gui_req_h;
+        bool gui_resize_requested;
+        bool gui_closed;
+        uint32_t next_timer_id;
+        pthread_t audio_thread;
+        bool in_audio_callback;
+
+        void *log_array; // CFBridgingRetain(NSMutableArray)
+    } _OwClapHostCtx;
+
+    static void _ow_host_req_restart(const clap_host_t *h) {
+        _OwClapHostCtx *c = (_OwClapHostCtx *)h->host_data;
+        if (c) c->restart_requested = true;
+    }
+    static void _ow_host_req_process(const clap_host_t *h) {
+        _OwClapHostCtx *c = (_OwClapHostCtx *)h->host_data;
+        if (c) c->process_requested = true;
+    }
+    static void _ow_host_req_callback(const clap_host_t *h) {
+        _OwClapHostCtx *c = (_OwClapHostCtx *)h->host_data;
+        if (c) c->callback_requested = true;
+    }
+
+    static void _ow_host_log_fn(const clap_host_t *h, clap_log_severity sev, const char *msg) {
+        _OwClapHostCtx *c = (_OwClapHostCtx *)h->host_data;
+        if (!c || !c->log_array || !msg) return;
+        NSMutableArray *arr = (__bridge NSMutableArray *)c->log_array;
+        @synchronized(arr) {
+            if (arr.count >= 256) [arr removeObjectAtIndex:0];
+            [arr addObject:[NSString stringWithFormat:@"[%d] %s", (int)sev, msg]];
+        }
+    }
+    static const clap_host_log_t _ow_host_ext_log = { .log = _ow_host_log_fn };
+
+    static bool _ow_host_is_main_thread(const clap_host_t *h) {
+        (void)h;
+        return [NSThread isMainThread] ? true : false;
+    }
+    static bool _ow_host_is_audio_thread(const clap_host_t *h) {
+        _OwClapHostCtx *c = (_OwClapHostCtx *)h->host_data;
+        if (!c || !c->in_audio_callback) return false;
+        return pthread_equal(pthread_self(), c->audio_thread) != 0;
+    }
+    static const clap_host_thread_check_t _ow_host_ext_thread_check = {
+        .is_main_thread = _ow_host_is_main_thread,
+        .is_audio_thread = _ow_host_is_audio_thread,
+    };
+
+    static void _ow_host_params_rescan(const clap_host_t *h, clap_param_rescan_flags flags) {
+        _OwClapHostCtx *c = (_OwClapHostCtx *)h->host_data;
+        if (c) c->params_rescan_flags |= flags;
+    }
+    static void _ow_host_params_clear(const clap_host_t *h, clap_id pid, clap_param_clear_flags flags) {
+        (void)h; (void)pid; (void)flags;
+    }
+    static void _ow_host_params_req_flush(const clap_host_t *h) {
+        _OwClapHostCtx *c = (_OwClapHostCtx *)h->host_data;
+        if (c) c->params_flush_requested = true;
+    }
+    static const clap_host_params_t _ow_host_ext_params = {
+        .rescan = _ow_host_params_rescan,
+        .clear = _ow_host_params_clear,
+        .request_flush = _ow_host_params_req_flush,
+    };
+
+    static void _ow_host_latency_changed(const clap_host_t *h) {
+        _OwClapHostCtx *c = (_OwClapHostCtx *)h->host_data;
+        if (c) c->latency_changed = true;
+    }
+    static const clap_host_latency_t _ow_host_ext_latency = { .changed = _ow_host_latency_changed };
+
+    static void _ow_host_tail_changed(const clap_host_t *h) {
+        _OwClapHostCtx *c = (_OwClapHostCtx *)h->host_data;
+        if (c) c->tail_changed = true;
+    }
+    static const clap_host_tail_t _ow_host_ext_tail = { .changed = _ow_host_tail_changed };
+
+    static void _ow_host_state_dirty(const clap_host_t *h) {
+        _OwClapHostCtx *c = (_OwClapHostCtx *)h->host_data;
+        if (c) c->state_dirty = true;
+    }
+    static const clap_host_state_t _ow_host_ext_state = { .mark_dirty = _ow_host_state_dirty };
+
+    static void _ow_host_gui_hints(const clap_host_t *h) { (void)h; }
+    static bool _ow_host_gui_req_resize(const clap_host_t *h, uint32_t w, uint32_t hi) {
+        _OwClapHostCtx *c = (_OwClapHostCtx *)h->host_data;
+        if (!c) return false;
+        c->gui_req_w = w;
+        c->gui_req_h = hi;
+        c->gui_resize_requested = true;
+        return true;
+    }
+    static bool _ow_host_gui_req_show(const clap_host_t *h) { (void)h; return true; }
+    static bool _ow_host_gui_req_hide(const clap_host_t *h) { (void)h; return true; }
+    static void _ow_host_gui_closed(const clap_host_t *h, bool was_destroyed) {
+        (void)was_destroyed;
+        _OwClapHostCtx *c = (_OwClapHostCtx *)h->host_data;
+        if (c) c->gui_closed = true;
+    }
+    static const clap_host_gui_t _ow_host_ext_gui = {
+        .resize_hints_changed = _ow_host_gui_hints,
+        .request_resize = _ow_host_gui_req_resize,
+        .request_show = _ow_host_gui_req_show,
+        .request_hide = _ow_host_gui_req_hide,
+        .closed = _ow_host_gui_closed,
+    };
+
+    static bool _ow_host_ap_flag_ok(const clap_host_t *h, uint32_t flag) { (void)h; (void)flag; return true; }
+    static void _ow_host_ap_rescan(const clap_host_t *h, uint32_t flags) {
+        (void)flags;
+        _OwClapHostCtx *c = (_OwClapHostCtx *)h->host_data;
+        if (c) c->audio_ports_changed = true;
+    }
+    static const clap_host_audio_ports_t _ow_host_ext_audio_ports = {
+        .is_rescan_flag_supported = _ow_host_ap_flag_ok,
+        .rescan = _ow_host_ap_rescan,
+    };
+
+    static void _ow_host_apc_rescan(const clap_host_t *h) {
+        _OwClapHostCtx *c = (_OwClapHostCtx *)h->host_data;
+        if (c) c->audio_ports_changed = true;
+    }
+    static const clap_host_audio_ports_config_t _ow_host_ext_audio_ports_cfg = { .rescan = _ow_host_apc_rescan };
+
+    static uint32_t _ow_host_np_dialects(const clap_host_t *h) {
+        (void)h;
+        return CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI | CLAP_NOTE_DIALECT_MIDI2;
+    }
+    static void _ow_host_np_rescan(const clap_host_t *h, uint32_t flags) {
+        (void)flags;
+        _OwClapHostCtx *c = (_OwClapHostCtx *)h->host_data;
+        if (c) c->note_ports_changed = true;
+    }
+    static const clap_host_note_ports_t _ow_host_ext_note_ports = {
+        .supported_dialects = _ow_host_np_dialects,
+        .rescan = _ow_host_np_rescan,
+    };
+
+    static void _ow_host_nn_changed(const clap_host_t *h) {
+        _OwClapHostCtx *c = (_OwClapHostCtx *)h->host_data;
+        if (c) c->note_name_changed = true;
+    }
+    static const clap_host_note_name_t _ow_host_ext_note_name = { .changed = _ow_host_nn_changed };
+
+    static void _ow_host_vi_changed(const clap_host_t *h) {
+        _OwClapHostCtx *c = (_OwClapHostCtx *)h->host_data;
+        if (c) c->voice_info_changed = true;
+    }
+    static const clap_host_voice_info_t _ow_host_ext_voice_info = { .changed = _ow_host_vi_changed };
+
+    static void _ow_host_rc_changed(const clap_host_t *h) {
+        _OwClapHostCtx *c = (_OwClapHostCtx *)h->host_data;
+        if (c) c->remote_controls_changed = true;
+    }
+    static void _ow_host_rc_suggest(const clap_host_t *h, clap_id page_id) { (void)h; (void)page_id; }
+    static const clap_host_remote_controls_t _ow_host_ext_remote_controls = {
+        .changed = _ow_host_rc_changed,
+        .suggest_page = _ow_host_rc_suggest,
+    };
+
+    static bool _ow_host_track_info_get(const clap_host_t *h, clap_track_info_t *info) {
+        _OwClapHostCtx *c = (_OwClapHostCtx *)h->host_data;
+        if (!c || !info) return false;
+        memset(info, 0, sizeof(*info));
+        info->flags = CLAP_TRACK_INFO_HAS_TRACK_NAME | CLAP_TRACK_INFO_HAS_AUDIO_CHANNEL | CLAP_TRACK_INFO_HAS_TRACK_COLOR;
+        if (c->track_is_return) info->flags |= CLAP_TRACK_INFO_IS_FOR_RETURN_TRACK;
+        if (c->track_is_bus) info->flags |= CLAP_TRACK_INFO_IS_FOR_BUS;
+        if (c->track_is_master) info->flags |= CLAP_TRACK_INFO_IS_FOR_MASTER;
+        strncpy(info->name, c->track_name, CLAP_NAME_SIZE - 1);
+        info->color = c->track_color;
+        info->audio_channel_count = c->track_channels > 0 ? c->track_channels : 2;
+        info->audio_port_type = (info->audio_channel_count == 1) ? CLAP_PORT_MONO : CLAP_PORT_STEREO;
+        return true;
+    }
+    static const clap_host_track_info_t _ow_host_ext_track_info = { .get = _ow_host_track_info_get };
+
+    static bool _ow_host_timer_reg(const clap_host_t *h, uint32_t period_ms, clap_id *timer_id) {
+        (void)period_ms;
+        _OwClapHostCtx *c = (_OwClapHostCtx *)h->host_data;
+        if (!c || !timer_id) return false;
+        c->next_timer_id++;
+        *timer_id = c->next_timer_id;
+        return true;
+    }
+    static bool _ow_host_timer_unreg(const clap_host_t *h, clap_id timer_id) {
+        (void)h; (void)timer_id;
+        return true;
+    }
+    static const clap_host_timer_support_t _ow_host_ext_timer = {
+        .register_timer = _ow_host_timer_reg,
+        .unregister_timer = _ow_host_timer_unreg,
+    };
+
+    static const void *_ow_full_host_get_ext(const clap_host_t *h, const char *id) {
+        (void)h;
+        if (!id) return NULL;
+        if (strcmp(id, CLAP_EXT_LOG) == 0) return &_ow_host_ext_log;
+        if (strcmp(id, CLAP_EXT_THREAD_CHECK) == 0) return &_ow_host_ext_thread_check;
+        if (strcmp(id, CLAP_EXT_PARAMS) == 0) return &_ow_host_ext_params;
+        if (strcmp(id, CLAP_EXT_LATENCY) == 0) return &_ow_host_ext_latency;
+        if (strcmp(id, CLAP_EXT_TAIL) == 0) return &_ow_host_ext_tail;
+        if (strcmp(id, CLAP_EXT_STATE) == 0) return &_ow_host_ext_state;
+        if (strcmp(id, CLAP_EXT_GUI) == 0) return &_ow_host_ext_gui;
+        if (strcmp(id, CLAP_EXT_AUDIO_PORTS) == 0) return &_ow_host_ext_audio_ports;
+        if (strcmp(id, CLAP_EXT_AUDIO_PORTS_CONFIG) == 0) return &_ow_host_ext_audio_ports_cfg;
+        if (strcmp(id, CLAP_EXT_NOTE_PORTS) == 0) return &_ow_host_ext_note_ports;
+        if (strcmp(id, CLAP_EXT_NOTE_NAME) == 0) return &_ow_host_ext_note_name;
+        if (strcmp(id, CLAP_EXT_VOICE_INFO) == 0) return &_ow_host_ext_voice_info;
+        if (strcmp(id, CLAP_EXT_REMOTE_CONTROLS) == 0) return &_ow_host_ext_remote_controls;
+        if (strcmp(id, CLAP_EXT_TRACK_INFO) == 0) return &_ow_host_ext_track_info;
+        if (strcmp(id, CLAP_EXT_TIMER_SUPPORT) == 0) return &_ow_host_ext_timer;
+        return NULL;
+    }
+
+    void *_ow_clap_host_create(const char *name, const char *vendor, const char *url, const char *version) {
+        _OwClapHostCtx *c = (_OwClapHostCtx *)calloc(1, sizeof(_OwClapHostCtx));
+        if (!c) return NULL;
+        strncpy(c->name, name ? name : "OwiftHost", sizeof(c->name) - 1);
+        strncpy(c->vendor, vendor ? vendor : "Owift", sizeof(c->vendor) - 1);
+        strncpy(c->url, url ? url : "https://github.com/owift", sizeof(c->url) - 1);
+        strncpy(c->version, version ? version : "1.0.0", sizeof(c->version) - 1);
+        strncpy(c->track_name, "Track 1", sizeof(c->track_name) - 1);
+        c->track_channels = 2;
+        c->track_color = (clap_color_t){ 255, 90, 170, 255 };
+        c->log_array = (void *)CFBridgingRetain([NSMutableArray array]);
+
+        c->host.clap_version = (clap_version_t)CLAP_VERSION_INIT;
+        c->host.host_data = c;
+        c->host.name = c->name;
+        c->host.vendor = c->vendor;
+        c->host.url = c->url;
+        c->host.version = c->version;
+        c->host.get_extension = _ow_full_host_get_ext;
+        c->host.request_restart = _ow_host_req_restart;
+        c->host.request_process = _ow_host_req_process;
+        c->host.request_callback = _ow_host_req_callback;
+        return c;
+    }
+
+    void _ow_clap_host_destroy(void *rawHost) {
+        _OwClapHostCtx *c = (_OwClapHostCtx *)rawHost;
+        if (!c) return;
+        if (c->log_array) {
+            CFRelease((CFTypeRef)c->log_array);
+            c->log_array = NULL;
+        }
+        free(c);
+    }
+
+    void _ow_clap_host_set_track_info(void *rawHost, const char *trackName, int32_t channels, uint8_t r, uint8_t g, uint8_t b, BOOL isReturn, BOOL isBus, BOOL isMaster) {
+        _OwClapHostCtx *c = (_OwClapHostCtx *)rawHost;
+        if (!c) return;
+        strncpy(c->track_name, trackName ? trackName : "", sizeof(c->track_name) - 1);
+        c->track_channels = channels;
+        c->track_color = (clap_color_t){ 255, r, g, b };
+        c->track_is_return = isReturn ? true : false;
+        c->track_is_bus = isBus ? true : false;
+        c->track_is_master = isMaster ? true : false;
+    }
+
+    int32_t _ow_clap_host_get_flag(void *rawHost, int32_t which) {
+        _OwClapHostCtx *c = (_OwClapHostCtx *)rawHost;
+        if (!c) return 0;
+        switch (which) {
+            case 0: return c->restart_requested ? 1 : 0;
+            case 1: return c->process_requested ? 1 : 0;
+            case 2: return c->callback_requested ? 1 : 0;
+            case 3: return (int32_t)c->params_rescan_flags;
+            case 4: return c->params_flush_requested ? 1 : 0;
+            case 5: return c->latency_changed ? 1 : 0;
+            case 6: return c->tail_changed ? 1 : 0;
+            case 7: return c->state_dirty ? 1 : 0;
+            case 8: return c->gui_resize_requested ? 1 : 0;
+            case 9: return (int32_t)c->gui_req_w;
+            case 10: return (int32_t)c->gui_req_h;
+            case 11: return c->gui_closed ? 1 : 0;
+            default: return 0;
+        }
+    }
+
+    void _ow_clap_host_clear_flags(void *rawHost) {
+        _OwClapHostCtx *c = (_OwClapHostCtx *)rawHost;
+        if (!c) return;
+        c->restart_requested = false;
+        c->process_requested = false;
+        c->callback_requested = false;
+        c->params_rescan_flags = 0;
+        c->params_flush_requested = false;
+        c->latency_changed = false;
+        c->tail_changed = false;
+        c->state_dirty = false;
+        c->audio_ports_changed = false;
+        c->note_ports_changed = false;
+        c->note_name_changed = false;
+        c->voice_info_changed = false;
+        c->remote_controls_changed = false;
+        c->gui_resize_requested = false;
+        c->gui_closed = false;
+    }
+
+    NSArray *_ow_clap_host_drain_logs(void *rawHost) {
+        _OwClapHostCtx *c = (_OwClapHostCtx *)rawHost;
+        if (!c || !c->log_array) return @[];
+        NSMutableArray *arr = (__bridge NSMutableArray *)c->log_array;
+        @synchronized(arr) {
+            NSArray *copy = [arr copy];
+            [arr removeAllObjects];
+            return copy;
+        }
+    }
+
+    // ---- Plugin Instance Wrapper (Lifecycle + Events + Transport + All Extensions + Cocoa GUI) ----
+
+    typedef struct {
+        const clap_plugin_t *plugin;
+        _OwClapHostCtx *host_ctx;
+        _OwClapEventQueue in_q;
+        _OwClapEventQueue out_q;
+        clap_event_transport_t transport;
+        bool has_transport;
+        bool initialized;
+        bool active;
+        bool processing;
+        bool gui_created;
+        void *gui_window; // CFBridgingRetain(NSWindow)
+    } _OwClapInst;
+
+    void *_ow_clap_inst_create(void *rawEntry, void *rawHost, const char *pluginId) {
+        if (!rawEntry || !rawHost || !pluginId) return NULL;
+        const clap_plugin_entry_t *entry = (const clap_plugin_entry_t *)rawEntry;
+        _OwClapHostCtx *hctx = (_OwClapHostCtx *)rawHost;
+        if (!entry->get_factory) return NULL;
+        const clap_plugin_factory_t *factory =
+            (const clap_plugin_factory_t *)entry->get_factory(CLAP_PLUGIN_FACTORY_ID);
+        if (!factory || !factory->create_plugin) return NULL;
+        const clap_plugin_t *pl = factory->create_plugin(factory, &hctx->host, pluginId);
+        if (!pl) return NULL;
+        _OwClapInst *inst = (_OwClapInst *)calloc(1, sizeof(_OwClapInst));
+        if (!inst) {
+            if (pl->destroy) pl->destroy(pl);
+            return NULL;
+        }
+        inst->plugin = pl;
+        inst->host_ctx = hctx;
+        _ow_evq_init(&inst->in_q);
+        _ow_evq_init(&inst->out_q);
+        inst->transport.header.size = sizeof(clap_event_transport_t);
+        inst->transport.header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+        inst->transport.header.type = CLAP_EVENT_TRANSPORT;
+        return inst;
+    }
+
+    void _ow_clap_inst_gui_close_window(void *rawInst);
+
+    void _ow_clap_inst_destroy(void *rawInst) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst) return;
+        _ow_clap_inst_gui_close_window(rawInst);
+        if (inst->plugin) {
+            if (inst->gui_created) {
+                const clap_plugin_gui_t *gui = (const clap_plugin_gui_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_GUI);
+                if (gui && gui->destroy) gui->destroy(inst->plugin);
+                inst->gui_created = false;
+            }
+            if (inst->processing && inst->plugin->stop_processing) {
+                inst->plugin->stop_processing(inst->plugin);
+                inst->processing = false;
+            }
+            if (inst->active && inst->plugin->deactivate) {
+                inst->plugin->deactivate(inst->plugin);
+                inst->active = false;
+            }
+            if (inst->plugin->destroy) inst->plugin->destroy(inst->plugin);
+            inst->plugin = NULL;
+        }
+        free(inst);
+    }
+
+    BOOL _ow_clap_inst_init(void *rawInst) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->plugin->init) return NO;
+        inst->initialized = inst->plugin->init(inst->plugin);
+        return inst->initialized ? YES : NO;
+    }
+
+    BOOL _ow_clap_inst_activate(void *rawInst, double sr, int32_t minF, int32_t maxF) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->plugin->activate) return NO;
+        inst->active = inst->plugin->activate(inst->plugin, sr, (uint32_t)minF, (uint32_t)maxF);
+        return inst->active ? YES : NO;
+    }
+
+    void _ow_clap_inst_deactivate(void *rawInst) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->active) return;
+        if (inst->processing && inst->plugin->stop_processing) {
+            inst->plugin->stop_processing(inst->plugin);
+            inst->processing = false;
+        }
+        if (inst->plugin->deactivate) inst->plugin->deactivate(inst->plugin);
+        inst->active = false;
+    }
+
+    BOOL _ow_clap_inst_start_proc(void *rawInst) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->plugin->start_processing) return NO;
+        inst->processing = inst->plugin->start_processing(inst->plugin);
+        return inst->processing ? YES : NO;
+    }
+
+    void _ow_clap_inst_stop_proc(void *rawInst) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->processing) return;
+        if (inst->plugin->stop_processing) inst->plugin->stop_processing(inst->plugin);
+        inst->processing = false;
+    }
+
+    void _ow_clap_inst_reset(void *rawInst) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (inst && inst->plugin && inst->plugin->reset) inst->plugin->reset(inst->plugin);
+    }
+
+    void _ow_clap_inst_on_main_thread(void *rawInst) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (inst && inst->plugin && inst->plugin->on_main_thread) inst->plugin->on_main_thread(inst->plugin);
+    }
+
+    // ---- Real-Time Event Queueing (0-ARC safe) ----
+
+    void _ow_clap_ev_clear(void *rawInst) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (inst) { inst->in_q.count = 0; inst->out_q.count = 0; }
+    }
+
+    BOOL _ow_clap_ev_push_note(void *rawInst, int32_t evType, uint32_t sampleTime, int16_t port, int16_t ch, int16_t key, int32_t noteId, double velocity) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || inst->in_q.count >= OW_CLAP_MAX_EVENTS) return NO;
+        clap_event_note_t *ev = &inst->in_q.events[inst->in_q.count].note;
+        memset(ev, 0, sizeof(*ev));
+        ev->header.size = sizeof(clap_event_note_t);
+        ev->header.time = sampleTime;
+        ev->header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+        ev->header.type = (uint16_t)evType;
+        ev->note_id = noteId;
+        ev->port_index = port;
+        ev->channel = ch;
+        ev->key = key;
+        ev->velocity = velocity;
+        inst->in_q.count++;
+        return YES;
+    }
+
+    BOOL _ow_clap_ev_push_note_expr(void *rawInst, uint32_t sampleTime, int32_t exprId, int16_t port, int16_t ch, int16_t key, int32_t noteId, double value) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || inst->in_q.count >= OW_CLAP_MAX_EVENTS) return NO;
+        clap_event_note_expression_t *ev = &inst->in_q.events[inst->in_q.count].note_expr;
+        memset(ev, 0, sizeof(*ev));
+        ev->header.size = sizeof(clap_event_note_expression_t);
+        ev->header.time = sampleTime;
+        ev->header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+        ev->header.type = CLAP_EVENT_NOTE_EXPRESSION;
+        ev->expression_id = (clap_note_expression)exprId;
+        ev->note_id = noteId;
+        ev->port_index = port;
+        ev->channel = ch;
+        ev->key = key;
+        ev->value = value;
+        inst->in_q.count++;
+        return YES;
+    }
+
+    BOOL _ow_clap_ev_push_param_value(void *rawInst, uint32_t sampleTime, uint32_t paramId, double value, int16_t port, int16_t ch, int16_t key, int32_t noteId) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || inst->in_q.count >= OW_CLAP_MAX_EVENTS) return NO;
+        clap_event_param_value_t *ev = &inst->in_q.events[inst->in_q.count].param_value;
+        memset(ev, 0, sizeof(*ev));
+        ev->header.size = sizeof(clap_event_param_value_t);
+        ev->header.time = sampleTime;
+        ev->header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+        ev->header.type = CLAP_EVENT_PARAM_VALUE;
+        ev->param_id = paramId;
+        ev->note_id = noteId;
+        ev->port_index = port;
+        ev->channel = ch;
+        ev->key = key;
+        ev->value = value;
+        inst->in_q.count++;
+        return YES;
+    }
+
+    BOOL _ow_clap_ev_push_param_mod(void *rawInst, uint32_t sampleTime, uint32_t paramId, double amount, int16_t port, int16_t ch, int16_t key, int32_t noteId) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || inst->in_q.count >= OW_CLAP_MAX_EVENTS) return NO;
+        clap_event_param_mod_t *ev = &inst->in_q.events[inst->in_q.count].param_mod;
+        memset(ev, 0, sizeof(*ev));
+        ev->header.size = sizeof(clap_event_param_mod_t);
+        ev->header.time = sampleTime;
+        ev->header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+        ev->header.type = CLAP_EVENT_PARAM_MOD;
+        ev->param_id = paramId;
+        ev->note_id = noteId;
+        ev->port_index = port;
+        ev->channel = ch;
+        ev->key = key;
+        ev->amount = amount;
+        inst->in_q.count++;
+        return YES;
+    }
+
+    BOOL _ow_clap_ev_push_midi(void *rawInst, uint32_t sampleTime, uint16_t port, uint8_t b0, uint8_t b1, uint8_t b2) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || inst->in_q.count >= OW_CLAP_MAX_EVENTS) return NO;
+        clap_event_midi_t *ev = &inst->in_q.events[inst->in_q.count].midi;
+        memset(ev, 0, sizeof(*ev));
+        ev->header.size = sizeof(clap_event_midi_t);
+        ev->header.time = sampleTime;
+        ev->header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+        ev->header.type = CLAP_EVENT_MIDI;
+        ev->port_index = port;
+        ev->data[0] = b0;
+        ev->data[1] = b1;
+        ev->data[2] = b2;
+        inst->in_q.count++;
+        return YES;
+    }
+
+    void _ow_clap_set_transport(void *rawInst, BOOL playing, BOOL recording, BOOL looping, double tempo, double songPosBeats, double barStartBeats, int32_t barNumber, double loopStartBeats, double loopEndBeats, uint16_t tsNum, uint16_t tsDen) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst) return;
+        clap_event_transport_t *t = &inst->transport;
+        uint32_t fl = CLAP_TRANSPORT_HAS_TEMPO | CLAP_TRANSPORT_HAS_BEATS_TIMELINE | CLAP_TRANSPORT_HAS_TIME_SIGNATURE;
+        if (playing) fl |= CLAP_TRANSPORT_IS_PLAYING;
+        if (recording) fl |= CLAP_TRANSPORT_IS_RECORDING;
+        if (looping) fl |= CLAP_TRANSPORT_IS_LOOP_ACTIVE;
+        t->flags = fl;
+        t->tempo = tempo;
+        t->tempo_inc = 0.0;
+        t->song_pos_beats = (clap_beattime)(songPosBeats * (double)CLAP_BEATTIME_FACTOR);
+        t->bar_start = (clap_beattime)(barStartBeats * (double)CLAP_BEATTIME_FACTOR);
+        t->bar_number = barNumber;
+        t->loop_start_beats = (clap_beattime)(loopStartBeats * (double)CLAP_BEATTIME_FACTOR);
+        t->loop_end_beats = (clap_beattime)(loopEndBeats * (double)CLAP_BEATTIME_FACTOR);
+        t->tsig_num = tsNum;
+        t->tsig_denom = tsDen;
+        inst->has_transport = true;
+    }
+
+    // 0-ARC real-time stereo processing entry point (safe to call from CoreAudio callback)
+    int32_t _ow_clap_process_stereo_raw(void *rawInst, float *inL, float *inR, float *outL, float *outR, int32_t frames, int64_t steadyTime) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->plugin->process || frames <= 0) return CLAP_PROCESS_ERROR;
+        inst->out_q.count = 0;
+        float *inPtrs[2] = { inL, inR };
+        float *outPtrs[2] = { outL, outR };
+        clap_audio_buffer_t inBus = { .data32 = inPtrs, .data64 = NULL, .channel_count = 2, .latency = 0, .constant_mask = 0 };
+        clap_audio_buffer_t outBus = { .data32 = outPtrs, .data64 = NULL, .channel_count = 2, .latency = 0, .constant_mask = 0 };
+        clap_process_t proc = {
+            .steady_time = steadyTime,
+            .frames_count = (uint32_t)frames,
+            .transport = inst->has_transport ? &inst->transport : NULL,
+            .audio_inputs = (inL && inR) ? &inBus : NULL,
+            .audio_outputs = &outBus,
+            .audio_inputs_count = (inL && inR) ? 1 : 0,
+            .audio_outputs_count = 1,
+            .in_events = &inst->in_q.in_iface,
+            .out_events = &inst->out_q.out_iface,
+        };
+        if (inst->host_ctx) {
+            inst->host_ctx->audio_thread = pthread_self();
+            inst->host_ctx->in_audio_callback = true;
+        }
+        clap_process_status st = inst->plugin->process(inst->plugin, &proc);
+        if (inst->host_ctx) inst->host_ctx->in_audio_callback = false;
+        inst->in_q.count = 0;
+        return (int32_t)st;
+    }
+
+    int32_t _ow_clap_out_ev_count(void *rawInst) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        return inst ? (int32_t)inst->out_q.count : 0;
+    }
+
+    int32_t _ow_clap_out_ev_type(void *rawInst, int32_t idx) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || idx < 0 || (uint32_t)idx >= inst->out_q.count) return -1;
+        return (int32_t)inst->out_q.events[idx].header.type;
+    }
+
+    double _ow_clap_out_ev_value(void *rawInst, int32_t idx) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || idx < 0 || (uint32_t)idx >= inst->out_q.count) return 0.0;
+        uint16_t t = inst->out_q.events[idx].header.type;
+        if (t == CLAP_EVENT_PARAM_VALUE) return inst->out_q.events[idx].param_value.value;
+        if (t == CLAP_EVENT_PARAM_MOD) return inst->out_q.events[idx].param_mod.amount;
+        if (t == CLAP_EVENT_NOTE_ON || t == CLAP_EVENT_NOTE_OFF) return inst->out_q.events[idx].note.velocity;
+        return 0.0;
+    }
+
+    uint32_t _ow_clap_out_ev_id(void *rawInst, int32_t idx) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || idx < 0 || (uint32_t)idx >= inst->out_q.count) return 0;
+        uint16_t t = inst->out_q.events[idx].header.type;
+        if (t == CLAP_EVENT_PARAM_VALUE) return inst->out_q.events[idx].param_value.param_id;
+        if (t == CLAP_EVENT_PARAM_MOD) return inst->out_q.events[idx].param_mod.param_id;
+        if (t == CLAP_EVENT_NOTE_ON || t == CLAP_EVENT_NOTE_OFF) return (uint32_t)inst->out_q.events[idx].note.key;
+        return 0;
+    }
+
+    // ---- CLAP_EXT_PARAMS ----
+
+    int32_t _ow_clap_params_count(void *rawInst) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->plugin->get_extension) return 0;
+        const clap_plugin_params_t *ext = (const clap_plugin_params_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_PARAMS);
+        if (!ext || !ext->count) return 0;
+        return (int32_t)ext->count(inst->plugin);
+    }
+
+    BOOL _ow_clap_params_get_info(void *rawInst, int32_t idx, uint32_t *outId, uint32_t *outFlags, double *outMin, double *outMax, double *outDef) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->plugin->get_extension) return NO;
+        const clap_plugin_params_t *ext = (const clap_plugin_params_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_PARAMS);
+        if (!ext || !ext->get_info) return NO;
+        clap_param_info_t info;
+        memset(&info, 0, sizeof(info));
+        if (!ext->get_info(inst->plugin, (uint32_t)idx, &info)) return NO;
+        if (outId) *outId = info.id;
+        if (outFlags) *outFlags = info.flags;
+        if (outMin) *outMin = info.min_value;
+        if (outMax) *outMax = info.max_value;
+        if (outDef) *outDef = info.default_value;
+        return YES;
+    }
+
+    NSString *_ow_clap_params_get_str(void *rawInst, int32_t idx, int32_t fieldId) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->plugin->get_extension) return @"";
+        const clap_plugin_params_t *ext = (const clap_plugin_params_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_PARAMS);
+        if (!ext || !ext->get_info) return @"";
+        clap_param_info_t info;
+        memset(&info, 0, sizeof(info));
+        if (!ext->get_info(inst->plugin, (uint32_t)idx, &info)) return @"";
+        return [NSString stringWithUTF8String:(fieldId == 0 ? info.name : info.module)];
+    }
+
+    BOOL _ow_clap_params_get_value(void *rawInst, uint32_t pid, double *outVal) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->plugin->get_extension) return NO;
+        const clap_plugin_params_t *ext = (const clap_plugin_params_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_PARAMS);
+        if (!ext || !ext->get_value) return NO;
+        return ext->get_value(inst->plugin, pid, outVal) ? YES : NO;
+    }
+
+    NSString *_ow_clap_params_val_to_text(void *rawInst, uint32_t pid, double val) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->plugin->get_extension) return @"";
+        const clap_plugin_params_t *ext = (const clap_plugin_params_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_PARAMS);
+        if (!ext || !ext->value_to_text) return @"";
+        char buf[128];
+        memset(buf, 0, sizeof(buf));
+        if (!ext->value_to_text(inst->plugin, pid, val, buf, sizeof(buf))) return @"";
+        return [NSString stringWithUTF8String:buf];
+    }
+
+    BOOL _ow_clap_params_text_to_val(void *rawInst, uint32_t pid, const char *txt, double *outVal) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->plugin->get_extension || !txt) return NO;
+        const clap_plugin_params_t *ext = (const clap_plugin_params_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_PARAMS);
+        if (!ext || !ext->text_to_value) return NO;
+        return ext->text_to_value(inst->plugin, pid, txt, outVal) ? YES : NO;
+    }
+
+    void _ow_clap_params_flush(void *rawInst) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->plugin->get_extension) return;
+        const clap_plugin_params_t *ext = (const clap_plugin_params_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_PARAMS);
+        if (!ext || !ext->flush) return;
+        inst->out_q.count = 0;
+        ext->flush(inst->plugin, &inst->in_q.in_iface, &inst->out_q.out_iface);
+        inst->in_q.count = 0;
+    }
+
+    // ---- CLAP_EXT_STATE & CLAP_EXT_STATE_CONTEXT ----
+
+    static int64_t _ow_ostream_write(const clap_ostream_t *s, const void *buf, uint64_t size) {
+        NSMutableData *data = (__bridge NSMutableData *)s->ctx;
+        if (!data || !buf) return -1;
+        [data appendBytes:buf length:(NSUInteger)size];
+        return (int64_t)size;
+    }
+    typedef struct {
+        const uint8_t *bytes;
+        size_t len;
+        size_t pos;
+    } _OwIStreamCtx;
+    static int64_t _ow_istream_read(const clap_istream_t *s, void *buf, uint64_t size) {
+        _OwIStreamCtx *c = (_OwIStreamCtx *)s->ctx;
+        if (!c || !buf) return -1;
+        size_t rem = c->len - c->pos;
+        if (rem == 0) return 0;
+        size_t n = (size < rem) ? (size_t)size : rem;
+        memcpy(buf, c->bytes + c->pos, n);
+        c->pos += n;
+        return (int64_t)n;
+    }
+
+    NSString *_ow_clap_state_save_b64(void *rawInst, int32_t ctxType) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->plugin->get_extension) return nil;
+        NSMutableData *buf = [NSMutableData data];
+        clap_ostream_t os = { .ctx = (__bridge void *)buf, .write = _ow_ostream_write };
+        bool ok = false;
+        if (ctxType > 0) {
+            const clap_plugin_state_context_t *sc = (const clap_plugin_state_context_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_STATE_CONTEXT);
+            if (sc && sc->save) ok = sc->save(inst->plugin, &os, (uint32_t)ctxType);
+        }
+        if (!ok) {
+            const clap_plugin_state_t *st = (const clap_plugin_state_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_STATE);
+            if (st && st->save) ok = st->save(inst->plugin, &os);
+        }
+        if (!ok) return nil;
+        return [buf base64EncodedStringWithOptions:0];
+    }
+
+    BOOL _ow_clap_state_load_b64(void *rawInst, NSString *b64, int32_t ctxType) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->plugin->get_extension || !b64) return NO;
+        NSData *data = [[NSData alloc] initWithBase64EncodedString:b64 options:0];
+        if (!data) return NO;
+        _OwIStreamCtx ic = { .bytes = (const uint8_t *)data.bytes, .len = data.length, .pos = 0 };
+        clap_istream_t is = { .ctx = &ic, .read = _ow_istream_read };
+        if (ctxType > 0) {
+            const clap_plugin_state_context_t *sc = (const clap_plugin_state_context_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_STATE_CONTEXT);
+            if (sc && sc->load) return sc->load(inst->plugin, &is, (uint32_t)ctxType) ? YES : NO;
+        }
+        const clap_plugin_state_t *st = (const clap_plugin_state_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_STATE);
+        if (st && st->load) return st->load(inst->plugin, &is) ? YES : NO;
+        return NO;
+    }
+
+    // ---- CLAP_EXT_AUDIO_PORTS, AUDIO_PORTS_CONFIG, AUDIO_PORTS_ACTIVATION, NOTE_PORTS ----
+
+    int32_t _ow_clap_audio_ports_count(void *rawInst, BOOL isInput) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->plugin->get_extension) return 0;
+        const clap_plugin_audio_ports_t *ext = (const clap_plugin_audio_ports_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_AUDIO_PORTS);
+        if (!ext || !ext->count) return 0;
+        return (int32_t)ext->count(inst->plugin, isInput ? true : false);
+    }
+
+    BOOL _ow_clap_audio_ports_get(void *rawInst, int32_t idx, BOOL isInput, uint32_t *outId, uint32_t *outCh, uint32_t *outFlags) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->plugin->get_extension) return NO;
+        const clap_plugin_audio_ports_t *ext = (const clap_plugin_audio_ports_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_AUDIO_PORTS);
+        if (!ext || !ext->get) return NO;
+        clap_audio_port_info_t info;
+        memset(&info, 0, sizeof(info));
+        if (!ext->get(inst->plugin, (uint32_t)idx, isInput ? true : false, &info)) return NO;
+        if (outId) *outId = info.id;
+        if (outCh) *outCh = info.channel_count;
+        if (outFlags) *outFlags = info.flags;
+        return YES;
+    }
+
+    NSString *_ow_clap_audio_ports_get_str(void *rawInst, int32_t idx, BOOL isInput, int32_t fieldId) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->plugin->get_extension) return @"";
+        const clap_plugin_audio_ports_t *ext = (const clap_plugin_audio_ports_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_AUDIO_PORTS);
+        if (!ext || !ext->get) return @"";
+        clap_audio_port_info_t info;
+        memset(&info, 0, sizeof(info));
+        if (!ext->get(inst->plugin, (uint32_t)idx, isInput ? true : false, &info)) return @"";
+        if (fieldId == 0) return [NSString stringWithUTF8String:info.name];
+        return info.port_type ? [NSString stringWithUTF8String:info.port_type] : @"";
+    }
+
+    int32_t _ow_clap_audio_ports_cfg_count(void *rawInst) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->plugin->get_extension) return 0;
+        const clap_plugin_audio_ports_config_t *ext = (const clap_plugin_audio_ports_config_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_AUDIO_PORTS_CONFIG);
+        if (!ext || !ext->count) return 0;
+        return (int32_t)ext->count(inst->plugin);
+    }
+
+    BOOL _ow_clap_audio_ports_cfg_select(void *rawInst, uint32_t cfgId) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->plugin->get_extension) return NO;
+        const clap_plugin_audio_ports_config_t *ext = (const clap_plugin_audio_ports_config_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_AUDIO_PORTS_CONFIG);
+        if (!ext || !ext->select) return NO;
+        return ext->select(inst->plugin, cfgId) ? YES : NO;
+    }
+
+    BOOL _ow_clap_audio_port_set_active(void *rawInst, BOOL isInput, int32_t portIdx, BOOL isActive) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->plugin->get_extension) return NO;
+        const clap_plugin_audio_ports_activation_t *ext = (const clap_plugin_audio_ports_activation_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_AUDIO_PORTS_ACTIVATION);
+        if (!ext || !ext->set_active) return NO;
+        return ext->set_active(inst->plugin, isInput ? true : false, (uint32_t)portIdx, isActive ? true : false, 32) ? YES : NO;
+    }
+
+    int32_t _ow_clap_note_ports_count(void *rawInst, BOOL isInput) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->plugin->get_extension) return 0;
+        const clap_plugin_note_ports_t *ext = (const clap_plugin_note_ports_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_NOTE_PORTS);
+        if (!ext || !ext->count) return 0;
+        return (int32_t)ext->count(inst->plugin, isInput ? true : false);
+    }
+
+    BOOL _ow_clap_note_ports_get(void *rawInst, int32_t idx, BOOL isInput, uint32_t *outId, uint32_t *outSupported, uint32_t *outPreferred) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->plugin->get_extension) return NO;
+        const clap_plugin_note_ports_t *ext = (const clap_plugin_note_ports_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_NOTE_PORTS);
+        if (!ext || !ext->get) return NO;
+        clap_note_port_info_t info;
+        memset(&info, 0, sizeof(info));
+        if (!ext->get(inst->plugin, (uint32_t)idx, isInput ? true : false, &info)) return NO;
+        if (outId) *outId = info.id;
+        if (outSupported) *outSupported = info.supported_dialects;
+        if (outPreferred) *outPreferred = info.preferred_dialect;
+        return YES;
+    }
+
+    NSString *_ow_clap_note_ports_get_name(void *rawInst, int32_t idx, BOOL isInput) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->plugin->get_extension) return @"";
+        const clap_plugin_note_ports_t *ext = (const clap_plugin_note_ports_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_NOTE_PORTS);
+        if (!ext || !ext->get) return @"";
+        clap_note_port_info_t info;
+        memset(&info, 0, sizeof(info));
+        if (!ext->get(inst->plugin, (uint32_t)idx, isInput ? true : false, &info)) return @"";
+        return [NSString stringWithUTF8String:info.name];
+    }
+
+    // ---- Latency, Tail, Render, NoteName, VoiceInfo, RemoteControls, PresetLoad, ParamIndication ----
+
+    uint32_t _ow_clap_latency(void *rawInst) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->plugin->get_extension) return 0;
+        const clap_plugin_latency_t *ext = (const clap_plugin_latency_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_LATENCY);
+        return (ext && ext->get) ? ext->get(inst->plugin) : 0;
+    }
+
+    uint32_t _ow_clap_tail(void *rawInst) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->plugin->get_extension) return 0;
+        const clap_plugin_tail_t *ext = (const clap_plugin_tail_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_TAIL);
+        return (ext && ext->get) ? ext->get(inst->plugin) : 0;
+    }
+
+    BOOL _ow_clap_render_set_mode(void *rawInst, BOOL realtime) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->plugin->get_extension) return NO;
+        const clap_plugin_render_t *ext = (const clap_plugin_render_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_RENDER);
+        if (!ext || !ext->set) return NO;
+        return ext->set(inst->plugin, realtime ? CLAP_RENDER_REALTIME : CLAP_RENDER_OFFLINE) ? YES : NO;
+    }
+
+    int32_t _ow_clap_note_name_count(void *rawInst) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->plugin->get_extension) return 0;
+        const clap_plugin_note_name_t *ext = (const clap_plugin_note_name_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_NOTE_NAME);
+        return (ext && ext->count) ? (int32_t)ext->count(inst->plugin) : 0;
+    }
+
+    BOOL _ow_clap_note_name_get(void *rawInst, int32_t idx, int16_t *outPort, int16_t *outKey, int16_t *outCh) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->plugin->get_extension) return NO;
+        const clap_plugin_note_name_t *ext = (const clap_plugin_note_name_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_NOTE_NAME);
+        if (!ext || !ext->get) return NO;
+        clap_note_name_t nn;
+        memset(&nn, 0, sizeof(nn));
+        if (!ext->get(inst->plugin, (uint32_t)idx, &nn)) return NO;
+        if (outPort) *outPort = nn.port;
+        if (outKey) *outKey = nn.key;
+        if (outCh) *outCh = nn.channel;
+        return YES;
+    }
+
+    NSString *_ow_clap_note_name_get_str(void *rawInst, int32_t idx) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->plugin->get_extension) return @"";
+        const clap_plugin_note_name_t *ext = (const clap_plugin_note_name_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_NOTE_NAME);
+        if (!ext || !ext->get) return @"";
+        clap_note_name_t nn;
+        memset(&nn, 0, sizeof(nn));
+        if (!ext->get(inst->plugin, (uint32_t)idx, &nn)) return @"";
+        return [NSString stringWithUTF8String:nn.name];
+    }
+
+    BOOL _ow_clap_voice_info_get(void *rawInst, uint32_t *outCount, uint32_t *outCap, uint64_t *outFlags) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->plugin->get_extension) return NO;
+        const clap_plugin_voice_info_t *ext = (const clap_plugin_voice_info_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_VOICE_INFO);
+        if (!ext || !ext->get) return NO;
+        clap_voice_info_t vi;
+        memset(&vi, 0, sizeof(vi));
+        if (!ext->get(inst->plugin, &vi)) return NO;
+        if (outCount) *outCount = vi.voice_count;
+        if (outCap) *outCap = vi.voice_capacity;
+        if (outFlags) *outFlags = vi.flags;
+        return YES;
+    }
+
+    int32_t _ow_clap_rc_count(void *rawInst) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->plugin->get_extension) return 0;
+        const clap_plugin_remote_controls_t *ext = (const clap_plugin_remote_controls_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_REMOTE_CONTROLS);
+        return (ext && ext->count) ? (int32_t)ext->count(inst->plugin) : 0;
+    }
+
+    BOOL _ow_clap_rc_get(void *rawInst, int32_t idx, uint32_t *outPageId, uint32_t *outParamIds8) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->plugin->get_extension) return NO;
+        const clap_plugin_remote_controls_t *ext = (const clap_plugin_remote_controls_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_REMOTE_CONTROLS);
+        if (!ext || !ext->get) return NO;
+        clap_remote_controls_page_t pg;
+        memset(&pg, 0, sizeof(pg));
+        if (!ext->get(inst->plugin, (uint32_t)idx, &pg)) return NO;
+        if (outPageId) *outPageId = pg.page_id;
+        if (outParamIds8) {
+            for (int k = 0; k < CLAP_REMOTE_CONTROLS_COUNT; k++) outParamIds8[k] = pg.param_ids[k];
+        }
+        return YES;
+    }
+
+    NSString *_ow_clap_rc_get_str(void *rawInst, int32_t idx, int32_t fieldId) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->plugin->get_extension) return @"";
+        const clap_plugin_remote_controls_t *ext = (const clap_plugin_remote_controls_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_REMOTE_CONTROLS);
+        if (!ext || !ext->get) return @"";
+        clap_remote_controls_page_t pg;
+        memset(&pg, 0, sizeof(pg));
+        if (!ext->get(inst->plugin, (uint32_t)idx, &pg)) return @"";
+        return [NSString stringWithUTF8String:(fieldId == 0 ? pg.section_name : pg.page_name)];
+    }
+
+    BOOL _ow_clap_preset_load_file(void *rawInst, const char *path, const char *loadKey) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->plugin->get_extension || !path) return NO;
+        const clap_plugin_preset_load_t *ext = (const clap_plugin_preset_load_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_PRESET_LOAD);
+        if (!ext || !ext->from_location) return NO;
+        return ext->from_location(inst->plugin, CLAP_PRESET_DISCOVERY_LOCATION_FILE, path, loadKey) ? YES : NO;
+    }
+
+    void _ow_clap_param_indication_auto(void *rawInst, uint32_t pid, uint32_t state, uint8_t r, uint8_t g, uint8_t b) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->plugin->get_extension) return;
+        const clap_plugin_param_indication_t *ext = (const clap_plugin_param_indication_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_PARAM_INDICATION);
+        if (!ext || !ext->set_automation) return;
+        clap_color_t col = { 255, r, g, b };
+        ext->set_automation(inst->plugin, pid, state, &col);
+    }
+
+    // ---- CLAP_EXT_GUI (CLAP_WINDOW_API_COCOA + Native NSWindow Host) ----
+
+    BOOL _ow_clap_gui_supported(void *rawInst, BOOL isFloating) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->plugin->get_extension) return NO;
+        const clap_plugin_gui_t *gui = (const clap_plugin_gui_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_GUI);
+        if (!gui || !gui->is_api_supported) return NO;
+        return gui->is_api_supported(inst->plugin, CLAP_WINDOW_API_COCOA, isFloating ? true : false) ? YES : NO;
+    }
+
+    BOOL _ow_clap_gui_create(void *rawInst, BOOL isFloating) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->plugin->get_extension) return NO;
+        const clap_plugin_gui_t *gui = (const clap_plugin_gui_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_GUI);
+        if (!gui || !gui->create) return NO;
+        inst->gui_created = gui->create(inst->plugin, CLAP_WINDOW_API_COCOA, isFloating ? true : false);
+        return inst->gui_created ? YES : NO;
+    }
+
+    void _ow_clap_gui_destroy(void *rawInst) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->gui_created) return;
+        const clap_plugin_gui_t *gui = (const clap_plugin_gui_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_GUI);
+        if (gui && gui->destroy) gui->destroy(inst->plugin);
+        inst->gui_created = false;
+    }
+
+    BOOL _ow_clap_gui_get_size(void *rawInst, uint32_t *outW, uint32_t *outH) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->gui_created) return NO;
+        const clap_plugin_gui_t *gui = (const clap_plugin_gui_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_GUI);
+        if (!gui || !gui->get_size) return NO;
+        return gui->get_size(inst->plugin, outW, outH) ? YES : NO;
+    }
+
+    BOOL _ow_clap_gui_can_resize(void *rawInst) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->gui_created) return NO;
+        const clap_plugin_gui_t *gui = (const clap_plugin_gui_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_GUI);
+        return (gui && gui->can_resize && gui->can_resize(inst->plugin)) ? YES : NO;
+    }
+
+    BOOL _ow_clap_gui_set_size(void *rawInst, uint32_t w, uint32_t h) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->gui_created) return NO;
+        const clap_plugin_gui_t *gui = (const clap_plugin_gui_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_GUI);
+        if (!gui || !gui->set_size) return NO;
+        return gui->set_size(inst->plugin, w, h) ? YES : NO;
+    }
+
+    BOOL _ow_clap_gui_set_parent(void *rawInst, void *nsViewPtr) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->gui_created || !nsViewPtr) return NO;
+        const clap_plugin_gui_t *gui = (const clap_plugin_gui_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_GUI);
+        if (!gui || !gui->set_parent) return NO;
+        clap_window_t win;
+        memset(&win, 0, sizeof(win));
+        win.api = CLAP_WINDOW_API_COCOA;
+        win.cocoa = (clap_nsview)nsViewPtr;
+        return gui->set_parent(inst->plugin, &win) ? YES : NO;
+    }
+
+    BOOL _ow_clap_gui_show(void *rawInst) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->gui_created) return NO;
+        const clap_plugin_gui_t *gui = (const clap_plugin_gui_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_GUI);
+        return (gui && gui->show && gui->show(inst->plugin)) ? YES : NO;
+    }
+
+    BOOL _ow_clap_gui_hide(void *rawInst) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin || !inst->gui_created) return NO;
+        const clap_plugin_gui_t *gui = (const clap_plugin_gui_t *)inst->plugin->get_extension(inst->plugin, CLAP_EXT_GUI);
+        return (gui && gui->hide && gui->hide(inst->plugin)) ? YES : NO;
+    }
+
+    BOOL _ow_clap_inst_gui_open_window(void *rawInst, NSString *title) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->plugin) return NO;
+        if (!_ow_clap_gui_supported(rawInst, NO)) return NO;
+        if (!inst->gui_created) {
+            if (!_ow_clap_gui_create(rawInst, NO)) return NO;
+        }
+        uint32_t w = 640, h = 420;
+        _ow_clap_gui_get_size(rawInst, &w, &h);
+        if (w < 100) w = 640;
+        if (h < 80) h = 420;
+        if (!inst->gui_window) {
+            NSUInteger mask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable;
+            if (_ow_clap_gui_can_resize(rawInst)) mask |= NSWindowStyleMaskResizable;
+            NSWindow *win = [[NSWindow alloc] initWithContentRect:NSMakeRect(160, 160, (CGFloat)w, (CGFloat)h)
+                                                        styleMask:mask
+                                                          backing:NSBackingStoreBuffered
+                                                            defer:NO];
+            win.title = title ? title : @"CLAP Plugin";
+            [win setReleasedWhenClosed:NO];
+            inst->gui_window = (void *)CFBridgingRetain(win);
+            _ow_clap_gui_set_parent(rawInst, (__bridge void *)win.contentView);
+        }
+        _ow_clap_gui_show(rawInst);
+        NSWindow *win = (__bridge NSWindow *)inst->gui_window;
+        [win makeKeyAndOrderFront:nil];
+        return YES;
+    }
+
+    void _ow_clap_inst_gui_close_window(void *rawInst) {
+        _OwClapInst *inst = (_OwClapInst *)rawInst;
+        if (!inst || !inst->gui_window) return;
+        _ow_clap_gui_hide(rawInst);
+        NSWindow *win = (__bridge NSWindow *)inst->gui_window;
+        [win orderOut:nil];
+        CFRelease((CFTypeRef)inst->gui_window);
+        inst->gui_window = NULL;
+    }
+}
+
+// --- Constants ---
+let EV_NOTE_ON*: i32 = 0;
+let EV_NOTE_OFF*: i32 = 1;
+let EV_NOTE_CHOKE*: i32 = 2;
+let EV_NOTE_END*: i32 = 3;
+let EV_NOTE_EXPRESSION*: i32 = 4;
+let EV_PARAM_VALUE*: i32 = 5;
+let EV_PARAM_MOD*: i32 = 6;
+let EV_MIDI*: i32 = 10;
+
+let EXPR_VOLUME*: i32 = 0;
+let EXPR_PAN*: i32 = 1;
+let EXPR_TUNING*: i32 = 2;
+let EXPR_VIBRATO*: i32 = 3;
+let EXPR_EXPRESSION*: i32 = 4;
+let EXPR_BRIGHTNESS*: i32 = 5;
+let EXPR_PRESSURE*: i32 = 6;
+
+let PROCESS_ERROR*: i32 = 0;
+let PROCESS_CONTINUE*: i32 = 1;
+let PROCESS_CONTINUE_IF_NOT_QUIET*: i32 = 2;
+let PROCESS_TAIL*: i32 = 3;
+let PROCESS_SLEEP*: i32 = 4;
+
+let STATE_CTX_DEFAULT*: i32 = 0;
+let STATE_CTX_PRESET*: i32 = 1;
+let STATE_CTX_DUPLICATE*: i32 = 2;
+let STATE_CTX_PROJECT*: i32 = 3;
+
+let PARAM_IS_STEPPED*: ui32 = 1;
+let PARAM_IS_PERIODIC*: ui32 = 2;
+let PARAM_IS_HIDDEN*: ui32 = 4;
+let PARAM_IS_READONLY*: ui32 = 8;
+let PARAM_IS_BYPASS*: ui32 = 16;
+let PARAM_IS_AUTOMATABLE*: ui32 = 32;
+let PARAM_IS_AUTOMATABLE_PER_NOTE_ID*: ui32 = 64;
+let PARAM_IS_AUTOMATABLE_PER_KEY*: ui32 = 128;
+let PARAM_IS_AUTOMATABLE_PER_CHANNEL*: ui32 = 256;
+let PARAM_IS_AUTOMATABLE_PER_PORT*: ui32 = 512;
+let PARAM_IS_MODULATABLE*: ui32 = 1024;
+let PARAM_IS_MODULATABLE_PER_NOTE_ID*: ui32 = 2048;
+let PARAM_IS_MODULATABLE_PER_KEY*: ui32 = 4096;
+let PARAM_IS_MODULATABLE_PER_CHANNEL*: ui32 = 8192;
+let PARAM_IS_MODULATABLE_PER_PORT*: ui32 = 16384;
+let PARAM_REQUIRES_PROCESS*: ui32 = 32768;
+let PARAM_IS_ENUM*: ui32 = 65536;
+
+let NOTE_DIALECT_CLAP*: ui32 = 1;
+let NOTE_DIALECT_MIDI*: ui32 = 2;
+let NOTE_DIALECT_MIDI_MPE*: ui32 = 4;
+let NOTE_DIALECT_MIDI2*: ui32 = 8;
+
+// --- C Bridge Declarations ---
+extern "C" fn _ow_clap_host_create(name: @cStr, vendor: @cStr, url: @cStr, version: @cStr) -> @cPtr;
+extern "C" fn _ow_clap_host_destroy(rawHost: @cPtr) -> void;
+extern "C" fn _ow_clap_host_set_track_info(rawHost: @cPtr, trackName: @cStr, channels: i32, r: ui8, g: ui8, b: ui8, isReturn: bool, isBus: bool, isMaster: bool) -> void;
+extern "C" fn _ow_clap_host_get_flag(rawHost: @cPtr, which: i32) -> i32;
+extern "C" fn _ow_clap_host_clear_flags(rawHost: @cPtr) -> void;
+extern "C" fn _ow_clap_host_drain_logs(rawHost: @cPtr) -> [String];
+
+extern "C" fn _ow_clap_inst_create(rawEntry: @cPtr, rawHost: @cPtr, pluginId: @cStr) -> @cPtr;
+extern "C" fn _ow_clap_inst_destroy(rawInst: @cPtr) -> void;
+extern "C" fn _ow_clap_inst_init(rawInst: @cPtr) -> bool;
+extern "C" fn _ow_clap_inst_activate(rawInst: @cPtr, sr: f64, minF: i32, maxF: i32) -> bool;
+extern "C" fn _ow_clap_inst_deactivate(rawInst: @cPtr) -> void;
+extern "C" fn _ow_clap_inst_start_proc(rawInst: @cPtr) -> bool;
+extern "C" fn _ow_clap_inst_stop_proc(rawInst: @cPtr) -> void;
+extern "C" fn _ow_clap_inst_reset(rawInst: @cPtr) -> void;
+extern "C" fn _ow_clap_inst_on_main_thread(rawInst: @cPtr) -> void;
+
+extern "C" fn _ow_clap_ev_clear(rawInst: @cPtr) -> void;
+extern "C" fn _ow_clap_ev_push_note(rawInst: @cPtr, evType: i32, sampleTime: ui32, port: i16, ch: i16, key: i16, noteId: i32, velocity: f64) -> bool;
+extern "C" fn _ow_clap_ev_push_note_expr(rawInst: @cPtr, sampleTime: ui32, exprId: i32, port: i16, ch: i16, key: i16, noteId: i32, value: f64) -> bool;
+extern "C" fn _ow_clap_ev_push_param_value(rawInst: @cPtr, sampleTime: ui32, paramId: ui32, value: f64, port: i16, ch: i16, key: i16, noteId: i32) -> bool;
+extern "C" fn _ow_clap_ev_push_param_mod(rawInst: @cPtr, sampleTime: ui32, paramId: ui32, amount: f64, port: i16, ch: i16, key: i16, noteId: i32) -> bool;
+extern "C" fn _ow_clap_ev_push_midi(rawInst: @cPtr, sampleTime: ui32, port: ui16, b0: ui8, b1: ui8, b2: ui8) -> bool;
+extern "C" fn _ow_clap_set_transport(rawInst: @cPtr, playing: bool, recording: bool, looping: bool, tempo: f64, songPosBeats: f64, barStartBeats: f64, barNumber: i32, loopStartBeats: f64, loopEndBeats: f64, tsNum: ui16, tsDen: ui16) -> void;
+extern "C" fn _ow_clap_process_stereo_raw(rawInst: @cPtr, inL: @cPtr<f32>, inR: @cPtr<f32>, outL: @cPtr<f32>, outR: @cPtr<f32>, frames: i32, steadyTime: i64) -> i32;
+extern "C" fn _ow_clap_out_ev_count(rawInst: @cPtr) -> i32;
+extern "C" fn _ow_clap_out_ev_type(rawInst: @cPtr, idx: i32) -> i32;
+extern "C" fn _ow_clap_out_ev_value(rawInst: @cPtr, idx: i32) -> f64;
+extern "C" fn _ow_clap_out_ev_id(rawInst: @cPtr, idx: i32) -> ui32;
+
+extern "C" fn _ow_clap_params_count(rawInst: @cPtr) -> i32;
+extern "C" fn _ow_clap_params_get_info(rawInst: @cPtr, idx: i32, outId: @cPtr<ui32>, outFlags: @cPtr<ui32>, outMin: @cPtr<f64>, outMax: @cPtr<f64>, outDef: @cPtr<f64>) -> bool;
+extern "C" fn _ow_clap_params_get_str(rawInst: @cPtr, idx: i32, fieldId: i32) -> String;
+extern "C" fn _ow_clap_params_get_value(rawInst: @cPtr, pid: ui32, outVal: @cPtr<f64>) -> bool;
+extern "C" fn _ow_clap_params_val_to_text(rawInst: @cPtr, pid: ui32, val: f64) -> String;
+extern "C" fn _ow_clap_params_text_to_val(rawInst: @cPtr, pid: ui32, txt: @cStr, outVal: @cPtr<f64>) -> bool;
+extern "C" fn _ow_clap_params_flush(rawInst: @cPtr) -> void;
+
+extern "C" fn _ow_clap_state_save_b64(rawInst: @cPtr, ctxType: i32) -> String?;
+extern "C" fn _ow_clap_state_load_b64(rawInst: @cPtr, b64: String, ctxType: i32) -> bool;
+
+extern "C" fn _ow_clap_audio_ports_count(rawInst: @cPtr, isInput: bool) -> i32;
+extern "C" fn _ow_clap_audio_ports_get(rawInst: @cPtr, idx: i32, isInput: bool, outId: @cPtr<ui32>, outCh: @cPtr<ui32>, outFlags: @cPtr<ui32>) -> bool;
+extern "C" fn _ow_clap_audio_ports_get_str(rawInst: @cPtr, idx: i32, isInput: bool, fieldId: i32) -> String;
+extern "C" fn _ow_clap_audio_ports_cfg_count(rawInst: @cPtr) -> i32;
+extern "C" fn _ow_clap_audio_ports_cfg_select(rawInst: @cPtr, cfgId: ui32) -> bool;
+extern "C" fn _ow_clap_audio_port_set_active(rawInst: @cPtr, isInput: bool, portIdx: i32, isActive: bool) -> bool;
+extern "C" fn _ow_clap_note_ports_count(rawInst: @cPtr, isInput: bool) -> i32;
+extern "C" fn _ow_clap_note_ports_get(rawInst: @cPtr, idx: i32, isInput: bool, outId: @cPtr<ui32>, outSupported: @cPtr<ui32>, outPreferred: @cPtr<ui32>) -> bool;
+extern "C" fn _ow_clap_note_ports_get_name(rawInst: @cPtr, idx: i32, isInput: bool) -> String;
+
+extern "C" fn _ow_clap_latency(rawInst: @cPtr) -> ui32;
+extern "C" fn _ow_clap_tail(rawInst: @cPtr) -> ui32;
+extern "C" fn _ow_clap_render_set_mode(rawInst: @cPtr, realtime: bool) -> bool;
+extern "C" fn _ow_clap_note_name_count(rawInst: @cPtr) -> i32;
+extern "C" fn _ow_clap_note_name_get(rawInst: @cPtr, idx: i32, outPort: @cPtr<i16>, outKey: @cPtr<i16>, outCh: @cPtr<i16>) -> bool;
+extern "C" fn _ow_clap_note_name_get_str(rawInst: @cPtr, idx: i32) -> String;
+extern "C" fn _ow_clap_voice_info_get(rawInst: @cPtr, outCount: @cPtr<ui32>, outCap: @cPtr<ui32>, outFlags: @cPtr<ui64>) -> bool;
+extern "C" fn _ow_clap_rc_count(rawInst: @cPtr) -> i32;
+extern "C" fn _ow_clap_rc_get(rawInst: @cPtr, idx: i32, outPageId: @cPtr<ui32>, outParamIds8: @cPtr<ui32>) -> bool;
+extern "C" fn _ow_clap_rc_get_str(rawInst: @cPtr, idx: i32, fieldId: i32) -> String;
+extern "C" fn _ow_clap_preset_load_file(rawInst: @cPtr, path: @cStr, loadKey: @cStr) -> bool;
+extern "C" fn _ow_clap_param_indication_auto(rawInst: @cPtr, pid: ui32, state: ui32, r: ui8, g: ui8, b: ui8) -> void;
+
+extern "C" fn _ow_clap_gui_supported(rawInst: @cPtr, isFloating: bool) -> bool;
+extern "C" fn _ow_clap_gui_create(rawInst: @cPtr, isFloating: bool) -> bool;
+extern "C" fn _ow_clap_gui_destroy(rawInst: @cPtr) -> void;
+extern "C" fn _ow_clap_gui_get_size(rawInst: @cPtr, outW: @cPtr<ui32>, outH: @cPtr<ui32>) -> bool;
+extern "C" fn _ow_clap_gui_can_resize(rawInst: @cPtr) -> bool;
+extern "C" fn _ow_clap_gui_set_size(rawInst: @cPtr, w: ui32, h: ui32) -> bool;
+extern "C" fn _ow_clap_gui_set_parent(rawInst: @cPtr, nsViewPtr: @cPtr) -> bool;
+extern "C" fn _ow_clap_gui_show(rawInst: @cPtr) -> bool;
+extern "C" fn _ow_clap_gui_hide(rawInst: @cPtr) -> bool;
+extern "C" fn _ow_clap_inst_gui_open_window(rawInst: @cPtr, title: String) -> bool;
+extern "C" fn _ow_clap_inst_gui_close_window(rawInst: @cPtr) -> void;
+
+// --- Pure Owift Models ---
+
+class ParamInfo* : NSObject {
+    var paramId*: ui32 = 0;
+    var flags*: ui32 = 0;
+    var name*: String = "";
+    var module*: String = "";
+    var minValue*: f64 = 0.0;
+    var maxValue*: f64 = 1.0;
+    var defaultValue*: f64 = 0.0;
+
+    fn is_automatable*() -> bool { return (self.flags bitand PARAM_IS_AUTOMATABLE) != 0; }
+    fn is_modulatable*() -> bool { return (self.flags bitand PARAM_IS_MODULATABLE) != 0; }
+    fn is_stepped*() -> bool { return (self.flags bitand PARAM_IS_STEPPED) != 0; }
+    fn is_readonly*() -> bool { return (self.flags bitand PARAM_IS_READONLY) != 0; }
+    fn is_hidden*() -> bool { return (self.flags bitand PARAM_IS_HIDDEN) != 0; }
+}
+
+class AudioPortInfo* : NSObject {
+    var portId*: ui32 = 0;
+    var name*: String = "";
+    var channelCount*: ui32 = 0;
+    var flags*: ui32 = 0;
+    var portType*: String = "";
+    fn is_main*() -> bool { return (self.flags bitand 1) != 0; }
+}
+
+class NotePortInfo* : NSObject {
+    var portId*: ui32 = 0;
+    var name*: String = "";
+    var supportedDialects*: ui32 = 0;
+    var preferredDialect*: ui32 = 0;
+    fn supports_clap*() -> bool { return (self.supportedDialects bitand NOTE_DIALECT_CLAP) != 0; }
+    fn supports_midi*() -> bool { return (self.supportedDialects bitand NOTE_DIALECT_MIDI) != 0; }
+}
+
+class NoteNameInfo* : NSObject {
+    var name*: String = "";
+    var port*: i16 = -1;
+    var key*: i16 = -1;
+    var channel*: i16 = -1;
+}
+
+class VoiceInfo* : NSObject {
+    var voiceCount*: ui32 = 0;
+    var voiceCapacity*: ui32 = 0;
+    var supportsOverlappingNotes*: bool = false;
+}
+
+class RemoteControlsPage* : NSObject {
+    var pageId*: ui32 = 0;
+    var sectionName*: String = "";
+    var pageName*: String = "";
+    var paramIds*: [ui32] = [];
+}
+
+class ClapHost* : NSObject {
+    var _raw: @cPtr;
+    var _closed: bool = false;
+
+    deinit {
+        self.close();
+    }
+
+    fn raw_ptr*() -> @cPtr { return self._raw; }
+
+    fn set_track_info*(trackName: String, channels: i32, r: ui8, g: ui8, b: ui8, isReturn: bool, isBus: bool, isMaster: bool) -> void {
+        if self._raw != nil {
+            _ow_clap_host_set_track_info(self._raw, trackName.UTF8String(), channels, r, g, b, isReturn, isBus, isMaster);
+        }
+    }
+
+    fn restart_requested*() -> bool { return self._raw != nil && _ow_clap_host_get_flag(self._raw, 0) != 0; }
+    fn process_requested*() -> bool { return self._raw != nil && _ow_clap_host_get_flag(self._raw, 1) != 0; }
+    fn callback_requested*() -> bool { return self._raw != nil && _ow_clap_host_get_flag(self._raw, 2) != 0; }
+    fn params_rescan_flags*() -> i32 { if self._raw == nil { return 0; } return _ow_clap_host_get_flag(self._raw, 3); }
+    fn params_flush_requested*() -> bool { return self._raw != nil && _ow_clap_host_get_flag(self._raw, 4) != 0; }
+    fn latency_changed*() -> bool { return self._raw != nil && _ow_clap_host_get_flag(self._raw, 5) != 0; }
+    fn tail_changed*() -> bool { return self._raw != nil && _ow_clap_host_get_flag(self._raw, 6) != 0; }
+    fn state_dirty*() -> bool { return self._raw != nil && _ow_clap_host_get_flag(self._raw, 7) != 0; }
+    fn gui_resize_requested*() -> bool { return self._raw != nil && _ow_clap_host_get_flag(self._raw, 8) != 0; }
+    fn gui_requested_size*() -> (i32, i32) {
+        if self._raw == nil { return (0, 0); }
+        return (_ow_clap_host_get_flag(self._raw, 9), _ow_clap_host_get_flag(self._raw, 10));
+    }
+    fn clear_flags*() -> void { if self._raw != nil { _ow_clap_host_clear_flags(self._raw); } }
+    fn drain_logs*() -> [String] {
+        if self._raw == nil { return []; }
+        return _ow_clap_host_drain_logs(self._raw);
+    }
+
+    fn close*() -> void {
+        if self._closed { return; }
+        self._closed = true;
+        if self._raw != nil {
+            _ow_clap_host_destroy(self._raw);
+            self._raw = nil;
+        }
+    }
+}
+
+fn create_host*(name: String, vendor: String, url: String, version: String) -> ClapHost {
+    let h = ClapHost();
+    h._raw = _ow_clap_host_create(name.UTF8String(), vendor.UTF8String(), url.UTF8String(), version.UTF8String());
+    return h;
+}
+
+// @noarc helper for real-time audio callback (0 ARC, 0 locks)
+@noarc fn process_stereo_raw*(rawPlugin: @cPtr, inL: @cPtr<f32>, inR: @cPtr<f32>, outL: @cPtr<f32>, outR: @cPtr<f32>, frames: i32, steadyTime: i64) -> i32 {
+    return _ow_clap_process_stereo_raw(rawPlugin, inL, inR, outL, outR, frames, steadyTime);
+}
+
+class ClapPlugin* : NSObject {
+    var _raw: @cPtr;
+    var _closed: bool = false;
+    var pluginId*: String = "";
+
+    deinit {
+        self.destroy();
+    }
+
+    fn raw_ptr*() -> @cPtr { return self._raw; }
+
+    // --- Lifecycle ---
+    fn init_plugin*() -> bool { if self._raw == nil { return false; } return _ow_clap_inst_init(self._raw); }
+    fn activate*(sampleRate: f64, minFrames: i32, maxFrames: i32) -> bool { if self._raw == nil { return false; } return _ow_clap_inst_activate(self._raw, sampleRate, minFrames, maxFrames); }
+    fn deactivate*() -> void { if self._raw != nil { _ow_clap_inst_deactivate(self._raw); } }
+    fn start_processing*() -> bool { if self._raw == nil { return false; } return _ow_clap_inst_start_proc(self._raw); }
+    fn stop_processing*() -> void { if self._raw != nil { _ow_clap_inst_stop_proc(self._raw); } }
+    fn reset*() -> void { if self._raw != nil { _ow_clap_inst_reset(self._raw); } }
+    fn on_main_thread*() -> void { if self._raw != nil { _ow_clap_inst_on_main_thread(self._raw); } }
+
+    fn destroy*() -> void {
+        if self._closed { return; }
+        self._closed = true;
+        if self._raw != nil {
+            _ow_clap_inst_destroy(self._raw);
+            self._raw = nil;
+        }
+    }
+
+    // --- Real-Time Events & Transport ---
+    fn clear_events*() -> void { if self._raw != nil { _ow_clap_ev_clear(self._raw); } }
+
+    fn push_note_on*(sampleOffset: ui32, port: i16, ch: i16, key: i16, noteId: i32, velocity: f64) -> bool {
+        if self._raw == nil { return false; }
+        return _ow_clap_ev_push_note(self._raw, EV_NOTE_ON, sampleOffset, port, ch, key, noteId, velocity);
+    }
+
+    fn push_note_off*(sampleOffset: ui32, port: i16, ch: i16, key: i16, noteId: i32, velocity: f64) -> bool {
+        if self._raw == nil { return false; }
+        return _ow_clap_ev_push_note(self._raw, EV_NOTE_OFF, sampleOffset, port, ch, key, noteId, velocity);
+    }
+
+    fn push_note_choke*(sampleOffset: ui32, port: i16, ch: i16, key: i16, noteId: i32) -> bool {
+        if self._raw == nil { return false; }
+        return _ow_clap_ev_push_note(self._raw, EV_NOTE_CHOKE, sampleOffset, port, ch, key, noteId, 0.0);
+    }
+
+    fn push_note_expression*(sampleOffset: ui32, exprId: i32, port: i16, ch: i16, key: i16, noteId: i32, value: f64) -> bool {
+        if self._raw == nil { return false; }
+        return _ow_clap_ev_push_note_expr(self._raw, sampleOffset, exprId, port, ch, key, noteId, value);
+    }
+
+    fn push_param_value*(sampleOffset: ui32, paramId: ui32, value: f64) -> bool {
+        if self._raw == nil { return false; }
+        return _ow_clap_ev_push_param_value(self._raw, sampleOffset, paramId, value, -1, -1, -1, -1);
+    }
+
+    fn push_param_mod*(sampleOffset: ui32, paramId: ui32, amount: f64, port: i16, ch: i16, key: i16, noteId: i32) -> bool {
+        if self._raw == nil { return false; }
+        return _ow_clap_ev_push_param_mod(self._raw, sampleOffset, paramId, amount, port, ch, key, noteId);
+    }
+
+    fn push_midi*(sampleOffset: ui32, port: ui16, b0: ui8, b1: ui8, b2: ui8) -> bool {
+        if self._raw == nil { return false; }
+        return _ow_clap_ev_push_midi(self._raw, sampleOffset, port, b0, b1, b2);
+    }
+
+    fn set_transport*(playing: bool, recording: bool, looping: bool, tempo: f64, songPosBeats: f64, barStartBeats: f64, barNumber: i32, loopStartBeats: f64, loopEndBeats: f64, tsNum: ui16, tsDen: ui16) -> void {
+        if self._raw != nil {
+            _ow_clap_set_transport(self._raw, playing, recording, looping, tempo, songPosBeats, barStartBeats, barNumber, loopStartBeats, loopEndBeats, tsNum, tsDen);
+        }
+    }
+
+    fn process_stereo*(inL: @cPtr<f32>, inR: @cPtr<f32>, outL: @cPtr<f32>, outR: @cPtr<f32>, frames: i32, steadyTime: i64) -> i32 {
+        if self._raw == nil { return PROCESS_ERROR; }
+        return _ow_clap_process_stereo_raw(self._raw, inL, inR, outL, outR, frames, steadyTime);
+    }
+
+    fn out_event_count*() -> i32 { if self._raw == nil { return 0; } return _ow_clap_out_ev_count(self._raw); }
+    fn out_event_type*(idx: i32) -> i32 { if self._raw == nil { return -1; } return _ow_clap_out_ev_type(self._raw, idx); }
+    fn out_event_id*(idx: i32) -> ui32 { if self._raw == nil { return 0; } return _ow_clap_out_ev_id(self._raw, idx); }
+    fn out_event_value*(idx: i32) -> f64 { if self._raw == nil { return 0.0; } return _ow_clap_out_ev_value(self._raw, idx); }
+
+    // --- Parameters Extension ---
+    fn param_count*() -> i32 { if self._raw == nil { return 0; } return _ow_clap_params_count(self._raw); }
+
+    fn param_info*(index: i32) -> ParamInfo? {
+        if self._raw == nil || index < 0 { return nil; }
+        var pid: ui32 = 0;
+        var flags: ui32 = 0;
+        var minV: f64 = 0.0;
+        var maxV: f64 = 1.0;
+        var defV: f64 = 0.0;
+        if !_ow_clap_params_get_info(self._raw, index, &pid, &flags, &minV, &maxV, &defV) {
+            return nil;
+        }
+        let info = ParamInfo();
+        info.paramId = pid;
+        info.flags = flags;
+        info.minValue = minV;
+        info.maxValue = maxV;
+        info.defaultValue = defV;
+        info.name = _ow_clap_params_get_str(self._raw, index, 0);
+        info.module = _ow_clap_params_get_str(self._raw, index, 1);
+        return info;
+    }
+
+    fn list_params*() -> [ParamInfo] {
+        var out: [ParamInfo] = [];
+        let n = self.param_count();
+        var i: i32 = 0;
+        while i < n {
+            if let p = self.param_info(i) { out.append(p); }
+            i = i + 1;
+        }
+        return out;
+    }
+
+    fn get_param_value*(paramId: ui32) -> (bool, f64) {
+        if self._raw == nil { return (false, 0.0); }
+        var v: f64 = 0.0;
+        let ok = _ow_clap_params_get_value(self._raw, paramId, &v);
+        return (ok, v);
+    }
+
+    fn param_value_to_text*(paramId: ui32, value: f64) -> String {
+        if self._raw == nil { return ""; }
+        return _ow_clap_params_val_to_text(self._raw, paramId, value);
+    }
+
+    fn param_text_to_value*(paramId: ui32, text: String) -> (bool, f64) {
+        if self._raw == nil { return (false, 0.0); }
+        var v: f64 = 0.0;
+        let ok = _ow_clap_params_text_to_val(self._raw, paramId, text.UTF8String(), &v);
+        return (ok, v);
+    }
+
+    fn flush_params*() -> void { if self._raw != nil { _ow_clap_params_flush(self._raw); } }
+
+    // --- State & StateContext Extension ---
+    fn save_state_base64*() -> String? {
+        if self._raw == nil { return nil; }
+        return _ow_clap_state_save_b64(self._raw, STATE_CTX_DEFAULT);
+    }
+
+    fn load_state_base64*(b64: String) -> bool {
+        if self._raw == nil { return false; }
+        return _ow_clap_state_load_b64(self._raw, b64, STATE_CTX_DEFAULT);
+    }
+
+    fn save_state_context_base64*(ctxType: i32) -> String? {
+        if self._raw == nil { return nil; }
+        return _ow_clap_state_save_b64(self._raw, ctxType);
+    }
+
+    fn load_state_context_base64*(b64: String, ctxType: i32) -> bool {
+        if self._raw == nil { return false; }
+        return _ow_clap_state_load_b64(self._raw, b64, ctxType);
+    }
+
+    // --- Audio Ports, Config & Activation ---
+    fn audio_port_count*(isInput: bool) -> i32 {
+        if self._raw == nil { return 0; }
+        return _ow_clap_audio_ports_count(self._raw, isInput);
+    }
+
+    fn audio_port_info*(index: i32, isInput: bool) -> AudioPortInfo? {
+        if self._raw == nil || index < 0 { return nil; }
+        var pid: ui32 = 0;
+        var ch: ui32 = 0;
+        var flags: ui32 = 0;
+        if !_ow_clap_audio_ports_get(self._raw, index, isInput, &pid, &ch, &flags) {
+            return nil;
+        }
+        let info = AudioPortInfo();
+        info.portId = pid;
+        info.channelCount = ch;
+        info.flags = flags;
+        info.name = _ow_clap_audio_ports_get_str(self._raw, index, isInput, 0);
+        info.portType = _ow_clap_audio_ports_get_str(self._raw, index, isInput, 1);
+        return info;
+    }
+
+    fn audio_ports_config_count*() -> i32 {
+        if self._raw == nil { return 0; }
+        return _ow_clap_audio_ports_cfg_count(self._raw);
+    }
+
+    fn select_audio_ports_config*(configId: ui32) -> bool {
+        if self._raw == nil { return false; }
+        return _ow_clap_audio_ports_cfg_select(self._raw, configId);
+    }
+
+    fn set_audio_port_active*(isInput: bool, portIdx: i32, isActive: bool) -> bool {
+        if self._raw == nil { return false; }
+        return _ow_clap_audio_port_set_active(self._raw, isInput, portIdx, isActive);
+    }
+
+    // --- Note Ports ---
+    fn note_port_count*(isInput: bool) -> i32 {
+        if self._raw == nil { return 0; }
+        return _ow_clap_note_ports_count(self._raw, isInput);
+    }
+
+    fn note_port_info*(index: i32, isInput: bool) -> NotePortInfo? {
+        if self._raw == nil || index < 0 { return nil; }
+        var pid: ui32 = 0;
+        var sup: ui32 = 0;
+        var pref: ui32 = 0;
+        if !_ow_clap_note_ports_get(self._raw, index, isInput, &pid, &sup, &pref) {
+            return nil;
+        }
+        let info = NotePortInfo();
+        info.portId = pid;
+        info.supportedDialects = sup;
+        info.preferredDialect = pref;
+        info.name = _ow_clap_note_ports_get_name(self._raw, index, isInput);
+        return info;
+    }
+
+    // --- Latency, Tail, Render, NoteName, VoiceInfo, RemoteControls, PresetLoad, ParamIndication ---
+    fn latency_samples*() -> ui32 { if self._raw == nil { return 0; } return _ow_clap_latency(self._raw); }
+    fn tail_samples*() -> ui32 { if self._raw == nil { return 0; } return _ow_clap_tail(self._raw); }
+    fn set_render_mode*(realtime: bool) -> bool { if self._raw == nil { return false; } return _ow_clap_render_set_mode(self._raw, realtime); }
+
+    fn note_name_count*() -> i32 { if self._raw == nil { return 0; } return _ow_clap_note_name_count(self._raw); }
+    fn note_name_info*(index: i32) -> NoteNameInfo? {
+        if self._raw == nil || index < 0 { return nil; }
+        var port: i16 = -1;
+        var key: i16 = -1;
+        var ch: i16 = -1;
+        if !_ow_clap_note_name_get(self._raw, index, &port, &key, &ch) { return nil; }
+        let info = NoteNameInfo();
+        info.port = port; info.key = key; info.channel = ch;
+        info.name = _ow_clap_note_name_get_str(self._raw, index);
+        return info;
+    }
+
+    fn voice_info*() -> VoiceInfo? {
+        if self._raw == nil { return nil; }
+        var vc: ui32 = 0;
+        var cap: ui32 = 0;
+        var fl: ui64 = 0;
+        if !_ow_clap_voice_info_get(self._raw, &vc, &cap, &fl) { return nil; }
+        let vi = VoiceInfo();
+        vi.voiceCount = vc;
+        vi.voiceCapacity = cap;
+        vi.supportsOverlappingNotes = (fl bitand 1) != 0;
+        return vi;
+    }
+
+    fn remote_page_count*() -> i32 { if self._raw == nil { return 0; } return _ow_clap_rc_count(self._raw); }
+    fn remote_page_info*(index: i32) -> RemoteControlsPage? {
+        if self._raw == nil || index < 0 { return nil; }
+        var pid: ui32 = 0;
+        var ids: @cArray<ui32, 8>;
+        if !_ow_clap_rc_get(self._raw, index, &pid, &ids as @cPtr<ui32>) { return nil; }
+        let pg = RemoteControlsPage();
+        pg.pageId = pid;
+        pg.sectionName = _ow_clap_rc_get_str(self._raw, index, 0);
+        pg.pageName = _ow_clap_rc_get_str(self._raw, index, 1);
+        var k: i32 = 0;
+        while k < 8 {
+            pg.paramIds.append(ids[k]);
+            k = k + 1;
+        }
+        return pg;
+    }
+
+    fn load_preset_from_file*(filePath: String, loadKey: String) -> bool {
+        if self._raw == nil { return false; }
+        return _ow_clap_preset_load_file(self._raw, filePath.UTF8String(), loadKey.UTF8String());
+    }
+
+    fn set_param_automation_indication*(paramId: ui32, state: ui32, r: ui8, g: ui8, b: ui8) -> void {
+        if self._raw != nil {
+            _ow_clap_param_indication_auto(self._raw, paramId, state, r, g, b);
+        }
+    }
+
+    // --- Native macOS Cocoa GUI Extension ---
+    fn gui_is_supported*(isFloating: bool) -> bool { if self._raw == nil { return false; } return _ow_clap_gui_supported(self._raw, isFloating); }
+    fn gui_create*(isFloating: bool) -> bool { if self._raw == nil { return false; } return _ow_clap_gui_create(self._raw, isFloating); }
+    fn gui_destroy*() -> void { if self._raw != nil { _ow_clap_gui_destroy(self._raw); } }
+    fn gui_get_size*() -> (bool, ui32, ui32) {
+        if self._raw == nil { return (false, 0, 0); }
+        var w: ui32 = 0; var h: ui32 = 0;
+        let ok = _ow_clap_gui_get_size(self._raw, &w, &h);
+        return (ok, w, h);
+    }
+    fn gui_can_resize*() -> bool { if self._raw == nil { return false; } return _ow_clap_gui_can_resize(self._raw); }
+    fn gui_set_size*(w: ui32, h: ui32) -> bool { if self._raw == nil { return false; } return _ow_clap_gui_set_size(self._raw, w, h); }
+    fn gui_set_parent*(nsViewPtr: @cPtr) -> bool { if self._raw == nil { return false; } return _ow_clap_gui_set_parent(self._raw, nsViewPtr); }
+    fn gui_show*() -> bool { if self._raw == nil { return false; } return _ow_clap_gui_show(self._raw); }
+    fn gui_hide*() -> bool { if self._raw == nil { return false; } return _ow_clap_gui_hide(self._raw); }
+    fn gui_open_window*(title: String) -> bool { if self._raw == nil { return false; } return _ow_clap_inst_gui_open_window(self._raw, title); }
+    fn gui_close_window*() -> void { if self._raw != nil { _ow_clap_inst_gui_close_window(self._raw); } }
+}
+
+fn create_plugin_from_entry*(rawEntry: @cPtr, host: ClapHost, pluginId: String) -> (ClapPlugin?, NSError?) {
+    if rawEntry == nil || host.raw_ptr() == nil || pluginId.isEmpty() {
+        return (nil, makeError("owift.clap", -10, "Invalid entry, host, or pluginId"));
+    }
+    let raw = _ow_clap_inst_create(rawEntry, host.raw_ptr(), pluginId.UTF8String());
+    if raw == nil {
+        return (nil, makeError("owift.clap", -11, "CLAP factory failed to create plugin instance"));
+    }
+    let pl = ClapPlugin();
+    pl._raw = raw;
+    pl.pluginId = pluginId;
+    return (pl, nil);
+}
+
+fn create_plugin_from_bundle*(bundle: core.ClapBundle, host: ClapHost, pluginId: String) -> (ClapPlugin?, NSError?) {
+    return create_plugin_from_entry(bundle.raw_entry(), host, pluginId);
+}

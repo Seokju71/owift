@@ -1,0 +1,522 @@
+// clap.plugin_builder — Pure Owift CLAP 1.2.11 Plugin Authoring & Factory Builder
+// Author real CLAP plugins (instruments & effects) in Owift with @noarc DSP callbacks,
+// automatic Params, State, AudioPorts, NotePorts, Latency, Tail, Render & VoiceInfo!
+
+@objc {
+#import <Foundation/Foundation.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+#include <clap/clap.h>
+
+#define OW_PB_MAX_PARAMS 64
+#define OW_PB_MAX_FEATURES 8
+
+    typedef int32_t (*_OwPbAudioFn)(void *userData, float *inL, float *inR, float *outL, float *outR, int32_t frames, double *paramVals, int32_t paramCount);
+    typedef void (*_OwPbNoteFn)(void *userData, int32_t evType, int32_t key, int32_t channel, double velocity);
+    typedef void (*_OwPbActivateFn)(void *userData, double sampleRate, int32_t minFrames, int32_t maxFrames);
+
+    typedef struct {
+        uint32_t id;
+        uint32_t flags;
+        char name[CLAP_NAME_SIZE];
+        char module[CLAP_PATH_SIZE];
+        double min_value;
+        double max_value;
+        double default_value;
+    } _OwPbParamSpec;
+
+    typedef struct {
+        char id[128];
+        char name[128];
+        char vendor[128];
+        char url[256];
+        char version[64];
+        char description[256];
+        char feat_storage[OW_PB_MAX_FEATURES][64];
+        const char *feat_ptrs[OW_PB_MAX_FEATURES + 1];
+        int32_t feat_count;
+
+        bool has_audio_in;
+        bool has_audio_out;
+        bool has_note_in;
+        bool has_note_out;
+        uint32_t latency;
+        uint32_t tail;
+        uint32_t voice_count;
+        uint32_t voice_capacity;
+
+        _OwPbParamSpec params[OW_PB_MAX_PARAMS];
+        int32_t param_count;
+
+        _OwPbAudioFn audio_fn;
+        _OwPbNoteFn note_fn;
+        _OwPbActivateFn activate_fn;
+        void *user_data;
+
+        clap_plugin_descriptor_t desc;
+        clap_plugin_factory_t factory;
+        clap_plugin_entry_t entry;
+    } _OwPbDef;
+
+    typedef struct {
+        clap_plugin_t plugin;
+        const clap_host_t *host;
+        _OwPbDef *def;
+        double param_vals[OW_PB_MAX_PARAMS];
+        double sample_rate;
+        bool active;
+        bool processing;
+    } _OwPbInstance;
+
+    // --- Plugin Extensions ---
+
+    static uint32_t _ow_pb_ap_count(const clap_plugin_t *p, bool is_input) {
+        _OwPbInstance *inst = (_OwPbInstance *)p->plugin_data;
+        if (!inst || !inst->def) return 0;
+        return is_input ? (inst->def->has_audio_in ? 1 : 0) : (inst->def->has_audio_out ? 1 : 0);
+    }
+    static bool _ow_pb_ap_get(const clap_plugin_t *p, uint32_t idx, bool is_input, clap_audio_port_info_t *info) {
+        _OwPbInstance *inst = (_OwPbInstance *)p->plugin_data;
+        if (!inst || !inst->def || idx != 0 || !info) return false;
+        if (is_input && !inst->def->has_audio_in) return false;
+        if (!is_input && !inst->def->has_audio_out) return false;
+        memset(info, 0, sizeof(*info));
+        info->id = is_input ? 0 : 1;
+        strncpy(info->name, is_input ? "Main In" : "Main Out", CLAP_NAME_SIZE - 1);
+        info->flags = CLAP_AUDIO_PORT_IS_MAIN;
+        info->channel_count = 2;
+        info->port_type = CLAP_PORT_STEREO;
+        info->in_place_pair = (inst->def->has_audio_in && inst->def->has_audio_out) ? (is_input ? 1 : 0) : CLAP_INVALID_ID;
+        return true;
+    }
+    static const clap_plugin_audio_ports_t _ow_pb_ext_ap = { .count = _ow_pb_ap_count, .get = _ow_pb_ap_get };
+
+    static uint32_t _ow_pb_np_count(const clap_plugin_t *p, bool is_input) {
+        _OwPbInstance *inst = (_OwPbInstance *)p->plugin_data;
+        if (!inst || !inst->def) return 0;
+        return is_input ? (inst->def->has_note_in ? 1 : 0) : (inst->def->has_note_out ? 1 : 0);
+    }
+    static bool _ow_pb_np_get(const clap_plugin_t *p, uint32_t idx, bool is_input, clap_note_port_info_t *info) {
+        _OwPbInstance *inst = (_OwPbInstance *)p->plugin_data;
+        if (!inst || !inst->def || idx != 0 || !info) return false;
+        if (is_input && !inst->def->has_note_in) return false;
+        if (!is_input && !inst->def->has_note_out) return false;
+        memset(info, 0, sizeof(*info));
+        info->id = is_input ? 0 : 1;
+        info->supported_dialects = CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI;
+        info->preferred_dialect = CLAP_NOTE_DIALECT_CLAP;
+        strncpy(info->name, is_input ? "Note In" : "Note Out", CLAP_NAME_SIZE - 1);
+        return true;
+    }
+    static const clap_plugin_note_ports_t _ow_pb_ext_np = { .count = _ow_pb_np_count, .get = _ow_pb_np_get };
+
+    static uint32_t _ow_pb_params_count(const clap_plugin_t *p) {
+        _OwPbInstance *inst = (_OwPbInstance *)p->plugin_data;
+        return (inst && inst->def) ? (uint32_t)inst->def->param_count : 0;
+    }
+    static bool _ow_pb_params_info(const clap_plugin_t *p, uint32_t idx, clap_param_info_t *info) {
+        _OwPbInstance *inst = (_OwPbInstance *)p->plugin_data;
+        if (!inst || !inst->def || !info || (int32_t)idx >= inst->def->param_count) return false;
+        _OwPbParamSpec *s = &inst->def->params[idx];
+        memset(info, 0, sizeof(*info));
+        info->id = s->id;
+        info->flags = s->flags;
+        strncpy(info->name, s->name, CLAP_NAME_SIZE - 1);
+        strncpy(info->module, s->module, CLAP_PATH_SIZE - 1);
+        info->min_value = s->min_value;
+        info->max_value = s->max_value;
+        info->default_value = s->default_value;
+        return true;
+    }
+    static int32_t _ow_pb_find_param(_OwPbDef *def, clap_id pid) {
+        for (int32_t i = 0; i < def->param_count; i++) {
+            if (def->params[i].id == pid) return i;
+        }
+        return -1;
+    }
+    static bool _ow_pb_params_get_val(const clap_plugin_t *p, clap_id pid, double *outVal) {
+        _OwPbInstance *inst = (_OwPbInstance *)p->plugin_data;
+        if (!inst || !inst->def || !outVal) return false;
+        int32_t idx = _ow_pb_find_param(inst->def, pid);
+        if (idx < 0) return false;
+        *outVal = inst->param_vals[idx];
+        return true;
+    }
+    static bool _ow_pb_params_val_to_txt(const clap_plugin_t *p, clap_id pid, double val, char *buf, uint32_t sz) {
+        (void)p; (void)pid;
+        if (!buf || sz == 0) return false;
+        snprintf(buf, sz, "%.3f", val);
+        return true;
+    }
+    static bool _ow_pb_params_txt_to_val(const clap_plugin_t *p, clap_id pid, const char *txt, double *outVal) {
+        (void)p; (void)pid;
+        if (!txt || !outVal) return false;
+        *outVal = strtod(txt, NULL);
+        return true;
+    }
+    static void _ow_pb_handle_events(_OwPbInstance *inst, const clap_input_events_t *in_ev) {
+        if (!inst || !inst->def || !in_ev || !in_ev->size || !in_ev->get) return;
+        uint32_t n = in_ev->size(in_ev);
+        for (uint32_t i = 0; i < n; i++) {
+            const clap_event_header_t *hdr = in_ev->get(in_ev, i);
+            if (!hdr || hdr->space_id != CLAP_CORE_EVENT_SPACE_ID) continue;
+            if (hdr->type == CLAP_EVENT_PARAM_VALUE) {
+                const clap_event_param_value_t *ev = (const clap_event_param_value_t *)hdr;
+                int32_t idx = _ow_pb_find_param(inst->def, ev->param_id);
+                if (idx >= 0) {
+                    double v = ev->value;
+                    if (v < inst->def->params[idx].min_value) v = inst->def->params[idx].min_value;
+                    if (v > inst->def->params[idx].max_value) v = inst->def->params[idx].max_value;
+                    inst->param_vals[idx] = v;
+                }
+            } else if ((hdr->type == CLAP_EVENT_NOTE_ON || hdr->type == CLAP_EVENT_NOTE_OFF || hdr->type == CLAP_EVENT_NOTE_CHOKE) && inst->def->note_fn) {
+                const clap_event_note_t *ev = (const clap_event_note_t *)hdr;
+                inst->def->note_fn(inst->def->user_data, (int32_t)hdr->type, (int32_t)ev->key, (int32_t)ev->channel, ev->velocity);
+            }
+        }
+    }
+    static void _ow_pb_params_flush(const clap_plugin_t *p, const clap_input_events_t *in_ev, const clap_output_events_t *out_ev) {
+        (void)out_ev;
+        _ow_pb_handle_events((_OwPbInstance *)p->plugin_data, in_ev);
+    }
+    static const clap_plugin_params_t _ow_pb_ext_params = {
+        .count = _ow_pb_params_count,
+        .get_info = _ow_pb_params_info,
+        .get_value = _ow_pb_params_get_val,
+        .value_to_text = _ow_pb_params_val_to_txt,
+        .text_to_value = _ow_pb_params_txt_to_val,
+        .flush = _ow_pb_params_flush,
+    };
+
+    static bool _ow_pb_state_save(const clap_plugin_t *p, const clap_ostream_t *s) {
+        _OwPbInstance *inst = (_OwPbInstance *)p->plugin_data;
+        if (!inst || !inst->def || !s || !s->write) return false;
+        uint32_t magic = 0x4F574350u; // 'OWCP'
+        uint32_t cnt = (uint32_t)inst->def->param_count;
+        if (s->write(s, &magic, sizeof(magic)) != (int64_t)sizeof(magic)) return false;
+        if (s->write(s, &cnt, sizeof(cnt)) != (int64_t)sizeof(cnt)) return false;
+        if (cnt > 0) {
+            int64_t bytes = (int64_t)(cnt * sizeof(double));
+            if (s->write(s, inst->param_vals, (uint64_t)bytes) != bytes) return false;
+        }
+        return true;
+    }
+    static bool _ow_pb_state_load(const clap_plugin_t *p, const clap_istream_t *s) {
+        _OwPbInstance *inst = (_OwPbInstance *)p->plugin_data;
+        if (!inst || !inst->def || !s || !s->read) return false;
+        uint32_t magic = 0, cnt = 0;
+        if (s->read(s, &magic, sizeof(magic)) != (int64_t)sizeof(magic) || magic != 0x4F574350u) return false;
+        if (s->read(s, &cnt, sizeof(cnt)) != (int64_t)sizeof(cnt)) return false;
+        if (cnt > OW_PB_MAX_PARAMS) return false;
+        double tmp[OW_PB_MAX_PARAMS];
+        if (cnt > 0) {
+            int64_t bytes = (int64_t)(cnt * sizeof(double));
+            if (s->read(s, tmp, (uint64_t)bytes) != bytes) return false;
+            int32_t lim = (int32_t)cnt < inst->def->param_count ? (int32_t)cnt : inst->def->param_count;
+            for (int32_t i = 0; i < lim; i++) inst->param_vals[i] = tmp[i];
+        }
+        return true;
+    }
+    static const clap_plugin_state_t _ow_pb_ext_state = { .save = _ow_pb_state_save, .load = _ow_pb_state_load };
+
+    static uint32_t _ow_pb_latency(const clap_plugin_t *p) {
+        _OwPbInstance *inst = (_OwPbInstance *)p->plugin_data;
+        return (inst && inst->def) ? inst->def->latency : 0;
+    }
+    static const clap_plugin_latency_t _ow_pb_ext_latency = { .get = _ow_pb_latency };
+
+    static uint32_t _ow_pb_tail(const clap_plugin_t *p) {
+        _OwPbInstance *inst = (_OwPbInstance *)p->plugin_data;
+        return (inst && inst->def) ? inst->def->tail : 0;
+    }
+    static const clap_plugin_tail_t _ow_pb_ext_tail = { .get = _ow_pb_tail };
+
+    static bool _ow_pb_render_hard_rt(const clap_plugin_t *p) { (void)p; return false; }
+    static bool _ow_pb_render_set(const clap_plugin_t *p, clap_plugin_render_mode mode) { (void)p; (void)mode; return true; }
+    static const clap_plugin_render_t _ow_pb_ext_render = {
+        .has_hard_realtime_requirement = _ow_pb_render_hard_rt,
+        .set = _ow_pb_render_set,
+    };
+
+    static bool _ow_pb_voice_info(const clap_plugin_t *p, clap_voice_info_t *info) {
+        _OwPbInstance *inst = (_OwPbInstance *)p->plugin_data;
+        if (!inst || !inst->def || !info || inst->def->voice_capacity == 0) return false;
+        info->voice_count = inst->def->voice_count;
+        info->voice_capacity = inst->def->voice_capacity;
+        info->flags = CLAP_VOICE_INFO_SUPPORTS_OVERLAPPING_NOTES;
+        return true;
+    }
+    static const clap_plugin_voice_info_t _ow_pb_ext_vi = { .get = _ow_pb_voice_info };
+
+    // --- Core Plugin Callbacks ---
+
+    static bool _ow_pb_init(const clap_plugin_t *p) { (void)p; return true; }
+    static void _ow_pb_destroy(const clap_plugin_t *p) {
+        _OwPbInstance *inst = (_OwPbInstance *)p->plugin_data;
+        free(inst);
+    }
+    static bool _ow_pb_activate(const clap_plugin_t *p, double sr, uint32_t minF, uint32_t maxF) {
+        _OwPbInstance *inst = (_OwPbInstance *)p->plugin_data;
+        if (!inst || !inst->def) return false;
+        inst->sample_rate = sr;
+        inst->active = true;
+        if (inst->def->activate_fn) inst->def->activate_fn(inst->def->user_data, sr, (int32_t)minF, (int32_t)maxF);
+        return true;
+    }
+    static void _ow_pb_deactivate(const clap_plugin_t *p) {
+        _OwPbInstance *inst = (_OwPbInstance *)p->plugin_data;
+        if (inst) inst->active = false;
+    }
+    static bool _ow_pb_start_proc(const clap_plugin_t *p) {
+        _OwPbInstance *inst = (_OwPbInstance *)p->plugin_data;
+        if (inst) inst->processing = true;
+        return true;
+    }
+    static void _ow_pb_stop_proc(const clap_plugin_t *p) {
+        _OwPbInstance *inst = (_OwPbInstance *)p->plugin_data;
+        if (inst) inst->processing = false;
+    }
+    static void _ow_pb_reset(const clap_plugin_t *p) { (void)p; }
+    static clap_process_status _ow_pb_process(const clap_plugin_t *p, const clap_process_t *proc) {
+        _OwPbInstance *inst = (_OwPbInstance *)p->plugin_data;
+        if (!inst || !inst->def || !proc) return CLAP_PROCESS_ERROR;
+        _ow_pb_handle_events(inst, proc->in_events);
+        float *inL = NULL, *inR = NULL, *outL = NULL, *outR = NULL;
+        if (proc->audio_inputs_count > 0 && proc->audio_inputs && proc->audio_inputs[0].data32) {
+            inL = proc->audio_inputs[0].data32[0];
+            inR = proc->audio_inputs[0].channel_count > 1 ? proc->audio_inputs[0].data32[1] : inL;
+        }
+        if (proc->audio_outputs_count > 0 && proc->audio_outputs && proc->audio_outputs[0].data32) {
+            outL = proc->audio_outputs[0].data32[0];
+            outR = proc->audio_outputs[0].channel_count > 1 ? proc->audio_outputs[0].data32[1] : outL;
+        }
+        if (inst->def->audio_fn) {
+            return (clap_process_status)inst->def->audio_fn(
+                inst->def->user_data, inL, inR, outL, outR, (int32_t)proc->frames_count,
+                inst->param_vals, inst->def->param_count
+            );
+        }
+        return CLAP_PROCESS_CONTINUE;
+    }
+    static const void *_ow_pb_get_ext(const clap_plugin_t *p, const char *id) {
+        _OwPbInstance *inst = (_OwPbInstance *)p->plugin_data;
+        if (!id || !inst || !inst->def) return NULL;
+        if (strcmp(id, CLAP_EXT_AUDIO_PORTS) == 0) return &_ow_pb_ext_ap;
+        if (strcmp(id, CLAP_EXT_NOTE_PORTS) == 0) return &_ow_pb_ext_np;
+        if (strcmp(id, CLAP_EXT_PARAMS) == 0) return &_ow_pb_ext_params;
+        if (strcmp(id, CLAP_EXT_STATE) == 0) return &_ow_pb_ext_state;
+        if (strcmp(id, CLAP_EXT_LATENCY) == 0) return &_ow_pb_ext_latency;
+        if (strcmp(id, CLAP_EXT_TAIL) == 0) return &_ow_pb_ext_tail;
+        if (strcmp(id, CLAP_EXT_RENDER) == 0) return &_ow_pb_ext_render;
+        if (strcmp(id, CLAP_EXT_VOICE_INFO) == 0 && inst->def->voice_capacity > 0) return &_ow_pb_ext_vi;
+        return NULL;
+    }
+    static void _ow_pb_on_main(const clap_plugin_t *p) { (void)p; }
+
+    // --- Factory & Entry ---
+
+    static _OwPbDef *_ow_pb_global_def = NULL;
+
+    static uint32_t _ow_pb_f_count(const clap_plugin_factory_t *f) { (void)f; return _ow_pb_global_def ? 1 : 0; }
+    static const clap_plugin_descriptor_t *_ow_pb_f_desc(const clap_plugin_factory_t *f, uint32_t idx) {
+        (void)f;
+        return (_ow_pb_global_def && idx == 0) ? &_ow_pb_global_def->desc : NULL;
+    }
+    static const clap_plugin_t *_ow_pb_f_create(const clap_plugin_factory_t *f, const clap_host_t *host, const char *pid) {
+        (void)f;
+        if (!_ow_pb_global_def || !pid || strcmp(pid, _ow_pb_global_def->id) != 0) return NULL;
+        _OwPbInstance *inst = (_OwPbInstance *)calloc(1, sizeof(_OwPbInstance));
+        if (!inst) return NULL;
+        inst->host = host;
+        inst->def = _ow_pb_global_def;
+        for (int32_t i = 0; i < inst->def->param_count; i++) {
+            inst->param_vals[i] = inst->def->params[i].default_value;
+        }
+        inst->plugin.desc = &inst->def->desc;
+        inst->plugin.plugin_data = inst;
+        inst->plugin.init = _ow_pb_init;
+        inst->plugin.destroy = _ow_pb_destroy;
+        inst->plugin.activate = _ow_pb_activate;
+        inst->plugin.deactivate = _ow_pb_deactivate;
+        inst->plugin.start_processing = _ow_pb_start_proc;
+        inst->plugin.stop_processing = _ow_pb_stop_proc;
+        inst->plugin.reset = _ow_pb_reset;
+        inst->plugin.process = _ow_pb_process;
+        inst->plugin.get_extension = _ow_pb_get_ext;
+        inst->plugin.on_main_thread = _ow_pb_on_main;
+        return &inst->plugin;
+    }
+    static bool _ow_pb_e_init(const char *path) { (void)path; return true; }
+    static void _ow_pb_e_deinit(void) {}
+    static const void *_ow_pb_e_get_factory(const char *fid) {
+        if (_ow_pb_global_def && fid && strcmp(fid, CLAP_PLUGIN_FACTORY_ID) == 0) {
+            return &_ow_pb_global_def->factory;
+        }
+        return NULL;
+    }
+
+    void *_ow_pb_create(const char *pid, const char *name, const char *vendor, const char *url, const char *version, const char *desc) {
+        _OwPbDef *d = (_OwPbDef *)calloc(1, sizeof(_OwPbDef));
+        if (!d) return NULL;
+        strncpy(d->id, pid ? pid : "org.owift.plugin", sizeof(d->id) - 1);
+        strncpy(d->name, name ? name : "Owift Plugin", sizeof(d->name) - 1);
+        strncpy(d->vendor, vendor ? vendor : "Owift", sizeof(d->vendor) - 1);
+        strncpy(d->url, url ? url : "", sizeof(d->url) - 1);
+        strncpy(d->version, version ? version : "1.0.0", sizeof(d->version) - 1);
+        strncpy(d->description, desc ? desc : "", sizeof(d->description) - 1);
+        d->has_audio_in = true;
+        d->has_audio_out = true;
+        d->has_note_in = true;
+        d->has_note_out = false;
+        d->desc.clap_version = (clap_version_t)CLAP_VERSION_INIT;
+        d->desc.id = d->id;
+        d->desc.name = d->name;
+        d->desc.vendor = d->vendor;
+        d->desc.url = d->url;
+        d->desc.manual_url = "";
+        d->desc.support_url = "";
+        d->desc.version = d->version;
+        d->desc.description = d->description;
+        d->desc.features = d->feat_ptrs;
+        d->factory.get_plugin_count = _ow_pb_f_count;
+        d->factory.get_plugin_descriptor = _ow_pb_f_desc;
+        d->factory.create_plugin = _ow_pb_f_create;
+        d->entry.clap_version = (clap_version_t)CLAP_VERSION_INIT;
+        d->entry.init = _ow_pb_e_init;
+        d->entry.deinit = _ow_pb_e_deinit;
+        d->entry.get_factory = _ow_pb_e_get_factory;
+        return d;
+    }
+
+    void _ow_pb_destroy_def(void *rawDef) {
+        _OwPbDef *d = (_OwPbDef *)rawDef;
+        if (!d) return;
+        if (_ow_pb_global_def == d) _ow_pb_global_def = NULL;
+        free(d);
+    }
+
+    void _ow_pb_add_feature(void *rawDef, const char *feat) {
+        _OwPbDef *d = (_OwPbDef *)rawDef;
+        if (!d || !feat || d->feat_count >= OW_PB_MAX_FEATURES) return;
+        strncpy(d->feat_storage[d->feat_count], feat, 63);
+        d->feat_ptrs[d->feat_count] = d->feat_storage[d->feat_count];
+        d->feat_count++;
+        d->feat_ptrs[d->feat_count] = NULL;
+    }
+
+    void _ow_pb_set_ports(void *rawDef, BOOL audioIn, BOOL audioOut, BOOL noteIn, BOOL noteOut) {
+        _OwPbDef *d = (_OwPbDef *)rawDef;
+        if (!d) return;
+        d->has_audio_in = audioIn ? true : false;
+        d->has_audio_out = audioOut ? true : false;
+        d->has_note_in = noteIn ? true : false;
+        d->has_note_out = noteOut ? true : false;
+    }
+
+    void _ow_pb_set_meta(void *rawDef, uint32_t latency, uint32_t tail, uint32_t voiceCount, uint32_t voiceCap) {
+        _OwPbDef *d = (_OwPbDef *)rawDef;
+        if (!d) return;
+        d->latency = latency;
+        d->tail = tail;
+        d->voice_count = voiceCount;
+        d->voice_capacity = voiceCap;
+    }
+
+    BOOL _ow_pb_add_param(void *rawDef, uint32_t pid, const char *name, const char *module, double minV, double maxV, double defV, uint32_t flags) {
+        _OwPbDef *d = (_OwPbDef *)rawDef;
+        if (!d || d->param_count >= OW_PB_MAX_PARAMS) return NO;
+        _OwPbParamSpec *s = &d->params[d->param_count++];
+        memset(s, 0, sizeof(*s));
+        s->id = pid;
+        s->flags = flags;
+        strncpy(s->name, name ? name : "Param", CLAP_NAME_SIZE - 1);
+        strncpy(s->module, module ? module : "", CLAP_PATH_SIZE - 1);
+        s->min_value = minV;
+        s->max_value = maxV;
+        s->default_value = defV;
+        return YES;
+    }
+
+    void _ow_pb_set_callbacks(void *rawDef, void *audioFn, void *noteFn, void *activateFn, void *userData) {
+        _OwPbDef *d = (_OwPbDef *)rawDef;
+        if (!d) return;
+        d->audio_fn = (_OwPbAudioFn)audioFn;
+        d->note_fn = (_OwPbNoteFn)noteFn;
+        d->activate_fn = (_OwPbActivateFn)activateFn;
+        d->user_data = userData;
+    }
+
+    void *_ow_pb_build_entry(void *rawDef) {
+        _OwPbDef *d = (_OwPbDef *)rawDef;
+        if (!d) return NULL;
+        _ow_pb_global_def = d;
+        return &d->entry;
+    }
+}
+
+extern "C" fn _ow_pb_create(pid: @cStr, name: @cStr, vendor: @cStr, url: @cStr, version: @cStr, desc: @cStr) -> @cPtr;
+extern "C" fn _ow_pb_destroy_def(rawDef: @cPtr) -> void;
+extern "C" fn _ow_pb_add_feature(rawDef: @cPtr, feat: @cStr) -> void;
+extern "C" fn _ow_pb_set_ports(rawDef: @cPtr, audioIn: bool, audioOut: bool, noteIn: bool, noteOut: bool) -> void;
+extern "C" fn _ow_pb_set_meta(rawDef: @cPtr, latency: ui32, tail: ui32, voiceCount: ui32, voiceCap: ui32) -> void;
+extern "C" fn _ow_pb_add_param(rawDef: @cPtr, pid: ui32, name: @cStr, module: @cStr, minV: f64, maxV: f64, defV: f64, flags: ui32) -> bool;
+extern "C" fn _ow_pb_set_callbacks(rawDef: @cPtr, audioFn: @cPtr, noteFn: @cPtr, activateFn: @cPtr, userData: @cPtr) -> void;
+extern "C" fn _ow_pb_build_entry(rawDef: @cPtr) -> @cPtr;
+
+class ClapPluginBuilder* : NSObject {
+    var _raw: @cPtr;
+    var _closed: bool = false;
+
+    deinit {
+        self.close();
+    }
+
+    fn add_feature*(feature: String) -> void {
+        if self._raw != nil { _ow_pb_add_feature(self._raw, feature.UTF8String()); }
+    }
+
+    fn set_ports*(audioIn: bool, audioOut: bool, noteIn: bool, noteOut: bool) -> void {
+        if self._raw != nil { _ow_pb_set_ports(self._raw, audioIn, audioOut, noteIn, noteOut); }
+    }
+
+    fn set_meta*(latencySamples: ui32, tailSamples: ui32, voiceCount: ui32, voiceCapacity: ui32) -> void {
+        if self._raw != nil { _ow_pb_set_meta(self._raw, latencySamples, tailSamples, voiceCount, voiceCapacity); }
+    }
+
+    fn add_param*(paramId: ui32, name: String, module: String, minVal: f64, maxVal: f64, defaultVal: f64, flags: ui32) -> bool {
+        if self._raw == nil { return false; }
+        return _ow_pb_add_param(self._raw, paramId, name.UTF8String(), module.UTF8String(), minVal, maxVal, defaultVal, flags);
+    }
+
+    fn set_callbacks*(
+        audioFn: @cFn(@cPtr, @cPtr<f32>, @cPtr<f32>, @cPtr<f32>, @cPtr<f32>, i32, @cPtr<f64>, i32) -> i32,
+        noteFn: @cPtr,
+        activateFn: @cPtr,
+        userData: @cPtr
+    ) -> void {
+        if self._raw != nil {
+            _ow_pb_set_callbacks(self._raw, audioFn as @cPtr, noteFn, activateFn, userData);
+        }
+    }
+
+    fn build_entry*() -> @cPtr {
+        if self._raw == nil { return nil; }
+        return _ow_pb_build_entry(self._raw);
+    }
+
+    fn close*() -> void {
+        if self._closed { return; }
+        self._closed = true;
+        if self._raw != nil {
+            _ow_pb_destroy_def(self._raw);
+            self._raw = nil;
+        }
+    }
+}
+
+fn new_plugin_builder*(pluginId: String, name: String, vendor: String, url: String, version: String, description: String) -> ClapPluginBuilder {
+    let b = ClapPluginBuilder();
+    b._raw = _ow_pb_create(pluginId.UTF8String(), name.UTF8String(), vendor.UTF8String(), url.UTF8String(), version.UTF8String(), description.UTF8String());
+    return b;
+}

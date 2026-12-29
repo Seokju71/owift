@@ -1,0 +1,200 @@
+// owift_audio.midi_in — Real-time CoreMIDI input port with lock-free ring buffer (macOS 10.9+)
+// Connects all available MIDI input sources and queues Note On/Off events for audio/UI threads.
+import owift_audio.midi as midi
+
+@objc {
+#include <CoreMIDI/CoreMIDI.h>
+#include <stdint.h>
+#include <stdlib.h>
+
+#define _OW_MIDI_QSIZE 256
+#define _OW_MIDI_QMASK 255
+
+typedef struct {
+    uint8_t status;
+    uint8_t data1;
+    uint8_t data2;
+    uint8_t pad;
+} _OwMidiEvt;
+
+typedef struct {
+    MIDIClientRef client;
+    MIDIPortRef inPort;
+    int32_t connectedCount;
+    volatile int32_t head;
+    volatile int32_t tail;
+    _OwMidiEvt queue[_OW_MIDI_QSIZE];
+} _OwMidiInCtx;
+
+static void _ow_midi_push(_OwMidiInCtx *ctx, uint8_t st, uint8_t d1, uint8_t d2) {
+    int32_t h = ctx->head;
+    int32_t next = (h + 1) & _OW_MIDI_QMASK;
+    if (next == ctx->tail) return; // ring full, drop safely
+    ctx->queue[h].status = st;
+    ctx->queue[h].data1 = d1;
+    ctx->queue[h].data2 = d2;
+    ctx->queue[h].pad = 0;
+    ctx->head = next;
+}
+
+static void _ow_midi_read_proc(const MIDIPacketList *pktlist, void *readProcRefCon, void *srcConnRefCon) {
+    (void)srcConnRefCon;
+    _OwMidiInCtx *ctx = (_OwMidiInCtx *)readProcRefCon;
+    if (!ctx || !pktlist) return;
+
+    const MIDIPacket *pkt = &pktlist->packet[0];
+    for (UInt32 p = 0; p < pktlist->numPackets; p++) {
+        uint8_t runningStatus = 0;
+        UInt16 i = 0;
+        while (i < pkt->length) {
+            uint8_t b = pkt->data[i];
+            if (b & 0x80) {
+                if (b >= 0xF8) {
+                    i++;
+                    continue; // ignore real-time clock bytes
+                }
+                if (b == 0xF0) {
+                    while (i < pkt->length && pkt->data[i] != 0xF7) i++;
+                    if (i < pkt->length) i++;
+                    continue;
+                }
+                runningStatus = b;
+                i++;
+            }
+            if (runningStatus == 0) {
+                i++;
+                continue;
+            }
+            uint8_t msgType = runningStatus & 0xF0;
+            if (msgType == 0x80 || msgType == 0x90) {
+                if (i + 1 < pkt->length) {
+                    uint8_t note = pkt->data[i] & 0x7F;
+                    uint8_t vel = pkt->data[i + 1] & 0x7F;
+                    _ow_midi_push(ctx, msgType, note, vel);
+                    i += 2;
+                } else {
+                    break;
+                }
+            } else if (msgType == 0xC0 || msgType == 0xD0) {
+                i += 1;
+            } else {
+                i += 2;
+            }
+        }
+        pkt = MIDIPacketNext(pkt);
+    }
+}
+
+void *_ow_midi_in_open(const char *clientName, const char *portName) {
+    _OwMidiInCtx *ctx = (_OwMidiInCtx *)calloc(1, sizeof(_OwMidiInCtx));
+    if (!ctx) return NULL;
+    NSString *cStr = clientName ? [NSString stringWithUTF8String:clientName] : @"OwiftMIDI";
+    NSString *pStr = portName ? [NSString stringWithUTF8String:portName] : @"OwiftMIDIIn";
+    OSStatus st = MIDIClientCreate((__bridge CFStringRef)cStr, NULL, NULL, &ctx->client);
+    if (st != noErr) {
+        free(ctx);
+        return NULL;
+    }
+    st = MIDIInputPortCreate(ctx->client, (__bridge CFStringRef)pStr, _ow_midi_read_proc, ctx, &ctx->inPort);
+    if (st != noErr) {
+        MIDIClientDispose(ctx->client);
+        free(ctx);
+        return NULL;
+    }
+    ItemCount n = MIDIGetNumberOfSources();
+    int32_t connected = 0;
+    for (ItemCount i = 0; i < n; i++) {
+        MIDIEndpointRef ep = MIDIGetSource(i);
+        if (ep != 0 && MIDIPortConnectSource(ctx->inPort, ep, NULL) == noErr) {
+            connected++;
+        }
+    }
+    ctx->connectedCount = connected;
+    return (void *)ctx;
+}
+
+int32_t _ow_midi_in_count(void *ptr) {
+    if (!ptr) return 0;
+    return ((_OwMidiInCtx *)ptr)->connectedCount;
+}
+
+int32_t _ow_midi_in_poll(void *ptr, int32_t *outStatus, int32_t *outNote, int32_t *outVel) {
+    if (!ptr) return 0;
+    _OwMidiInCtx *ctx = (_OwMidiInCtx *)ptr;
+    int32_t t = ctx->tail;
+    if (t == ctx->head) return 0;
+    _OwMidiEvt ev = ctx->queue[t];
+    ctx->tail = (t + 1) & _OW_MIDI_QMASK;
+    if (outStatus) *outStatus = (int32_t)ev.status;
+    if (outNote) *outNote = (int32_t)ev.data1;
+    if (outVel) *outVel = (int32_t)ev.data2;
+    return 1;
+}
+
+void _ow_midi_in_close(void *ptr) {
+    if (!ptr) return;
+    _OwMidiInCtx *ctx = (_OwMidiInCtx *)ptr;
+    if (ctx->inPort != 0) MIDIPortDispose(ctx->inPort);
+    if (ctx->client != 0) MIDIClientDispose(ctx->client);
+    free(ctx);
+}
+}
+
+extern "C" fn _ow_midi_in_open(clientName: @cStr, portName: @cStr) -> @cPtr;
+extern "C" fn _ow_midi_in_count(ptr: @cPtr) -> i32;
+extern "C" fn _ow_midi_in_poll(ptr: @cPtr, outStatus: @cPtr<i32>, outNote: @cPtr<i32>, outVel: @cPtr<i32>) -> i32;
+extern "C" fn _ow_midi_in_close(ptr: @cPtr) -> void;
+
+class MidiInput* : NSObject {
+    var _ptr: @cPtr = nil;
+    var deviceCount*: i32 = 0;
+    var summary*: String = "MIDI: none";
+
+    fn open_named*(clientName: String, portName: String) -> bool {
+        self.close();
+        let sources = midi.list_sources();
+        let p = _ow_midi_in_open(clientName.UTF8String(), portName.UTF8String());
+        if p == nil {
+            self.summary = "MIDI: unavailable";
+            return false;
+        }
+        self._ptr = p;
+        self.deviceCount = _ow_midi_in_count(p);
+        if self.deviceCount > 0 && (sources.count as i64) > 0 {
+            self.summary = "MIDI: ${sources[0]} (${self.deviceCount})";
+        } else if self.deviceCount > 0 {
+            self.summary = "MIDI: ${self.deviceCount} device(s)";
+        } else {
+            self.summary = "MIDI: 0 devices";
+        }
+        return true;
+    }
+
+    fn open*() -> bool {
+        return self.open_named("OwiftMIDI", "OwiftMIDIIn");
+    }
+
+    // Polls one queued event: returns (hasEvent, status, note, vel)
+    fn poll*() -> (bool, i32, i32, i32) {
+        if self._ptr == nil {
+            return (false, 0, 0, 0);
+        }
+        var st: i32 = 0;
+        var note: i32 = 0;
+        var vel: i32 = 0;
+        let ok = _ow_midi_in_poll(self._ptr, &st, &note, &vel);
+        return (ok != 0, st, note, vel);
+    }
+
+    fn close*() -> void {
+        if self._ptr != nil {
+            _ow_midi_in_close(self._ptr);
+            self._ptr = nil;
+        }
+        self.deviceCount = 0;
+    }
+
+    deinit {
+        self.close();
+    }
+}

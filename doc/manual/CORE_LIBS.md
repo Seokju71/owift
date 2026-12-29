@@ -12,14 +12,14 @@
 | 패키지 | 경로 | 최소 macOS | 주요 프레임워크 / 링크 | `@objc` 블록 수 | 비고 |
 | :--- | :--- | :---: | :--- | :---: | :--- |
 | **`std`** | `libs/core/std/` | 10.9+ | `Foundation` | 7 (파일당 ≤ 1) | `fs`/`path`/`json`/`rt`/`log`/`args`는 `0 @objc`, `time`/`encoding` 추가 |
-| **`cocoa_ui`** | `libs/core/cocoa_ui/` | 10.9+ | `Foundation`, `AppKit` | 5 (파일당 ≤ 1) | `dialog`/`layout` `0 @objc`; `ProgressBar`/`PopupButton`/`TextView`/`clipboard`/`menu`/`Timer` 추가 |
+| **`cocoa_ui`** | `libs/core/cocoa_ui/` | 10.9+ | `Foundation`, `AppKit` | 6 (파일당 ≤ 1) | `dialog`/`layout` `0 @objc`; `vector`(CoreGraphics), 클로저 `menu`, `Timer`, `now_sec` 포함 |
 | **`owift_db`** | `libs/core/owift_db/` | 10.9+ | `Foundation`, `-lsqlite3` | 1 (단일 shim) | macOS 내장 SQLite3 래퍼 (`open`, `exec`, `query_rows`, `close`) |
 | **`owift_math`** | `libs/core/owift_math/` | 10.9+ | `Accelerate` (`vDSP`, `math.h`) | 1 | `@noarc` 순수 C/SIMD |
-| **`owift_audio`** | `libs/core/owift_audio/` | 10.9+ | `AudioToolbox`, `AudioUnit`, `CoreAudio`, `CoreMIDI` | 3 (파일당 1) | `out`/`midi`/`devices` 각 1 shim |
+| **`owift_audio`** | `libs/core/owift_audio/` | 10.9+ | `AudioToolbox`, `AudioUnit`, `CoreAudio`, `CoreMIDI` | 4 (파일당 1) | `out`(HALOutput 디바이스/버퍼), `midi`, `midi_in`(락프리 256슬롯), `devices` |
 | **`owift_net`** | `libs/core/owift_net/` | 10.9+ / 10.14+ | `Network` (10.14+), POSIX (10.9+) | 2 (파일당 1) | `tcp`/`posix_tcp` 각 1 shim |
 | **`owift_gfx`** | `libs/core/owift_gfx/` | 10.9+ | `CoreGraphics`, `CoreImage`, `ImageIO` | 2 (파일당 1) | `canvas`/`image` 각 1 shim |
 | **`owift_sec`** | `libs/core/owift_sec/` | 10.9+ | `Security` | 1 (단일 shim) | 공개 API 4종 순수 Owift (`@cArray` + `makeError`) |
-| **`owift_metal`** | `libs/core/owift_metal/` | 10.11+ | `Metal` | 1 (단일 shim) | GPU 컴퓨트 파이프라인 |
+| **`owift_metal`** | `libs/core/owift_metal/` | 10.11+ | `Metal`, `MetalKit`, `QuartzCore` | 2 (파일당 1) | `compute`(GPU 컴퓨트) + `ui_sdf`(인스턴스드 SDF UI 캔버스) |
 | **`owift_io`** | `libs/core/owift_io/` | 10.9+ | `IOKit` | 1 (단일 shim) | 공개 API 4종 순수 Owift (`@cArray`+`defer`) |
 
 ### `owift.toml` 의존성 예시 (필요한 것만 선택 추가)
@@ -154,13 +154,17 @@ owift_db    = "core/owift_db"
 
 ### 3.1 `cocoa_ui.app`
 - **`class AppWindow* : NSObject`**:
-  - `keep*(obj: NSObject) -> void`, `show*() -> void`, `close*() -> void`
+  - `keep*(obj: NSObject) -> void`, `show*() -> void`, `hide*() -> void`, `close*() -> void`
   - `setTitle*(title: String) -> void`, `title*() -> String`
-  - `setSize*(w: f64, h: f64) -> void`, `width*() -> f64`, `height*() -> f64`, `setResizable*(resizable: bool) -> void`
+  - `setSize*(w: f64, h: f64) -> void`, `setMinSize*(w: f64, h: f64) -> void`, `width*() -> f64`, `height*() -> f64`, `setResizable*(resizable: bool) -> void`
+  - `setDarkAppearance*() -> void`, `setContentObject*(obj: NSObject) -> void`, `setReleasedWhenClosed*(released: bool) -> void`
+  - `enableFullScreen*() -> void`, `toggleFullScreen*() -> void`, `isVisible*() -> bool`, `isKeyWindow*() -> bool`
+- **`class Timer* : NSObject`**: `stop*() -> void` (`NSRunLoopCommonModes` 등록으로 메뉴/드래그 중에도 끊김 없음)
 - **전역 함수**:
   - `window*(title: String, w: f64, h: f64) -> AppWindow`
   - `window_resizable*(title: String, w: f64, h: f64) -> AppWindow`
-  - `on_main*(task: () -> void) -> void`
+  - `every*(ms: i64, task: () -> void) -> Timer`, `after*(ms: i64, task: () -> void) -> void`
+  - `now_sec*() -> f64`, `on_main*(task: () -> void) -> void`
   - `run*(win: AppWindow) -> void`, `run_with_options*(win: AppWindow, quitOnLastClosed: bool) -> void`
 
 ### 3.2 `cocoa_ui.controls`
@@ -184,6 +188,17 @@ owift_db    = "core/owift_db"
 - `save_file*(title: String, defaultName: String) -> (String?, NSError?)`
 - `alert*(title: String, message: String) -> void`
 - `confirm*(title: String, message: String, okLabel: String, cancelLabel: String) -> bool`
+- `prompt_text*(title: String, message: String, defaultVal: String) -> String?`
+
+### 3.6 `cocoa_ui.menu` (클로저 기반 네이티브 메뉴바 빌더)
+- 상수: `MOD_NONE*`, `MOD_CMD*`, `MOD_SHIFT*`, `MOD_OPTION*`, `MOD_CONTROL*`
+- `create_menu_bar*() -> MenuBar`
+- **`class MenuBar*`**: `add_menu*(title: String) -> Menu`, `install*() -> void`
+- **`class Menu*`**: `add_item*(title: String, key: String, mods: ui64, action: () -> void) -> void`, `add_separator*() -> void`, `add_quit*(title: String) -> void`
+
+### 3.7 `cocoa_ui.vector` (CoreGraphics / Quartz 2D 벡터 드로잉)
+- 기본 도형: `line*`, `arc*`, `circle_fill*`, `circle_stroke*`, `triangle_fill*`, `round_rect_fill*`, `round_rect_gradient*`, `bezier_curve*`
+- 내장 DAW/미디어 벡터 아이콘: `icon_play*`, `icon_stop*`, `icon_record*`, `icon_loop*`
 
 ### 3.4 `cocoa_ui.layout` (순수 Owift, `@objc` 0)
 - **`class VStack*`**: `nextY*(height: f64) -> f64`, `skip*(delta: f64) -> void`
@@ -253,9 +268,11 @@ import owift_math.vdsp as vd
 ### 5.1 `owift_audio.out`
 - **`class AudioOut*`**: `start*() -> (bool, NSError?)`, `stop*() -> (bool, NSError?)`, `close*() -> void`, `isRunning*() -> bool`, `sampleRate*() -> f64`, `channels*() -> i32`
 - `open_output*(sampleRate: f64, channels: i32, callback: @cFn(@cPtr, @cPtr, i32, i32) -> void, userData: @cPtr) -> (AudioOut?, NSError?)`
+- `open_output_configured*(deviceId: i32, sampleRate: f64, channels: i32, bufferFrames: i32, callback: @cFn(@cPtr, @cPtr, i32, i32) -> void, userData: @cPtr) -> (AudioOut?, NSError?)` (HALOutput 출력 장치 선택 + 하드웨어 버퍼 프레임 크기 설정)
 
 ### 5.2 `owift_audio.devices`
 - `list_output_devices*() -> [String]`
+- `list_output_device_ids*() -> [i32]`
 - `list_input_devices*() -> [String]`
 
 ### 5.3 `owift_audio.midi` (`std.cf.takeString` 적용)
@@ -263,6 +280,9 @@ import owift_math.vdsp as vd
 - `create_client*(name: String) -> (MidiClient?, NSError?)`
 - `list_sources*() -> [String]`
 - `list_destinations*() -> [String]`
+
+### 5.4 `owift_audio.midi_in` (락프리 256슬롯 CoreMIDI 입력)
+- **`class MidiInput*`**: `open_named*(clientName: String, portName: String) -> bool`, `poll*() -> (bool, i32, i32, i32)` `(hasEvent, status, data1, data2)`, `close*() -> void`, `deviceCount*: i32`, `summary*: String`
 
 ---
 
@@ -304,12 +324,18 @@ import owift_math.vdsp as vd
 
 ---
 
-## 9. `owift_metal` — Metal GPU 컴퓨트 (macOS 10.11+)
+## 9. `owift_metal` — Metal GPU 컴퓨트 & SDF UI (macOS 10.11+)
 
 ### 9.1 `owift_metal.compute`
 - **`class MetalBuffer*`**: `length*() -> i64`, `contents*() -> @cPtr`, `write_bytes*(src: @cPtr, size: i64, offset: i64) -> bool`, `read_bytes*(dst: @cPtr, size: i64, offset: i64) -> bool`
 - **`class MetalDevice*`**: `name*() -> String`, `alloc_bytes*(size: i64) -> MetalBuffer?`, `run_compute_buffers*(source, fnName, buffers, gx, gy, gz) -> (bool, NSError?)`, `run_compute_2d*(source, fnName, buf, width, height) -> (bool, NSError?)`, `run_compute_1d*(source, fnName, buf, count) -> (bool, NSError?)`
 - `default_device*() -> MetalDevice?`
+
+### 9.2 `owift_metal.ui_sdf` (순수 Owift Metal Instanced Rounded-Rect SDF UI)
+- **`class Color*`** / `rgb*(r, g, b)` / `rgba*(r, g, b, a)`
+- **`class SdfBatch*`**: `rect*(x, y, w, h, radius, fill, border, borderW)`, `fill*(x, y, w, h, radius, fill)`
+- **`class SdfView*`**: 이벤트 기반 `MTKView` + 투명 텍스트/벡터 오버레이 (`on_build_geometry`, `on_draw_labels`, `on_mouse_down/dragged/up`, `on_key_down`, `refresh()`, `refresh_now()`, `draw_metal_now()`, `as_view()`)
+- `draw_text*(text, x, y, w, h, size, bold, color, align)` (정적 `NSFont`/`NSParagraphStyle` 캐시 적용)
 
 ---
 
@@ -337,7 +363,7 @@ import owift_math.vdsp as vd
 
 | 패키지 | 경로 | 라이선스 | 주요 API |
 | :--- | :--- | :--- | :--- |
-| **`clap`** | `libs/vendor/clap/` | MIT | CLAP 1.2.11: `version_string`, `is_version_compatible`, `default_search_paths`, `load_bundle`, `scan_bundle_plugins`, `loopback_plugin_infos`, `loopback_process_gain` |
+| **`clap`** | `libs/vendor/clap/` | MIT | **CLAP 1.2.11 전 기능 래퍼**: `clap.clap`(번들 스캐너 `scan_all_bundles`, `load_bundle`, `PluginInfo`), `clap.host`(`ClapHost` 15개 호스트 확장, `ClapPlugin` 라이프사이클·`@noarc process_stereo_raw`·이벤트/트랜스포트·Params/State/AudioPorts/NotePorts/Latency/Tail/Render/NoteName/VoiceInfo/RemoteControls/PresetLoad/ParamIndication·Cocoa `NSView`/`NSWindow` GUI), `clap.plugin_builder`(`ClapPluginBuilder` 순수 Owift 플러그인 제작) |
 | **`miniaudio`** | `libs/vendor/miniaudio/` | MIT-0 / PD | `version_string`, `file_info`, `write_sine_wav` (`CoreAudio`/`AudioToolbox`/`AudioUnit` 자동 링크) |
 | **`stb`** | `libs/vendor/stb/` | MIT / PD | `info`, `write_solid_png` (`stb_image` / `stb_image_write`) |
 | **`cjson`** | `libs/vendor/cjson/` | MIT | `version`, `is_valid`, `minify`, `pretty`, `get_string` (`cJSON`) |
