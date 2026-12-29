@@ -105,7 +105,7 @@ m3.end_mode_3d();
 
 ## 3. 테스트 및 참고 예제
 - 모듈 단위 테스트: `./bin/owift test libs/vendor/raylib`
-- 모듈화된 2D 마법사 데모: `examples/raylib_demo/` (`wizard.ow`, `coin.ow`, `effects.ow`, `main.ow`)
+- 모듈화된 2D 마법사 데모: `examples/raylib_demo/` (`wizard.ow`, `coin.ow`, `effects.ow`, `sound.ow`, `main.ow` — `owift_synth` 실시간 BGM/SFX 연동, `owift.toml` 내 `[dependencies]`/`frameworks` 불필요)
 
 ---
 

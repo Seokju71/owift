@@ -1,6 +1,6 @@
 # `owift_synth` 매뉴얼 (`doc/manual/OWIFT_SYNTH.md`)
 
-> **패키지 위치:** `libs/user/owift_synth/` (순수 `@noarc`, 0할당, 16보이스 칩튠 신스 + SNES풍 에코 믹서)  
+> **패키지 위치:** `libs/user/owift_synth/` (순수 `@noarc`, 0할당, 16보이스 칩튠 신스 + SNES풍 에코 믹서 + **16보이스 4-OP LUT FM 엔진**)  
 > **컴파일 옵션:** `owift.toml`에 `cflags = ["-O3", "-ffast-math"]` 기본 적용  
 > **자동 갱신:** `owift_synth` 모듈(`.ow`)의 공개 API(`*`)를 추가·수정한 뒤 `make docs`를 실행하면 하단 API 레퍼런스가 자동 업데이트됩니다.
 
@@ -15,11 +15,13 @@ libs/user/owift_synth/
     ├── dsp.ow          # @noarc 오실레이터(Pulse/Tri/Saw/15-bit LFSR Noise), ADSR, OnePoleLPF, Instrument, Voice
     ├── mixer.ow        # 16보이스 풀 + 스테레오 팬/볼륨 + SNES풍 필터 에코 딜레이 + tanhf 리미터
     ├── presets.ow      # 바로 쓸 수 있는 레트로/SNES풍 악기·드럼·효과음 프리셋 9종
-    └── synth_test.ow   # 오실레이터/MIDI/멀티보이스/에코/피치 스윕 단위 테스트
+    ├── fm.ow           # @noarc 16채널 × 4오퍼레이터 LUT FM 엔진 (OPL2 4파형, 4알고리즘, 프리셋 5종)
+    └── synth_test.ow   # 오실레이터/MIDI/멀티보이스/에코/피치 스윕/4-OP FM 단위 테스트
 ```
 
 - **엔진과 시퀀서 분리:** `mixer.ow`는 곡 구조를 모르고 `mixer_note_on` / `mixer_note_on_inst` / `mixer_note_off` 이벤트만 받습니다. 추후 MML 파서, 트래커 시퀀서, MIDI 파일 플레이어(`owift_audio.midi` 포함)를 어떤 방식으로 붙여도 엔진 코드는 그대로 유지됩니다.
-- **실시간 안전성:** `dsp_x86_64.o`, `mixer_x86_64.o` 모두 `objc_retain` / `objc_release` / `objc_msgSend` 심볼이 **0개**입니다.
+- **실시간 안전성:** `dsp_x86_64.o`, `mixer_x86_64.o`, `fm_x86_64.o` 모두 `objc_retain` / `objc_release` / `objc_msgSend` 심볼이 **0개**입니다.
+- **실측 성능 (48 kHz, 128 samples/block, `-O3 -ffast-math -march=native`):** 16채널 × 4오퍼레이터 FM 풀가동 기준 **`sinf()` 직접 호출 95.7 µs (3.59%) → 1024-entry LUT 22.3 µs (0.84%)**.
 
 ---
 
@@ -67,6 +69,22 @@ import owift_synth.mixer as mx
 
 let (devOpt, err) = audio.open_output(48000.0, 2, mx.mixer_render_callback, rawM);
 ```
+
+### 2.3 16채널 4-OP FM (`owift_synth.fm`, AdLib/OPL2/YM2612 스타일)
+```owift
+import owift_synth.dsp as dsp
+import owift_synth.fm as fm
+
+// rawFm = calloc(1, 32768), rawBuf = calloc(512, 4)
+var s = rawFm as @cPtr<fm.FmSynth>;
+var buf = rawBuf as @cPtr<f32>;
+
+fm.fm_init(s, 48000.0 as f32);
+fm.fm_note_on(s, 0, dsp.midi_to_hz(60.0 as f32), 0.8 as f32, fm.fm_preset_epiano());
+fm.fm_note_on(s, 1, dsp.midi_to_hz(64.0 as f32), 0.7 as f32, fm.fm_preset_brass());
+fm.fm_render(s, buf, 256, 2);
+```
+> 칩튠 + 4-OP FM을 동시에 믹싱하는 실전 예제는 [examples/raylib_demo/src/sound.ow](../../examples/raylib_demo/src/sound.ow)를 참고하세요.
 
 ---
 
