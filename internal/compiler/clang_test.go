@@ -856,3 +856,26 @@ fn main() -> Void {
 		t.Fatalf("got output:\n%s\nwant substring:\n%s", string(out), want)
 	}
 }
+
+func TestCompileArgsIncludesCustomCFlags(t *testing.T) {
+	cfg := config.Default()
+	cfg.Build.CFlags = []string{"-O3", "-ffast-math", "-march=native"}
+
+	opts := Options{
+		BuildDir: ".owift-build",
+		Release:  true,
+		Config:   cfg,
+	}
+	args := compileArgs(opts, "x86_64", "11.0", "main.m", "main_x86_64.o")
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "-O2 -O3 -ffast-math -march=native") {
+		t.Fatalf("expected custom cflags after default -O2, got: %v", args)
+	}
+
+	opts.Release = false
+	debugArgs := compileArgs(opts, "x86_64", "11.0", "main.m", "main_x86_64.o")
+	debugJoined := strings.Join(debugArgs, " ")
+	if !strings.Contains(debugJoined, "-O0 -g -DOWIFT_RT_GUARD -O3 -ffast-math -march=native") {
+		t.Fatalf("expected custom cflags after default debug flags, got: %v", debugArgs)
+	}
+}

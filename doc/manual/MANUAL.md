@@ -74,6 +74,9 @@ macos_min = "10.9"
 # "x86_64" (10.9+), "arm64" (11.0+ 필수), "universal" (x86_64 + arm64 lipo 자동 결합)
 arch = "x86_64"
 frameworks = ["Foundation", "AppKit"]
+# 선택: Clang 컴파일 시 기본 플래그(-O2 / -O0 -g -DOWIFT_RT_GUARD) 뒤에 추가되는 커스텀 플래그
+# 예: DSP 커널에서 자동 벡터화 및 고속 부동소수점 최적화 활성화
+cflags = ["-O3", "-ffast-math", "-march=native"]
 
 [c_libs]
 include_dirs = []
@@ -84,6 +87,7 @@ libs = []
 cocoa_ui = "core/cocoa_ui"
 ```
 - **정합성 규칙:** `arch = "arm64"` 단독 지정 시 `macos_min < "11.0"`이면 에러가 발생합니다. `arch = "universal"`은 `arm64` 슬라이스에 `max(macos_min, "11.0")`을 자동 적용합니다. Apple Silicon Mac(`darwin/arm64`)에서 `owift.toml` 없이 실행하거나 `owift init`으로 새 프로젝트를 생성하면 기본값으로 `arch = "arm64"`, `macos_min = "11.0"`이 사용됩니다.
+- **커스텀 컴파일 플래그 (`[build].cflags`):** `cflags = ["-O3", "-ffast-math", "-march=native"]`처럼 지정하면 Clang 호출 시 기본 플래그(`--release`: `-O2`, 기본: `-O0 -g -DOWIFT_RT_GUARD`) **뒤에** 그대로 추가됩니다. 마지막 `-O*` 옵션이 우선 적용되므로 `owift.toml`에서 최적화 수준을 자유롭게 오버라이드할 수 있으며, `cflags` 변경 시 SHA-256 빌드 캐시도 자동으로 무효화됩니다.
 - **환경변수 오버라이드 (`OWIFT_MACOS_MIN`, `OWIFT_ARCH`):** `OWIFT_MACOS_MIN=10.14 owift build` 또는 `OWIFT_ARCH=arm64 owift build`처럼 설정하면 `owift.toml`을 수정하지 않고도 앱 프로젝트, 단일 파일, **라이브러리 단독 테스트/빌드**, `clang -mmacosx-version-min`, `-arch`/`lipo`, `bridge` 버전 가드, `Info.plist`, `owift lsp` 모두에 동일하게 적용됩니다. (`OWIFT_ARCH=arm64` 지정 시 `OWIFT_MACOS_MIN`이 없으면 `macos_min`이 `"11.0"` 미만일 때 자동 상향됩니다.)
 - **`[dependencies]` 3계층 탐색:** 명시적 상대/절대 경로 외에도 프로젝트 로컬 `./vendor/<name>` → 전역 `/usr/local/owift/libs/user/<name>` → `/usr/local/owift/libs/vendor/<name>` (`clap`, `miniaudio`, `stb`, `cjson` 등 사전 내장 C 래퍼) → `/usr/local/owift/libs/core/<name>` (`cocoa_ui`, `owift_db` 등 공식 라이브러리) 순서로 자동 탐색합니다. `core/cocoa_ui`, `vendor/clap`처럼 계층을 직접 지정할 수도 있으며, 각 의존 패키지의 `[build].frameworks` 및 `[c_libs] include_dirs`, `lib_dirs`, `libs`는 중복 없이 자동 병합됩니다(경로는 해당 패키지 루트 기준 절대 경로로 변환).
 - **벤더 의존성은 필요한 것만 명시:** `[dependencies]`에 등록된 모든 패키지는 실제 `import` 여부와 무관하게 함께 컴파일·링크됩니다. 특히 `miniaudio.h`(~4MB)는 첫 빌드 시간을 늘릴 수 있으므로 기본 템플릿에는 주석 예시로만 두고, 실제 사용하는 패키지만 주석을 해제해 추가하세요.

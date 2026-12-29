@@ -211,6 +211,40 @@ owift_db    = "core/owift_db"
 - `@noarc fn maxmgv*(a: @cPtr<f32>, ia: isize, c: @cPtr<f32>, n: usize) -> void`
 - `@noarc fn dotpr*(a: @cPtr<f32>, ia: isize, b: @cPtr<f32>, ib: isize, c: @cPtr<f32>, n: usize) -> void`
 - `@noarc fn vclr*(c: @cPtr<f32>, ic: isize, n: usize) -> void`
+- `@noarc fn conv*(a: @cPtr<f32>, ia: isize, f: @cPtr<f32>, if_: isize, c: @cPtr<f32>, ic: isize, n: usize, p: usize) -> void` (`vDSP_conv`: FIR 컨볼루션/상관 연산)
+- `@noarc fn vsma*(a: @cPtr<f32>, ia: isize, b: @cPtr<f32>, c: @cPtr<f32>, ic: isize, d: @cPtr<f32>, id: isize, n: usize) -> void` (`vDSP_vsma`: `d[i] = a[i] * (*b) + c[i]`)
+
+#### 사용 예시 (`owift_math.vdsp` + `[build].cflags`)
+
+```toml
+# owift.toml
+[dependencies]
+owift_math = "core/owift_math"
+
+[build]
+frameworks = ["Foundation", "Accelerate"]
+cflags = ["-O3", "-ffast-math", "-march=native"]
+```
+
+```owift
+import owift_math.vdsp as vd
+
+@noarc fn fir_and_mix*(
+    inBuf: @cPtr<f32>,
+    coeffs: @cPtr<f32>,
+    dryBuf: @cPtr<f32>,
+    gainPtr: @cPtr<f32>,
+    var outBuf: @cPtr<f32>,
+    frames: usize,
+    taps: usize
+) -> void {
+    // 1. FIR 컨볼루션: outBuf[0..<frames] = conv(inBuf, coeffs)
+    vd.conv(inBuf, 1 as isize, coeffs, 1 as isize, outBuf, 1 as isize, frames, taps);
+
+    // 2. 드라이 믹스: outBuf[i] = dryBuf[i] * (*gainPtr) + outBuf[i]
+    vd.vsma(dryBuf, 1 as isize, gainPtr, outBuf, 1 as isize, outBuf, 1 as isize, frames);
+}
+```
 
 ---
 

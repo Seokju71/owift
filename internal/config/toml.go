@@ -35,6 +35,7 @@ type BuildConfig struct {
 	MacOSMin   string
 	Arch       string // "x86_64", "arm64", "universal"
 	Frameworks []string
+	CFlags     []string
 }
 
 type CLibsConfig struct {
@@ -400,6 +401,12 @@ func assignConfig(cfg *Config, sec, key string, val any, lineNo int) error {
 				return err
 			}
 			cfg.Build.Frameworks = ss
+		case "cflags":
+			ss, err := asStringSlice()
+			if err != nil {
+				return err
+			}
+			cfg.Build.CFlags = ss
 		default:
 			return fmt.Errorf("owift.toml:%d: unknown key %q in [build]", lineNo, key)
 		}

@@ -20,6 +20,7 @@ frameworks = [
     "AppKit", # GUI
     "AudioToolbox",
 ]
+cflags = ["-O3", "-ffast-math"]
 
 [c_libs]
 include_dirs = ["/usr/local/include"]
@@ -49,6 +50,9 @@ icon = "assets/icon.png"
 	}
 	if len(cfg.Build.Frameworks) != 3 || cfg.Build.Frameworks[1] != "AppKit" {
 		t.Fatalf("unexpected frameworks: %v", cfg.Build.Frameworks)
+	}
+	if len(cfg.Build.CFlags) != 2 || cfg.Build.CFlags[0] != "-O3" || cfg.Build.CFlags[1] != "-ffast-math" {
+		t.Fatalf("unexpected cflags: %v", cfg.Build.CFlags)
 	}
 	if cfg.SliceMinVersion("x86_64") != "10.9" || cfg.SliceMinVersion("arm64") != "11.0" {
 		t.Fatalf("unexpected slice min versions: x86_64=%s arm64=%s", cfg.SliceMinVersion("x86_64"), cfg.SliceMinVersion("arm64"))
@@ -85,6 +89,11 @@ func TestParseValidationErrors(t *testing.T) {
 			name: "unsupported float literal",
 			src:  "[package]\nname = 3.14\n",
 			want: "unsupported TOML literal",
+		},
+		{
+			name: "cflags must be array",
+			src:  "[build]\ncflags = \"-O3\"\n",
+			want: "[build].cflags must be a string array",
 		},
 	}
 

@@ -23,7 +23,7 @@ It is designed for writing native macOS CLI tools, AppKit GUI apps, and lock-fre
 - **POD `object` vs ARC `class` & `protocol`:**
   - `object`: 100% pure Plain Old Data C `struct` value types with `Vec2()`, `Vec2(x: 1.0, y: 2.0)`, `Vec2(1.0, 2.0)` constructors and `mutating fn` support.
   - `class` & `protocol`: Single inheritance (`override`, `super.init()`, `deinit`), explicit protocol conformance, and Cocoa delegates (`NSApplicationDelegate`).
-- **Real-Time `@noarc` Boundaries:** Compile-time enforcement banning ARC allocations, `String`, collections, `@objc`, and `defer` inside `@noarc` functions and `object` methods — guaranteeing zero `objc_retain`/`objc_release`/`objc_msgSend` symbols in DSP object files.
+- **Real-Time `@noarc` Boundaries & DSP Tuning:** Compile-time enforcement banning ARC allocations, `String`, collections, `@objc`, and `defer` inside `@noarc` functions and `object` methods — guaranteeing zero `objc_retain`/`objc_release`/`objc_msgSend` symbols in DSP object files. Supports custom `[build].cflags` (e.g. `["-O3", "-ffast-math", "-march=native"]`) in `owift.toml` and `@noarc` Accelerate `vDSP` wrappers (`vsmul`, `vadd`, `maxmgv`, `dotpr`, `vclr`, `conv`, `vsma`) in `owift_math.vdsp`.
 - **Built-in Safe Standard Primitives (no `@objc` needed):**
   - **Canonical `void` Type:** Lowercase `void` is the canonical empty return type (with `Void` retained as a soft alias for compatibility), matching `i8`–`i64`, `f32`/`f64`, and `bool`.
   - **Strings:** `+`, `==`, `!=`, `${expr:spec}` 64-bit safe interpolation, `length()`, `slice()`, `split()`, `replace()`, `trim()`, `toInt() -> i64?`, `toFloat() -> f64?`.
@@ -118,6 +118,35 @@ fn main() -> void {
     let parsed = "42".toInt() ?? 0;
     let clipped = gain_stage(-0.9 as f32);
     print("lenSq=${v.lengthSq():.1f}, parsed=${parsed}, dsp=${clipped:.2f}");
+}
+```
+
+### Custom Compiler Flags & `vDSP` Example
+
+```toml
+# owift.toml
+[build]
+frameworks = ["Foundation", "Accelerate"]
+cflags = ["-O3", "-ffast-math", "-march=native"] # appended after default -O2 / -O0
+
+[dependencies]
+owift_math = "core/owift_math"
+```
+
+```owift
+import owift_math.vdsp as vd
+
+@noarc fn fir_and_mix*(
+    inBuf: @cPtr<f32>,
+    coeffs: @cPtr<f32>,
+    dryBuf: @cPtr<f32>,
+    gainPtr: @cPtr<f32>,
+    var outBuf: @cPtr<f32>,
+    frames: usize,
+    taps: usize
+) -> void {
+    vd.conv(inBuf, 1 as isize, coeffs, 1 as isize, outBuf, 1 as isize, frames, taps);
+    vd.vsma(dryBuf, 1 as isize, gainPtr, outBuf, 1 as isize, outBuf, 1 as isize, frames);
 }
 ```
 

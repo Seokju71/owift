@@ -198,6 +198,7 @@ func compileArgs(opts Options, sliceArch, minVer, srcPath, objPath string) []str
 	} else {
 		args = append(args, "-O0", "-g", "-DOWIFT_RT_GUARD")
 	}
+	args = append(args, opts.Config.Build.CFlags...)
 	for _, inc := range opts.Config.CLibs.IncludeDirs {
 		args = append(args, "-I"+inc)
 	}

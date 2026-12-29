@@ -68,6 +68,7 @@ entry = "src/main.ow"
 macos_min = "10.9"                        # arm64 requires >= "11.0"
 arch = "x86_64"                           # "x86_64" | "arm64" | "universal"
 frameworks = ["Foundation", "AppKit"]     # Auto-adds #import <Fw/Fw.h> to generated headers
+cflags = ["-O3", "-ffast-math"]           # Optional; appended after default -O2 / -O0 -g -DOWIFT_RT_GUARD
 
 [c_libs]
 include_dirs = []
@@ -523,7 +524,7 @@ No `owift.toml` dependency entry is required; import directly in single files or
   - **Package self-import:** Standalone `owift check` / `owift build` / `owift test` runs resolve `import <pkg_name>.<mod>` against the current project's `src/` modules using `[package] name` from `owift.toml`. Local variables shadow module names when resolving member calls.
 - **Core Shared Framework Packages (`libs/core/`):**
   - `cocoa_ui` (AppKit 10.9+ baseline, `app.on_main`, `AppWindow` lifecycle, `Label`/`Button`/`TextField`/`Checkbox`/`Slider`/`ImageView`, `dialog.ow`, `layout.ow`, `compat.ow` `@available` helpers)
-  - `owift_math` (`Accelerate` / `math.h` / `vDSP`), `owift_audio` (`AudioToolbox`, `CoreAudio`, `CoreMIDI`), `owift_net` (`Network.framework` 10.14+ & POSIX 10.9+ fallback), `owift_gfx` (`CoreGraphics`, `CoreImage`, `ImageIO`), `owift_sec` (`Security`), `owift_metal` (`Metal` 10.11+), `owift_io` (`IOKit`).
+  - `owift_math` (`Accelerate` / `math.h` / `vDSP`: `vsmul`, `vadd`, `maxmgv`, `dotpr`, `vclr`, `conv`, `vsma`), `owift_audio` (`AudioToolbox`, `CoreAudio`, `CoreMIDI`), `owift_net` (`Network.framework` 10.14+ & POSIX 10.9+ fallback), `owift_gfx` (`CoreGraphics`, `CoreImage`, `ImageIO`), `owift_sec` (`Security`), `owift_metal` (`Metal` 10.11+), `owift_io` (`IOKit`).
 - **Diagnostic Origin Tags & Structured Codes:** Clang errors are mapped back to `.ow` positions via in-memory Source Map (no `#line` directives) and tagged as:
   - `[owift:objc-raw]`: Error inside user `@objc { ... }` block
   - `[owift:ffi-mismatch]`: `extern "C"` signature mismatch
