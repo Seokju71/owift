@@ -1,4 +1,9 @@
 import raylib.raylib as rl
+import raylib.shapes as sh
+import raylib.textures as tx
+import raylib.text as txt
+import raylib.audio as au
+import raylib.models as m3
 
 fn test_raylib_pure_helpers() -> void {
     let c = rl.rgb(10, 20, 30);
@@ -20,4 +25,52 @@ fn test_raylib_pure_helpers() -> void {
     assertEq(tex.width(), 0);
     assertEq(tex.height(), 0);
     tex.unload();
+}
+
+fn test_raylib_shapes_collisions() -> void {
+    assert(sh.check_point_rec(5.0f32, 5.0f32, 0.0f32, 0.0f32, 10.0f32, 10.0f32));
+    assert(!sh.check_point_rec(20.0f32, 5.0f32, 0.0f32, 0.0f32, 10.0f32, 10.0f32));
+    assert(sh.check_point_circle(3.0f32, 4.0f32, 0.0f32, 0.0f32, 6.0f32));
+    assert(!sh.check_point_circle(10.0f32, 10.0f32, 0.0f32, 0.0f32, 5.0f32));
+    assert(sh.check_circle_rec(12.0f32, 5.0f32, 5.0f32, 0.0f32, 0.0f32, 10.0f32, 10.0f32));
+}
+
+fn test_raylib_image_cpu_ops() -> void {
+    let imgOpt = tx.gen_image_checker(16, 16, 4, 4, rl.rgb(255, 0, 0), rl.rgb(0, 0, 255));
+    if let img = imgOpt {
+        defer { img.unload(); }
+        assert(img.isValid());
+        assertEq(img.width(), 16);
+        assertEq(img.height(), 16);
+        img.resize(32, 24);
+        assertEq(img.width(), 32);
+        assertEq(img.height(), 24);
+        img.flipHorizontal();
+        img.flipVertical();
+    } else {
+        assert(false, "gen_image_checker should succeed on CPU");
+    }
+}
+
+fn test_raylib_types_and_handles() -> void {
+    let f = txt.Font();
+    assert(!f.isValid());
+    assertEq(f.baseSize(), 0);
+    f.unload();
+
+    let s = au.Sound();
+    assert(!s.isValid());
+    assert(!s.isPlaying());
+    s.unload();
+
+    let m = au.Music();
+    assert(!m.isValid());
+    assert(!m.isPlaying());
+    m.unload();
+
+    let cam2 = m3.Camera2D(offsetX: 400.0f32, offsetY: 250.0f32, targetX: 0.0f32, targetY: 0.0f32, rotation: 0.0f32, zoom: 1.0f32);
+    assert(cam2.zoom > 0.5f32);
+
+    let cam3 = m3.Camera3D(posX: 0.0f32, posY: 5.0f32, posZ: 10.0f32, targetX: 0.0f32, targetY: 0.0f32, targetZ: 0.0f32, upX: 0.0f32, upY: 1.0f32, upZ: 0.0f32, fovy: 45.0f32, projection: m3.CAMERA_PERSPECTIVE);
+    assertEq(cam3.projection, m3.CAMERA_PERSPECTIVE);
 }

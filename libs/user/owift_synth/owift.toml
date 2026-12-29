@@ -1,0 +1,15 @@
+# owift_synth — Lightweight @noarc 8-channel chiptune synthesizer & SNES-style echo mixer
+[package]
+name = "owift_synth"
+entry = "src/mixer.ow"
+
+[build]
+macos_min = "10.9"
+arch = "x86_64"
+frameworks = ["Foundation"]
+cflags = ["-O3", "-ffast-math"]
+
+[c_libs]
+include_dirs = []
+lib_dirs = []
+libs = []

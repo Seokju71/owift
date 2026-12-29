@@ -1,0 +1,251 @@
+// raylib.textures — Image generation/editing, RenderTexture2D & Texture filter/wrap helpers
+import raylib.raylib as rl
+
+@objc {
+#include <raylib.h>
+
+    static Color _rl_tx_rgba(int32_t r, int32_t g, int32_t b, int32_t a) {
+        return (Color){ (unsigned char)(r & 0xFF), (unsigned char)(g & 0xFF), (unsigned char)(b & 0xFF), (unsigned char)(a & 0xFF) };
+    }
+
+    static void *_rl_tx_box_image(Image img) {
+        if (!img.data) return NULL;
+        Image *heap = (Image *)calloc(1, sizeof(Image));
+        if (!heap) { UnloadImage(img); return NULL; }
+        *heap = img;
+        return heap;
+    }
+
+    void *_ow_rl_tx_load_image(const char *path) {
+        if (!path) return NULL;
+        return _rl_tx_box_image(LoadImage(path));
+    }
+
+    void *_ow_rl_tx_gen_image_color(int32_t w, int32_t h, int32_t r, int32_t g, int32_t b, int32_t a) {
+        return _rl_tx_box_image(GenImageColor(w, h, _rl_tx_rgba(r, g, b, a)));
+    }
+
+    void *_ow_rl_tx_gen_image_checker(int32_t w, int32_t h, int32_t cx, int32_t cy, int32_t r1, int32_t g1, int32_t b1, int32_t a1, int32_t r2, int32_t g2, int32_t b2, int32_t a2) {
+        return _rl_tx_box_image(GenImageChecked(w, h, cx, cy, _rl_tx_rgba(r1, g1, b1, a1), _rl_tx_rgba(r2, g2, b2, a2)));
+    }
+
+    void _ow_rl_tx_unload_image(void *ptr) {
+        if (!ptr) return;
+        UnloadImage(*(Image *)ptr);
+        free(ptr);
+    }
+
+    int32_t _ow_rl_tx_image_width(void *ptr) { return ptr ? (int32_t)((Image *)ptr)->width : 0; }
+    int32_t _ow_rl_tx_image_height(void *ptr) { return ptr ? (int32_t)((Image *)ptr)->height : 0; }
+
+    void _ow_rl_tx_image_resize(void *ptr, int32_t newW, int32_t newH) {
+        if (ptr) ImageResize((Image *)ptr, newW, newH);
+    }
+
+    void _ow_rl_tx_image_flip_h(void *ptr) { if (ptr) ImageFlipHorizontal((Image *)ptr); }
+    void _ow_rl_tx_image_flip_v(void *ptr) { if (ptr) ImageFlipVertical((Image *)ptr); }
+
+    void _ow_rl_tx_image_crop(void *ptr, float x, float y, float w, float h) {
+        if (ptr) ImageCrop((Image *)ptr, (Rectangle){ x, y, w, h });
+    }
+
+    BOOL _ow_rl_tx_export_image(void *ptr, const char *path) {
+        if (!ptr || !path) return NO;
+        return ExportImage(*(Image *)ptr, path) ? YES : NO;
+    }
+
+    void *_ow_rl_tx_load_tex_from_image(void *imgPtr) {
+        if (!imgPtr) return NULL;
+        Texture2D tex = LoadTextureFromImage(*(Image *)imgPtr);
+        if (tex.id == 0) return NULL;
+        Texture2D *heap = (Texture2D *)calloc(1, sizeof(Texture2D));
+        if (!heap) { UnloadTexture(tex); return NULL; }
+        *heap = tex;
+        return heap;
+    }
+
+    void _ow_rl_tx_set_texture_filter(void *texPtr, int32_t filter) {
+        if (texPtr) SetTextureFilter(*(Texture2D *)texPtr, filter);
+    }
+
+    void _ow_rl_tx_set_texture_wrap(void *texPtr, int32_t wrap) {
+        if (texPtr) SetTextureWrap(*(Texture2D *)texPtr, wrap);
+    }
+
+    void *_ow_rl_tx_load_render_texture(int32_t w, int32_t h) {
+        RenderTexture2D rt = LoadRenderTexture(w, h);
+        if (rt.id == 0) return NULL;
+        RenderTexture2D *heap = (RenderTexture2D *)calloc(1, sizeof(RenderTexture2D));
+        if (!heap) { UnloadRenderTexture(rt); return NULL; }
+        *heap = rt;
+        return heap;
+    }
+
+    void _ow_rl_tx_unload_render_texture(void *ptr) {
+        if (!ptr) return;
+        UnloadRenderTexture(*(RenderTexture2D *)ptr);
+        free(ptr);
+    }
+
+    void _ow_rl_tx_begin_texture_mode(void *ptr) {
+        if (ptr) BeginTextureMode(*(RenderTexture2D *)ptr);
+    }
+
+    void _ow_rl_tx_end_texture_mode(void) {
+        EndTextureMode();
+    }
+}
+
+extern "C" fn _ow_rl_tx_load_image(path: @cStr) -> @cPtr;
+extern "C" fn _ow_rl_tx_gen_image_color(w: i32, h: i32, r: i32, g: i32, b: i32, a: i32) -> @cPtr;
+extern "C" fn _ow_rl_tx_gen_image_checker(w: i32, h: i32, cx: i32, cy: i32, r1: i32, g1: i32, b1: i32, a1: i32, r2: i32, g2: i32, b2: i32, a2: i32) -> @cPtr;
+extern "C" fn _ow_rl_tx_unload_image(ptr: @cPtr) -> void;
+extern "C" fn _ow_rl_tx_image_width(ptr: @cPtr) -> i32;
+extern "C" fn _ow_rl_tx_image_height(ptr: @cPtr) -> i32;
+extern "C" fn _ow_rl_tx_image_resize(ptr: @cPtr, newW: i32, newH: i32) -> void;
+extern "C" fn _ow_rl_tx_image_flip_h(ptr: @cPtr) -> void;
+extern "C" fn _ow_rl_tx_image_flip_v(ptr: @cPtr) -> void;
+extern "C" fn _ow_rl_tx_image_crop(ptr: @cPtr, x: f32, y: f32, w: f32, h: f32) -> void;
+extern "C" fn _ow_rl_tx_export_image(ptr: @cPtr, path: @cStr) -> bool;
+extern "C" fn _ow_rl_tx_load_tex_from_image(imgPtr: @cPtr) -> @cPtr;
+extern "C" fn _ow_rl_tx_set_texture_filter(texPtr: @cPtr, filter: i32) -> void;
+extern "C" fn _ow_rl_tx_set_texture_wrap(texPtr: @cPtr, wrap: i32) -> void;
+extern "C" fn _ow_rl_tx_load_render_texture(w: i32, h: i32) -> @cPtr;
+extern "C" fn _ow_rl_tx_unload_render_texture(ptr: @cPtr) -> void;
+extern "C" fn _ow_rl_tx_begin_texture_mode(ptr: @cPtr) -> void;
+extern "C" fn _ow_rl_tx_end_texture_mode() -> void;
+
+// Texture filter & wrap constants (matching raylib.h)
+let FILTER_POINT*: i32 = 0;
+let FILTER_BILINEAR*: i32 = 1;
+let FILTER_TRILINEAR*: i32 = 2;
+let WRAP_REPEAT*: i32 = 0;
+let WRAP_CLAMP*: i32 = 1;
+
+class Image* : NSObject {
+    var handle: @cPtr;
+
+    fn isValid*() -> bool {
+        return self.handle != nil;
+    }
+
+    fn width*() -> i32 {
+        return _ow_rl_tx_image_width(self.handle);
+    }
+
+    fn height*() -> i32 {
+        return _ow_rl_tx_image_height(self.handle);
+    }
+
+    fn resize*(newW: i32, newH: i32) -> void {
+        _ow_rl_tx_image_resize(self.handle, newW, newH);
+    }
+
+    fn flipHorizontal*() -> void {
+        _ow_rl_tx_image_flip_h(self.handle);
+    }
+
+    fn flipVertical*() -> void {
+        _ow_rl_tx_image_flip_v(self.handle);
+    }
+
+    fn crop*(x: f32, y: f32, w: f32, h: f32) -> void {
+        _ow_rl_tx_image_crop(self.handle, x, y, w, h);
+    }
+
+    fn exportTo*(path: String) -> bool {
+        return _ow_rl_tx_export_image(self.handle, path.UTF8String());
+    }
+
+    fn unload*() -> void {
+        if self.handle != nil {
+            _ow_rl_tx_unload_image(self.handle);
+            self.handle = nil;
+        }
+    }
+
+    deinit {
+        if self.handle != nil {
+            _ow_rl_tx_unload_image(self.handle);
+            self.handle = nil;
+        }
+    }
+}
+
+class RenderTexture* : NSObject {
+    var handle: @cPtr;
+
+    fn isValid*() -> bool {
+        return self.handle != nil;
+    }
+
+    fn begin*() -> void {
+        _ow_rl_tx_begin_texture_mode(self.handle);
+    }
+
+    fn end*() -> void {
+        _ow_rl_tx_end_texture_mode();
+    }
+
+    fn unload*() -> void {
+        if self.handle != nil {
+            _ow_rl_tx_unload_render_texture(self.handle);
+            self.handle = nil;
+        }
+    }
+
+    deinit {
+        if self.handle != nil {
+            _ow_rl_tx_unload_render_texture(self.handle);
+            self.handle = nil;
+        }
+    }
+}
+
+fn load_image*(path: String) -> Image? {
+    let ptr = _ow_rl_tx_load_image(path.UTF8String());
+    if ptr == nil { return nil; }
+    let img = Image();
+    img.handle = ptr;
+    return img;
+}
+
+fn gen_image_color*(w: i32, h: i32, c: rl.RGBA) -> Image? {
+    let ptr = _ow_rl_tx_gen_image_color(w, h, c.r, c.g, c.b, c.a);
+    if ptr == nil { return nil; }
+    let img = Image();
+    img.handle = ptr;
+    return img;
+}
+
+fn gen_image_checker*(w: i32, h: i32, checksX: i32, checksY: i32, c1: rl.RGBA, c2: rl.RGBA) -> Image? {
+    let ptr = _ow_rl_tx_gen_image_checker(w, h, checksX, checksY, c1.r, c1.g, c1.b, c1.a, c2.r, c2.g, c2.b, c2.a);
+    if ptr == nil { return nil; }
+    let img = Image();
+    img.handle = ptr;
+    return img;
+}
+
+fn load_texture_from_image*(img: Image) -> rl.Texture? {
+    let ptr = _ow_rl_tx_load_tex_from_image(img.handle);
+    if ptr == nil { return nil; }
+    let tex = rl.Texture();
+    tex.handle = ptr;
+    return tex;
+}
+
+fn set_texture_filter*(tex: rl.Texture, filter: i32) -> void {
+    _ow_rl_tx_set_texture_filter(tex.handle, filter);
+}
+
+fn set_texture_wrap*(tex: rl.Texture, wrap: i32) -> void {
+    _ow_rl_tx_set_texture_wrap(tex.handle, wrap);
+}
+
+fn load_render_texture*(w: i32, h: i32) -> RenderTexture? {
+    let ptr = _ow_rl_tx_load_render_texture(w, h);
+    if ptr == nil { return nil; }
+    let rt = RenderTexture();
+    rt.handle = ptr;
+    return rt;
+}

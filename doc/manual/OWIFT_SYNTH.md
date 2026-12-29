@@ -1,0 +1,199 @@
+# `owift_synth` 매뉴얼 (`doc/manual/OWIFT_SYNTH.md`)
+
+> **패키지 위치:** `libs/user/owift_synth/` (순수 `@noarc`, 0할당, 16보이스 칩튠 신스 + SNES풍 에코 믹서)  
+> **컴파일 옵션:** `owift.toml`에 `cflags = ["-O3", "-ffast-math"]` 기본 적용  
+> **자동 갱신:** `owift_synth` 모듈(`.ow`)의 공개 API(`*`)를 추가·수정한 뒤 `make docs`를 실행하면 하단 API 레퍼런스가 자동 업데이트됩니다.
+
+---
+
+## 1. 아키텍처 개요
+
+```text
+libs/user/owift_synth/
+├── owift.toml          # [build].cflags = ["-O3", "-ffast-math"]
+└── src/
+    ├── dsp.ow          # @noarc 오실레이터(Pulse/Tri/Saw/15-bit LFSR Noise), ADSR, OnePoleLPF, Instrument, Voice
+    ├── mixer.ow        # 16보이스 풀 + 스테레오 팬/볼륨 + SNES풍 필터 에코 딜레이 + tanhf 리미터
+    ├── presets.ow      # 바로 쓸 수 있는 레트로/SNES풍 악기·드럼·효과음 프리셋 9종
+    └── synth_test.ow   # 오실레이터/MIDI/멀티보이스/에코/피치 스윕 단위 테스트
+```
+
+- **엔진과 시퀀서 분리:** `mixer.ow`는 곡 구조를 모르고 `mixer_note_on` / `mixer_note_on_inst` / `mixer_note_off` 이벤트만 받습니다. 추후 MML 파서, 트래커 시퀀서, MIDI 파일 플레이어(`owift_audio.midi` 포함)를 어떤 방식으로 붙여도 엔진 코드는 그대로 유지됩니다.
+- **실시간 안전성:** `dsp_x86_64.o`, `mixer_x86_64.o` 모두 `objc_retain` / `objc_release` / `objc_msgSend` 심볼이 **0개**입니다.
+
+---
+
+## 2. 사용 예시
+
+### 2.1 자동 `import` + 프리셋 연주 & 렌더링
+`owift.toml`에 `[dependencies]`를 적지 않아도 단일 파일/프로젝트에서 바로 사용할 수 있습니다.
+
+```owift
+import owift_synth.dsp as dsp
+import owift_synth.mixer as mx
+import owift_synth.presets as pr
+
+extern "C" fn calloc(count: usize, size: usize) -> @cPtr;
+extern "C" fn free(ptr: @cPtr) -> void;
+
+fn main() -> void {
+    let rawM = calloc(1 as usize, 262144 as usize);
+    let rawBuf = calloc(512 as usize, 4 as usize);
+    defer {
+        free(rawM);
+        free(rawBuf);
+    }
+
+    var m = rawM as @cPtr<mx.SynthMixer>;
+    var buf = rawBuf as @cPtr<f32>;
+
+    mx.mixer_init(m, 48000.0 as f32);
+    mx.mixer_set_echo(m, 180.0 as f32, 0.38 as f32, 0.28 as f32, 0.08 as f32);
+
+    // 16보이스(ch 0..15) 자유 배정: 예) BGM(0..9) + 드럼/SFX(10..15)
+    mx.mixer_note_on_inst(m, 0, dsp.midi_to_hz(64.0 as f32), 0.7 as f32, pr.lead());
+    mx.mixer_note_on_inst(m, 1, dsp.midi_to_hz(48.0 as f32), 0.8 as f32, pr.bass());
+    mx.mixer_note_on_inst(m, 10, 160.0 as f32, 0.9 as f32, pr.kick());
+    mx.mixer_note_on_inst(m, 12, 987.0 as f32, 0.6 as f32, pr.sfx_coin());
+
+    mx.mixer_render(m, buf, 256, 2);
+}
+```
+
+### 2.2 `owift_audio.out` 실시간 콜백 연결
+```owift
+import owift_audio.out as audio
+import owift_synth.mixer as mx
+
+let (devOpt, err) = audio.open_output(48000.0, 2, mx.mixer_render_callback, rawM);
+```
+
+---
+
+## 3. 내장 프리셋 요약 (`owift_synth.presets`)
+
+| 분류 | 함수 | 특징 |
+| :--- | :--- | :--- |
+| 악기 | `lead()` | 25% 펄스파, 선명한 레트로 멜로디 |
+| 악기 | `flute()` | 삼각파, 부드러운 Attack & 에코 친화 |
+| 악기 | `pad()` | 톱니파, 느린 Attack / 긴 Release |
+| 악기 | `bass()` | 50% 펄스파, 펀치감 있는 베이스 |
+| 드럼 | `kick()` | 삼각파, `-480 Hz/s` 급하강 피치 스윕 |
+| 드럼 | `snare()` | 15-bit LFSR 노이즈, 짧은 Decay |
+| 드럼 | `hihat()` | 15-bit LFSR 노이즈, 초단기 Decay |
+| SFX | `sfx_coin()` | 펄스파, `+1600 Hz/s` 상승 스윕 |
+| SFX | `sfx_magic()` | 25% 펄스파, `-1100 Hz/s` 하강 스윕 |
+
+---
+
+## 4. 테스트 실행
+```bash
+./bin/owift test libs/user/owift_synth
+```
+
+---
+
+## 5. API 레퍼런스 (자동 생성)
+
+<!-- BEGIN AUTO-API -->
+
+> 아래 API 목록은 `make docs` (`scripts/gen_lib_docs.py`)로 `libs/user/owift_synth/src/*.ow`에서 자동 생성됩니다.
+
+### `owift_synth.dsp` (`dsp.ow`)
+- **상수 / 전역 변수:**
+  - `let WAVE_PULSE*: i32 = 0`
+  - `let WAVE_TRIANGLE*: i32 = 1`
+  - `let WAVE_SAW*: i32 = 2`
+  - `let WAVE_NOISE*: i32 = 3`
+  - `let ENV_OFF*: i32 = 0`
+  - `let ENV_ATTACK*: i32 = 1`
+  - `let ENV_DECAY*: i32 = 2`
+  - `let ENV_SUSTAIN*: i32 = 3`
+  - `let ENV_RELEASE*: i32 = 4`
+- **타입 (`object` / `class`):**
+  - `object Adsr*`
+    - `var stage*: i32`
+    - `var level*: f32`
+    - `var attack*: f32`
+    - `var decay*: f32`
+    - `var sustain*: f32`
+    - `var release*: f32`
+    - `@noarc mutating fn init_defaults*() -> void`
+    - `@noarc mutating fn note_on*() -> void`
+    - `@noarc mutating fn note_off*() -> void`
+    - `@noarc mutating fn step*(sampleRate: f32) -> f32`
+  - `object OnePoleLPF*`
+    - `var a0*: f32`
+    - `var b1*: f32`
+    - `var z1*: f32`
+    - `@noarc mutating fn set_cutoff*(cutoffNorm: f32) -> void`
+    - `@noarc mutating fn step*(x: f32) -> f32`
+  - `object Instrument*`
+    - `var wave*: i32`
+    - `var duty*: f32`
+    - `var attack*: f32`
+    - `var decay*: f32`
+    - `var sustain*: f32`
+    - `var release*: f32`
+    - `var pitchSweep*: f32`
+  - `object Voice*`
+    - `var active*: bool`
+    - `var wave*: i32`
+    - `var phase*: f32`
+    - `var freq*: f32`
+    - `var pitchSweep*: f32`
+    - `var duty*: f32`
+    - `var volume*: f32`
+    - `var pan*: f32`
+    - `var lfsr*: ui32`
+    - `var noiseHold*: f32`
+    - `var env*: Adsr`
+- **함수:**
+  - `@noarc fn midi_to_hz*(note: f32) -> f32`
+  - `@noarc fn osc_pulse*(phase: f32, duty: f32) -> f32`
+  - `@noarc fn osc_triangle*(phase: f32) -> f32`
+  - `@noarc fn osc_saw*(phase: f32) -> f32`
+  - `@noarc fn osc_noise_step*(lfsr: inout ui32) -> f32`
+
+### `owift_synth.mixer` (`mixer.ow`)
+- **상수 / 전역 변수:**
+  - `let MAX_VOICES*: i32 = 16`
+  - `let ECHO_MAX_SAMPLES*: i32 = 24000`
+- **타입 (`object` / `class`):**
+  - `object SynthMixer*`
+    - `var sampleRate*: f32`
+    - `var masterVol*: f32`
+    - `var echoDelaySamples*: i32`
+    - `var echoFeedback*: f32`
+    - `var echoWet*: f32`
+    - `var echoWriteIdx*: i32`
+    - `var echoLpfL*: dsp.OnePoleLPF`
+    - `var echoLpfR*: dsp.OnePoleLPF`
+    - `var echoBufL*: @cArray<f32, 24000>`
+    - `var echoBufR*: @cArray<f32, 24000>`
+    - `var voices*: @cArray<dsp.Voice, 16>`
+- **함수:**
+  - `@noarc fn mixer_set_echo*(var m: @cPtr<SynthMixer>, delayMs: f32, feedback: f32, wet: f32, cutoffNorm: f32) -> void`
+  - `@noarc fn mixer_init*(var m: @cPtr<SynthMixer>, sampleRate: f32) -> void`
+  - `@noarc fn mixer_note_on*(var m: @cPtr<SynthMixer>, ch: i32, freq: f32, velocity: f32, wave: i32) -> void`
+  - `@noarc fn mixer_note_on_inst*(var m: @cPtr<SynthMixer>, ch: i32, freq: f32, velocity: f32, inst: dsp.Instrument) -> void`
+  - `@noarc fn mixer_note_off*(var m: @cPtr<SynthMixer>, ch: i32) -> void`
+  - `@noarc fn mixer_set_channel_pan*(var m: @cPtr<SynthMixer>, ch: i32, pan: f32) -> void`
+  - `@noarc fn mixer_set_channel_duty*(var m: @cPtr<SynthMixer>, ch: i32, duty: f32) -> void`
+  - `@noarc fn mixer_set_channel_env*(var m: @cPtr<SynthMixer>, ch: i32, attack: f32, decay: f32, sustain: f32, release: f32) -> void`
+  - `@noarc fn mixer_render*(var m: @cPtr<SynthMixer>, var outBuf: @cPtr<f32>, frames: i32, channels: i32) -> void`
+  - `@noarc fn mixer_render_callback*(userData: @cPtr, outBuf: @cPtr, frames: i32, channels: i32) -> void`
+
+### `owift_synth.presets` (`presets.ow`)
+- **함수:**
+  - `@noarc fn lead*() -> dsp.Instrument`
+  - `@noarc fn flute*() -> dsp.Instrument`
+  - `@noarc fn pad*() -> dsp.Instrument`
+  - `@noarc fn bass*() -> dsp.Instrument`
+  - `@noarc fn kick*() -> dsp.Instrument`
+  - `@noarc fn snare*() -> dsp.Instrument`
+  - `@noarc fn hihat*() -> dsp.Instrument`
+  - `@noarc fn sfx_coin*() -> dsp.Instrument`
+  - `@noarc fn sfx_magic*() -> dsp.Instrument`
+
+<!-- END AUTO-API -->

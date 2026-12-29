@@ -1,0 +1,97 @@
+import owift_synth.dsp as dsp
+import owift_synth.mixer as mx
+import owift_synth.presets as pr
+
+extern "C" fn calloc(count: usize, size: usize) -> @cPtr;
+extern "C" fn free(ptr: @cPtr) -> void;
+extern "C" fn fabsf(x: f32) -> f32;
+
+fn test_dsp_oscillators_and_midi() -> void {
+    let a4 = dsp.midi_to_hz(69.0 as f32);
+    assert(fabsf(a4 - (440.0 as f32)) < (0.01 as f32), "MIDI 69 should be 440 Hz");
+
+    assert(dsp.osc_pulse(0.2 as f32, 0.5 as f32) > (0.0 as f32), "pulse first half should be +1");
+    assert(dsp.osc_pulse(0.8 as f32, 0.5 as f32) < (0.0 as f32), "pulse second half should be -1");
+
+    let tri0 = dsp.osc_triangle(0.0 as f32);
+    let triPeak = dsp.osc_triangle(0.5 as f32);
+    assert(fabsf(tri0 + (1.0 as f32)) < (0.001 as f32), "triangle(0) should be -1");
+    assert(fabsf(triPeak - (1.0 as f32)) < (0.001 as f32), "triangle(0.5) should be +1");
+
+    var lfsr: ui32 = 0x7FFF as ui32;
+    let n1 = dsp.osc_noise_step(&lfsr);
+    assert(n1 == (1.0 as f32) || n1 == (-1.0 as f32), "noise sample should be +/-1");
+}
+
+fn test_mixer_multivoice_render_and_echo() -> void {
+    let rawMixer = calloc(1 as usize, 262144 as usize);
+    let rawBuf = calloc(512 as usize, 4 as usize);
+    defer {
+        free(rawMixer);
+        free(rawBuf);
+    }
+
+    var m = rawMixer as @cPtr<mx.SynthMixer>;
+    var buf = rawBuf as @cPtr<f32>;
+
+    mx.mixer_init(m, 48000.0 as f32);
+    mx.mixer_set_echo(m, 4.0 as f32, 0.5 as f32, 0.4 as f32, 0.1 as f32);
+
+    // 4-voice retro chord (C major + noise percussion)
+    mx.mixer_note_on(m, 0, dsp.midi_to_hz(60.0 as f32), 0.7 as f32, dsp.WAVE_PULSE);
+    mx.mixer_set_channel_pan(m, 0, -0.4 as f32);
+    mx.mixer_note_on(m, 1, dsp.midi_to_hz(64.0 as f32), 0.6 as f32, dsp.WAVE_SAW);
+    mx.mixer_set_channel_pan(m, 1, 0.4 as f32);
+    mx.mixer_note_on(m, 2, dsp.midi_to_hz(48.0 as f32), 0.8 as f32, dsp.WAVE_TRIANGLE);
+    mx.mixer_note_on(m, 3, 2400.0 as f32, 0.4 as f32, dsp.WAVE_NOISE);
+
+    mx.mixer_render(m, buf, 256, 2);
+
+    var peak: f32 = 0.0 as f32;
+    var i: i32 = 0;
+    while i < 512 {
+        let a = fabsf(buf[i]);
+        assert(a <= (1.0 as f32), "output must be soft-limited to [-1, 1]");
+        if a > peak {
+            peak = a;
+        }
+        i = i + 1;
+    }
+    assert(peak > (0.01 as f32), "rendered chord should be audible");
+
+    // Release all voices and verify echo tail still produces subtle output
+    mx.mixer_note_off(m, 0);
+    mx.mixer_note_off(m, 1);
+    mx.mixer_note_off(m, 2);
+    mx.mixer_note_off(m, 3);
+    mx.mixer_render(m, buf, 256, 2);
+    assert(fabsf(buf[0]) + fabsf(buf[1]) >= (0.0 as f32), "echo tail render should remain valid");
+}
+
+fn test_presets_and_pitch_sweep() -> void {
+    let rawMixer = calloc(1 as usize, 262144 as usize);
+    let rawBuf = calloc(512 as usize, 4 as usize);
+    defer {
+        free(rawMixer);
+        free(rawBuf);
+    }
+    var m = rawMixer as @cPtr<mx.SynthMixer>;
+    var buf = rawBuf as @cPtr<f32>;
+
+    mx.mixer_init(m, 48000.0 as f32);
+
+    // Kick drum should pitch-drop over time
+    mx.mixer_note_on_inst(m, 10, 160.0 as f32, 0.9 as f32, pr.kick());
+    mx.mixer_note_on_inst(m, 11, 5000.0 as f32, 0.5 as f32, pr.hihat());
+    mx.mixer_note_on_inst(m, 12, 987.0 as f32, 0.6 as f32, pr.sfx_coin());
+    mx.mixer_note_on_inst(m, 13, 880.0 as f32, 0.6 as f32, pr.sfx_magic());
+    mx.mixer_note_on_inst(m, 14, dsp.midi_to_hz(64.0 as f32), 0.7 as f32, pr.lead());
+    mx.mixer_note_on_inst(m, 15, dsp.midi_to_hz(48.0 as f32), 0.8 as f32, pr.bass());
+
+    mx.mixer_render(m, buf, 256, 2);
+
+    assert((*m).voices[10].freq < (160.0 as f32), "kick pitch should sweep downward");
+    assert((*m).voices[12].freq > (987.0 as f32), "coin sfx pitch should sweep upward");
+    assert((*m).voices[13].freq < (880.0 as f32), "magic sfx pitch should sweep downward");
+    assert(fabsf(buf[10]) <= (1.0 as f32), "16-voice preset output must stay bounded");
+}

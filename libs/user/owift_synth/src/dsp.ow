@@ -1,0 +1,156 @@
+// owift_synth.dsp — Pure @noarc chiptune oscillators, ADSR envelope, and 1-pole LPF
+// Zero ARC, zero heap allocation, safe for real-time audio callbacks.
+
+extern "C" fn powf(x: f32, y: f32) -> f32;
+extern "C" fn expf(x: f32) -> f32;
+
+// Waveform identifiers
+let WAVE_PULSE*: i32 = 0;
+let WAVE_TRIANGLE*: i32 = 1;
+let WAVE_SAW*: i32 = 2;
+let WAVE_NOISE*: i32 = 3;
+
+// ADSR envelope stages
+let ENV_OFF*: i32 = 0;
+let ENV_ATTACK*: i32 = 1;
+let ENV_DECAY*: i32 = 2;
+let ENV_SUSTAIN*: i32 = 3;
+let ENV_RELEASE*: i32 = 4;
+
+@noarc fn midi_to_hz*(note: f32) -> f32 {
+    return (440.0 as f32) * powf(2.0 as f32, (note - (69.0 as f32)) / (12.0 as f32));
+}
+
+@noarc fn osc_pulse*(phase: f32, duty: f32) -> f32 {
+    if phase < duty {
+        return 1.0 as f32;
+    }
+    return -1.0 as f32;
+}
+
+@noarc fn osc_triangle*(phase: f32) -> f32 {
+    if phase < (0.5 as f32) {
+        return (4.0 as f32) * phase - (1.0 as f32);
+    }
+    return (3.0 as f32) - (4.0 as f32) * phase;
+}
+
+@noarc fn osc_saw*(phase: f32) -> f32 {
+    return (2.0 as f32) * phase - (1.0 as f32);
+}
+
+// 15-bit retro LFSR noise generator (NES/SNES style)
+@noarc fn osc_noise_step*(lfsr: inout ui32) -> f32 {
+    var reg: ui32 = lfsr;
+    if reg == (0 as ui32) {
+        reg = 0x7FFF as ui32;
+    }
+    let bit: ui32 = (reg xor (reg shr 1)) bitand (1 as ui32);
+    reg = (reg shr 1) bitor (bit shl 14);
+    lfsr = reg;
+    if (reg bitand (1 as ui32)) != (0 as ui32) {
+        return 1.0 as f32;
+    }
+    return -1.0 as f32;
+}
+
+object Adsr* {
+    var stage*: i32;
+    var level*: f32;
+    var attack*: f32;   // seconds
+    var decay*: f32;    // seconds
+    var sustain*: f32;  // 0..1
+    var release*: f32;  // seconds
+
+    @noarc mutating fn init_defaults*() -> void {
+        self.stage = ENV_OFF;
+        self.level = 0.0 as f32;
+        self.attack = 0.008 as f32;
+        self.decay = 0.12 as f32;
+        self.sustain = 0.55 as f32;
+        self.release = 0.18 as f32;
+    }
+
+    @noarc mutating fn note_on*() -> void {
+        self.stage = ENV_ATTACK;
+    }
+
+    @noarc mutating fn note_off*() -> void {
+        if self.stage != ENV_OFF {
+            self.stage = ENV_RELEASE;
+        }
+    }
+
+    @noarc mutating fn step*(sampleRate: f32) -> f32 {
+        let sr = max(sampleRate, 1.0 as f32);
+        if self.stage == ENV_ATTACK {
+            let rate = 1.0 as f32 / (max(self.attack, 0.001 as f32) * sr);
+            self.level = self.level + rate;
+            if self.level >= (1.0 as f32) {
+                self.level = 1.0 as f32;
+                self.stage = ENV_DECAY;
+            }
+        } else if self.stage == ENV_DECAY {
+            let rate = 1.0 as f32 / (max(self.decay, 0.001 as f32) * sr);
+            self.level = self.level - rate;
+            if self.level <= self.sustain {
+                self.level = self.sustain;
+                self.stage = ENV_SUSTAIN;
+            }
+        } else if self.stage == ENV_SUSTAIN {
+            self.level = self.sustain;
+        } else if self.stage == ENV_RELEASE {
+            let rate = 1.0 as f32 / (max(self.release, 0.001 as f32) * sr);
+            self.level = self.level - rate;
+            if self.level <= (0.0 as f32) {
+                self.level = 0.0 as f32;
+                self.stage = ENV_OFF;
+            }
+        } else {
+            self.level = 0.0 as f32;
+        }
+        return self.level;
+    }
+}
+
+object OnePoleLPF* {
+    var a0*: f32;
+    var b1*: f32;
+    var z1*: f32;
+
+    @noarc mutating fn set_cutoff*(cutoffNorm: f32) -> void {
+        let c = clamp(cutoffNorm, 0.001 as f32, 0.49 as f32);
+        let b1 = expf((-6.2831853 as f32) * c);
+        self.b1 = b1;
+        self.a0 = (1.0 as f32) - b1;
+    }
+
+    @noarc mutating fn step*(x: f32) -> f32 {
+        self.z1 = x * self.a0 + self.z1 * self.b1;
+        return self.z1;
+    }
+}
+
+object Instrument* {
+    var wave*: i32;
+    var duty*: f32;
+    var attack*: f32;
+    var decay*: f32;
+    var sustain*: f32;
+    var release*: f32;
+    var pitchSweep*: f32; // Hz per second (negative for drop, positive for rise)
+}
+
+object Voice* {
+    var active*: bool;
+    var wave*: i32;
+    var phase*: f32;
+    var freq*: f32;
+    var pitchSweep*: f32; // Hz per second
+    var duty*: f32;
+    var volume*: f32;
+    var pan*: f32; // -1.0 (left) .. 0.0 (center) .. +1.0 (right)
+    var lfsr*: ui32;
+    var noiseHold*: f32;
+    var env*: Adsr;
+}

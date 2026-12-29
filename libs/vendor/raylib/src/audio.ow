@@ -1,0 +1,176 @@
+// raylib.audio — Audio device, Sound effects & streaming Music wrappers
+
+@objc {
+#include <raylib.h>
+
+    void _ow_rl_au_init(void) { InitAudioDevice(); }
+    void _ow_rl_au_close(void) { CloseAudioDevice(); }
+    BOOL _ow_rl_au_is_ready(void) { return IsAudioDeviceReady() ? YES : NO; }
+    void _ow_rl_au_set_master_volume(float vol) { SetMasterVolume(vol); }
+
+    void *_ow_rl_au_load_sound(const char *path) {
+        if (!path) return NULL;
+        Sound s = LoadSound(path);
+        if (!s.stream.buffer) return NULL;
+        Sound *heap = (Sound *)calloc(1, sizeof(Sound));
+        if (!heap) { UnloadSound(s); return NULL; }
+        *heap = s;
+        return heap;
+    }
+
+    void _ow_rl_au_unload_sound(void *ptr) {
+        if (!ptr) return;
+        UnloadSound(*(Sound *)ptr);
+        free(ptr);
+    }
+
+    void _ow_rl_au_play_sound(void *ptr) { if (ptr) PlaySound(*(Sound *)ptr); }
+    void _ow_rl_au_stop_sound(void *ptr) { if (ptr) StopSound(*(Sound *)ptr); }
+    void _ow_rl_au_pause_sound(void *ptr) { if (ptr) PauseSound(*(Sound *)ptr); }
+    void _ow_rl_au_resume_sound(void *ptr) { if (ptr) ResumeSound(*(Sound *)ptr); }
+    BOOL _ow_rl_au_is_sound_playing(void *ptr) { return (ptr && IsSoundPlaying(*(Sound *)ptr)) ? YES : NO; }
+    void _ow_rl_au_set_sound_volume(void *ptr, float vol) { if (ptr) SetSoundVolume(*(Sound *)ptr, vol); }
+    void _ow_rl_au_set_sound_pitch(void *ptr, float pitch) { if (ptr) SetSoundPitch(*(Sound *)ptr, pitch); }
+    void _ow_rl_au_set_sound_pan(void *ptr, float pan) { if (ptr) SetSoundPan(*(Sound *)ptr, pan); }
+
+    void *_ow_rl_au_load_music(const char *path) {
+        if (!path) return NULL;
+        Music m = LoadMusicStream(path);
+        if (!m.stream.buffer) return NULL;
+        Music *heap = (Music *)calloc(1, sizeof(Music));
+        if (!heap) { UnloadMusicStream(m); return NULL; }
+        *heap = m;
+        return heap;
+    }
+
+    void _ow_rl_au_unload_music(void *ptr) {
+        if (!ptr) return;
+        UnloadMusicStream(*(Music *)ptr);
+        free(ptr);
+    }
+
+    void _ow_rl_au_play_music(void *ptr) { if (ptr) PlayMusicStream(*(Music *)ptr); }
+    void _ow_rl_au_stop_music(void *ptr) { if (ptr) StopMusicStream(*(Music *)ptr); }
+    void _ow_rl_au_pause_music(void *ptr) { if (ptr) PauseMusicStream(*(Music *)ptr); }
+    void _ow_rl_au_resume_music(void *ptr) { if (ptr) ResumeMusicStream(*(Music *)ptr); }
+    void _ow_rl_au_update_music(void *ptr) { if (ptr) UpdateMusicStream(*(Music *)ptr); }
+    BOOL _ow_rl_au_is_music_playing(void *ptr) { return (ptr && IsMusicStreamPlaying(*(Music *)ptr)) ? YES : NO; }
+    void _ow_rl_au_set_music_volume(void *ptr, float vol) { if (ptr) SetMusicVolume(*(Music *)ptr, vol); }
+    void _ow_rl_au_set_music_pitch(void *ptr, float pitch) { if (ptr) SetMusicPitch(*(Music *)ptr, pitch); }
+    void _ow_rl_au_set_music_pan(void *ptr, float pan) { if (ptr) SetMusicPan(*(Music *)ptr, pan); }
+    float _ow_rl_au_music_length(void *ptr) { return ptr ? GetMusicTimeLength(*(Music *)ptr) : 0.0f; }
+    float _ow_rl_au_music_played(void *ptr) { return ptr ? GetMusicTimePlayed(*(Music *)ptr) : 0.0f; }
+    void _ow_rl_au_seek_music(void *ptr, float pos) { if (ptr) SeekMusicStream(*(Music *)ptr, pos); }
+}
+
+extern "C" fn _ow_rl_au_init() -> void;
+extern "C" fn _ow_rl_au_close() -> void;
+extern "C" fn _ow_rl_au_is_ready() -> bool;
+extern "C" fn _ow_rl_au_set_master_volume(vol: f32) -> void;
+
+extern "C" fn _ow_rl_au_load_sound(path: @cStr) -> @cPtr;
+extern "C" fn _ow_rl_au_unload_sound(ptr: @cPtr) -> void;
+extern "C" fn _ow_rl_au_play_sound(ptr: @cPtr) -> void;
+extern "C" fn _ow_rl_au_stop_sound(ptr: @cPtr) -> void;
+extern "C" fn _ow_rl_au_pause_sound(ptr: @cPtr) -> void;
+extern "C" fn _ow_rl_au_resume_sound(ptr: @cPtr) -> void;
+extern "C" fn _ow_rl_au_is_sound_playing(ptr: @cPtr) -> bool;
+extern "C" fn _ow_rl_au_set_sound_volume(ptr: @cPtr, vol: f32) -> void;
+extern "C" fn _ow_rl_au_set_sound_pitch(ptr: @cPtr, pitch: f32) -> void;
+extern "C" fn _ow_rl_au_set_sound_pan(ptr: @cPtr, pan: f32) -> void;
+
+extern "C" fn _ow_rl_au_load_music(path: @cStr) -> @cPtr;
+extern "C" fn _ow_rl_au_unload_music(ptr: @cPtr) -> void;
+extern "C" fn _ow_rl_au_play_music(ptr: @cPtr) -> void;
+extern "C" fn _ow_rl_au_stop_music(ptr: @cPtr) -> void;
+extern "C" fn _ow_rl_au_pause_music(ptr: @cPtr) -> void;
+extern "C" fn _ow_rl_au_resume_music(ptr: @cPtr) -> void;
+extern "C" fn _ow_rl_au_update_music(ptr: @cPtr) -> void;
+extern "C" fn _ow_rl_au_is_music_playing(ptr: @cPtr) -> bool;
+extern "C" fn _ow_rl_au_set_music_volume(ptr: @cPtr, vol: f32) -> void;
+extern "C" fn _ow_rl_au_set_music_pitch(ptr: @cPtr, pitch: f32) -> void;
+extern "C" fn _ow_rl_au_set_music_pan(ptr: @cPtr, pan: f32) -> void;
+extern "C" fn _ow_rl_au_music_length(ptr: @cPtr) -> f32;
+extern "C" fn _ow_rl_au_music_played(ptr: @cPtr) -> f32;
+extern "C" fn _ow_rl_au_seek_music(ptr: @cPtr, pos: f32) -> void;
+
+fn init_audio*() -> void { _ow_rl_au_init(); }
+fn close_audio*() -> void { _ow_rl_au_close(); }
+fn is_audio_ready*() -> bool { return _ow_rl_au_is_ready(); }
+fn set_master_volume*(vol: f32) -> void { _ow_rl_au_set_master_volume(vol); }
+
+class Sound* : NSObject {
+    var handle: @cPtr;
+
+    fn isValid*() -> bool { return self.handle != nil; }
+    fn play*() -> void { _ow_rl_au_play_sound(self.handle); }
+    fn stop*() -> void { _ow_rl_au_stop_sound(self.handle); }
+    fn pause*() -> void { _ow_rl_au_pause_sound(self.handle); }
+    fn resume*() -> void { _ow_rl_au_resume_sound(self.handle); }
+    fn isPlaying*() -> bool { return _ow_rl_au_is_sound_playing(self.handle); }
+    fn setVolume*(vol: f32) -> void { _ow_rl_au_set_sound_volume(self.handle, vol); }
+    fn setPitch*(pitch: f32) -> void { _ow_rl_au_set_sound_pitch(self.handle, pitch); }
+    fn setPan*(pan: f32) -> void { _ow_rl_au_set_sound_pan(self.handle, pan); }
+
+    fn unload*() -> void {
+        if self.handle != nil {
+            _ow_rl_au_unload_sound(self.handle);
+            self.handle = nil;
+        }
+    }
+
+    deinit {
+        if self.handle != nil {
+            _ow_rl_au_unload_sound(self.handle);
+            self.handle = nil;
+        }
+    }
+}
+
+class Music* : NSObject {
+    var handle: @cPtr;
+
+    fn isValid*() -> bool { return self.handle != nil; }
+    fn play*() -> void { _ow_rl_au_play_music(self.handle); }
+    fn stop*() -> void { _ow_rl_au_stop_music(self.handle); }
+    fn pause*() -> void { _ow_rl_au_pause_music(self.handle); }
+    fn resume*() -> void { _ow_rl_au_resume_music(self.handle); }
+    fn update*() -> void { _ow_rl_au_update_music(self.handle); }
+    fn isPlaying*() -> bool { return _ow_rl_au_is_music_playing(self.handle); }
+    fn setVolume*(vol: f32) -> void { _ow_rl_au_set_music_volume(self.handle, vol); }
+    fn setPitch*(pitch: f32) -> void { _ow_rl_au_set_music_pitch(self.handle, pitch); }
+    fn setPan*(pan: f32) -> void { _ow_rl_au_set_music_pan(self.handle, pan); }
+    fn timeLength*() -> f32 { return _ow_rl_au_music_length(self.handle); }
+    fn timePlayed*() -> f32 { return _ow_rl_au_music_played(self.handle); }
+    fn seek*(pos: f32) -> void { _ow_rl_au_seek_music(self.handle, pos); }
+
+    fn unload*() -> void {
+        if self.handle != nil {
+            _ow_rl_au_unload_music(self.handle);
+            self.handle = nil;
+        }
+    }
+
+    deinit {
+        if self.handle != nil {
+            _ow_rl_au_unload_music(self.handle);
+            self.handle = nil;
+        }
+    }
+}
+
+fn load_sound*(path: String) -> Sound? {
+    let ptr = _ow_rl_au_load_sound(path.UTF8String());
+    if ptr == nil { return nil; }
+    let s = Sound();
+    s.handle = ptr;
+    return s;
+}
+
+fn load_music*(path: String) -> Music? {
+    let ptr = _ow_rl_au_load_music(path.UTF8String());
+    if ptr == nil { return nil; }
+    let m = Music();
+    m.handle = ptr;
+    return m;
+}

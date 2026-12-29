@@ -1,0 +1,124 @@
+// raylib.text — Custom Font loading, advanced text drawing & measurement
+import raylib.raylib as rl
+
+@objc {
+#include <raylib.h>
+
+    static Color _rl_txt_rgba(int32_t r, int32_t g, int32_t b, int32_t a) {
+        return (Color){ (unsigned char)(r & 0xFF), (unsigned char)(g & 0xFF), (unsigned char)(b & 0xFF), (unsigned char)(a & 0xFF) };
+    }
+
+    void *_ow_rl_txt_load_font(const char *path) {
+        if (!path) return NULL;
+        Font f = LoadFont(path);
+        if (f.texture.id == 0) return NULL;
+        Font *heap = (Font *)calloc(1, sizeof(Font));
+        if (!heap) { UnloadFont(f); return NULL; }
+        *heap = f;
+        return heap;
+    }
+
+    void *_ow_rl_txt_load_font_ex(const char *path, int32_t fontSize) {
+        if (!path) return NULL;
+        Font f = LoadFontEx(path, fontSize, NULL, 0);
+        if (f.texture.id == 0) return NULL;
+        Font *heap = (Font *)calloc(1, sizeof(Font));
+        if (!heap) { UnloadFont(f); return NULL; }
+        *heap = f;
+        return heap;
+    }
+
+    void _ow_rl_txt_unload_font(void *ptr) {
+        if (!ptr) return;
+        UnloadFont(*(Font *)ptr);
+        free(ptr);
+    }
+
+    int32_t _ow_rl_txt_font_base_size(void *ptr) {
+        return ptr ? (int32_t)((Font *)ptr)->baseSize : 0;
+    }
+
+    void _ow_rl_txt_draw_text_ex(void *ptr, const char *text, float x, float y, float fontSize, float spacing, int32_t r, int32_t g, int32_t b, int32_t a) {
+        if (!ptr || !text) return;
+        DrawTextEx(*(Font *)ptr, text, (Vector2){ x, y }, fontSize, spacing, _rl_txt_rgba(r, g, b, a));
+    }
+
+    void _ow_rl_txt_draw_text_pro(void *ptr, const char *text, float x, float y, float ox, float oy, float rot, float fontSize, float spacing, int32_t r, int32_t g, int32_t b, int32_t a) {
+        if (!ptr || !text) return;
+        DrawTextPro(*(Font *)ptr, text, (Vector2){ x, y }, (Vector2){ ox, oy }, rot, fontSize, spacing, _rl_txt_rgba(r, g, b, a));
+    }
+
+    float _ow_rl_txt_measure_w(void *ptr, const char *text, float fontSize, float spacing) {
+        if (!ptr || !text) return 0.0f;
+        return MeasureTextEx(*(Font *)ptr, text, fontSize, spacing).x;
+    }
+
+    float _ow_rl_txt_measure_h(void *ptr, const char *text, float fontSize, float spacing) {
+        if (!ptr || !text) return 0.0f;
+        return MeasureTextEx(*(Font *)ptr, text, fontSize, spacing).y;
+    }
+}
+
+extern "C" fn _ow_rl_txt_load_font(path: @cStr) -> @cPtr;
+extern "C" fn _ow_rl_txt_load_font_ex(path: @cStr, fontSize: i32) -> @cPtr;
+extern "C" fn _ow_rl_txt_unload_font(ptr: @cPtr) -> void;
+extern "C" fn _ow_rl_txt_font_base_size(ptr: @cPtr) -> i32;
+extern "C" fn _ow_rl_txt_draw_text_ex(ptr: @cPtr, text: @cStr, x: f32, y: f32, fontSize: f32, spacing: f32, r: i32, g: i32, b: i32, a: i32) -> void;
+extern "C" fn _ow_rl_txt_draw_text_pro(ptr: @cPtr, text: @cStr, x: f32, y: f32, ox: f32, oy: f32, rot: f32, fontSize: f32, spacing: f32, r: i32, g: i32, b: i32, a: i32) -> void;
+extern "C" fn _ow_rl_txt_measure_w(ptr: @cPtr, text: @cStr, fontSize: f32, spacing: f32) -> f32;
+extern "C" fn _ow_rl_txt_measure_h(ptr: @cPtr, text: @cStr, fontSize: f32, spacing: f32) -> f32;
+
+class Font* : NSObject {
+    var handle: @cPtr;
+
+    fn isValid*() -> bool {
+        return self.handle != nil;
+    }
+
+    fn baseSize*() -> i32 {
+        return _ow_rl_txt_font_base_size(self.handle);
+    }
+
+    fn unload*() -> void {
+        if self.handle != nil {
+            _ow_rl_txt_unload_font(self.handle);
+            self.handle = nil;
+        }
+    }
+
+    deinit {
+        if self.handle != nil {
+            _ow_rl_txt_unload_font(self.handle);
+            self.handle = nil;
+        }
+    }
+}
+
+fn load_font*(path: String) -> Font? {
+    let ptr = _ow_rl_txt_load_font(path.UTF8String());
+    if ptr == nil { return nil; }
+    let f = Font();
+    f.handle = ptr;
+    return f;
+}
+
+fn load_font_ex*(path: String, fontSize: i32) -> Font? {
+    let ptr = _ow_rl_txt_load_font_ex(path.UTF8String(), fontSize);
+    if ptr == nil { return nil; }
+    let f = Font();
+    f.handle = ptr;
+    return f;
+}
+
+fn draw_text_ex*(font: Font, text: String, x: f32, y: f32, fontSize: f32, spacing: f32, c: rl.RGBA) -> void {
+    _ow_rl_txt_draw_text_ex(font.handle, text.UTF8String(), x, y, fontSize, spacing, c.r, c.g, c.b, c.a);
+}
+
+fn draw_text_pro*(font: Font, text: String, x: f32, y: f32, originX: f32, originY: f32, rotation: f32, fontSize: f32, spacing: f32, c: rl.RGBA) -> void {
+    _ow_rl_txt_draw_text_pro(font.handle, text.UTF8String(), x, y, originX, originY, rotation, fontSize, spacing, c.r, c.g, c.b, c.a);
+}
+
+fn measure_text_ex*(font: Font, text: String, fontSize: f32, spacing: f32) -> (f32, f32) {
+    let s = text.UTF8String();
+    return (_ow_rl_txt_measure_w(font.handle, s, fontSize, spacing), _ow_rl_txt_measure_h(font.handle, s, fontSize, spacing));
+}

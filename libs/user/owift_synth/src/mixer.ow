@@ -1,0 +1,237 @@
+// owift_synth.mixer — 8-channel @noarc chiptune mixer with SNES-style filtered echo & tanhf limiter
+// Designed with a minimal event API so future sequencers/trackers can drive it cleanly.
+import owift_synth.dsp as dsp
+
+extern "C" fn tanhf(x: f32) -> f32;
+
+let MAX_VOICES*: i32 = 16;
+let ECHO_MAX_SAMPLES*: i32 = 24000;
+
+object SynthMixer* {
+    var sampleRate*: f32;
+    var masterVol*: f32;
+    var echoDelaySamples*: i32;
+    var echoFeedback*: f32;
+    var echoWet*: f32;
+    var echoWriteIdx*: i32;
+    var echoLpfL*: dsp.OnePoleLPF;
+    var echoLpfR*: dsp.OnePoleLPF;
+    var echoBufL*: @cArray<f32, 24000>;
+    var echoBufR*: @cArray<f32, 24000>;
+    var voices*: @cArray<dsp.Voice, 16>;
+}
+
+@noarc fn mixer_set_echo*(var m: @cPtr<SynthMixer>, delayMs: f32, feedback: f32, wet: f32, cutoffNorm: f32) -> void {
+    if m == nil {
+        return;
+    }
+    let sr = max((*m).sampleRate, 1.0 as f32);
+    let rawSamples = ((delayMs * (0.001 as f32)) * sr) as i32;
+    (*m).echoDelaySamples = clamp(rawSamples, 1, ECHO_MAX_SAMPLES - 1);
+    (*m).echoFeedback = clamp(feedback, 0.0 as f32, 0.92 as f32);
+    (*m).echoWet = clamp(wet, 0.0 as f32, 1.0 as f32);
+    (*m).echoLpfL.set_cutoff(cutoffNorm);
+    (*m).echoLpfR.set_cutoff(cutoffNorm);
+}
+
+@noarc fn mixer_init*(var m: @cPtr<SynthMixer>, sampleRate: f32) -> void {
+    if m == nil {
+        return;
+    }
+    (*m).sampleRate = max(sampleRate, 8000.0 as f32);
+    (*m).masterVol = 0.35 as f32;
+    (*m).echoWriteIdx = 0;
+
+    var i: i32 = 0;
+    while i < ECHO_MAX_SAMPLES {
+        (*m).echoBufL[i] = 0.0 as f32;
+        (*m).echoBufR[i] = 0.0 as f32;
+        i = i + 1;
+    }
+
+    var v: i32 = 0;
+    while v < MAX_VOICES {
+        (*m).voices[v].active = false;
+        (*m).voices[v].wave = dsp.WAVE_PULSE;
+        (*m).voices[v].phase = 0.0 as f32;
+        (*m).voices[v].freq = 440.0 as f32;
+        (*m).voices[v].pitchSweep = 0.0 as f32;
+        (*m).voices[v].duty = 0.5 as f32;
+        (*m).voices[v].volume = 0.5 as f32;
+        (*m).voices[v].pan = 0.0 as f32;
+        (*m).voices[v].lfsr = (0x7FFF - v * 31) as ui32;
+        (*m).voices[v].noiseHold = 0.0 as f32;
+        (*m).voices[v].env.init_defaults();
+        v = v + 1;
+    }
+
+    // Default warm SNES-style slapback echo
+    mixer_set_echo(m, 180.0 as f32, 0.38 as f32, 0.28 as f32, 0.08 as f32);
+}
+
+@noarc fn mixer_note_on*(var m: @cPtr<SynthMixer>, ch: i32, freq: f32, velocity: f32, wave: i32) -> void {
+    if m == nil || ch < 0 || ch >= MAX_VOICES {
+        return;
+    }
+    (*m).voices[ch].active = true;
+    (*m).voices[ch].freq = max(freq, 20.0 as f32);
+    (*m).voices[ch].pitchSweep = 0.0 as f32;
+    (*m).voices[ch].volume = clamp(velocity, 0.0 as f32, 1.0 as f32);
+    (*m).voices[ch].wave = wave;
+    (*m).voices[ch].env.note_on();
+}
+
+@noarc fn mixer_note_on_inst*(var m: @cPtr<SynthMixer>, ch: i32, freq: f32, velocity: f32, inst: dsp.Instrument) -> void {
+    if m == nil || ch < 0 || ch >= MAX_VOICES {
+        return;
+    }
+    (*m).voices[ch].active = true;
+    (*m).voices[ch].freq = max(freq, 20.0 as f32);
+    (*m).voices[ch].pitchSweep = inst.pitchSweep;
+    (*m).voices[ch].duty = clamp(inst.duty, 0.05 as f32, 0.95 as f32);
+    (*m).voices[ch].volume = clamp(velocity, 0.0 as f32, 1.0 as f32);
+    (*m).voices[ch].wave = inst.wave;
+    (*m).voices[ch].env.attack = max(inst.attack, 0.001 as f32);
+    (*m).voices[ch].env.decay = max(inst.decay, 0.001 as f32);
+    (*m).voices[ch].env.sustain = clamp(inst.sustain, 0.0 as f32, 1.0 as f32);
+    (*m).voices[ch].env.release = max(inst.release, 0.001 as f32);
+    (*m).voices[ch].env.note_on();
+}
+
+@noarc fn mixer_note_off*(var m: @cPtr<SynthMixer>, ch: i32) -> void {
+    if m == nil || ch < 0 || ch >= MAX_VOICES {
+        return;
+    }
+    (*m).voices[ch].env.note_off();
+}
+
+@noarc fn mixer_set_channel_pan*(var m: @cPtr<SynthMixer>, ch: i32, pan: f32) -> void {
+    if m == nil || ch < 0 || ch >= MAX_VOICES {
+        return;
+    }
+    (*m).voices[ch].pan = clamp(pan, -1.0 as f32, 1.0 as f32);
+}
+
+@noarc fn mixer_set_channel_duty*(var m: @cPtr<SynthMixer>, ch: i32, duty: f32) -> void {
+    if m == nil || ch < 0 || ch >= MAX_VOICES {
+        return;
+    }
+    (*m).voices[ch].duty = clamp(duty, 0.05 as f32, 0.95 as f32);
+}
+
+@noarc fn mixer_set_channel_env*(var m: @cPtr<SynthMixer>, ch: i32, attack: f32, decay: f32, sustain: f32, release: f32) -> void {
+    if m == nil || ch < 0 || ch >= MAX_VOICES {
+        return;
+    }
+    (*m).voices[ch].env.attack = max(attack, 0.001 as f32);
+    (*m).voices[ch].env.decay = max(decay, 0.001 as f32);
+    (*m).voices[ch].env.sustain = clamp(sustain, 0.0 as f32, 1.0 as f32);
+    (*m).voices[ch].env.release = max(release, 0.001 as f32);
+}
+
+@noarc fn mixer_render*(var m: @cPtr<SynthMixer>, var outBuf: @cPtr<f32>, frames: i32, channels: i32) -> void {
+    if m == nil || outBuf == nil || frames <= 0 || channels <= 0 {
+        return;
+    }
+    let sr = (*m).sampleRate;
+    let invSr = (1.0 as f32) / sr;
+    let master = (*m).masterVol;
+    let delaySamples = (*m).echoDelaySamples;
+    let fb = (*m).echoFeedback;
+    let wet = (*m).echoWet;
+    let dry = (1.0 as f32) - wet * (0.35 as f32);
+
+    var writeIdx = (*m).echoWriteIdx;
+    var f: i32 = 0;
+    while f < frames {
+        var sumL: f32 = 0.0 as f32;
+        var sumR: f32 = 0.0 as f32;
+
+        var v: i32 = 0;
+        while v < MAX_VOICES {
+            if (*m).voices[v].active {
+                let envVal = (*m).voices[v].env.step(sr);
+                if (*m).voices[v].env.stage == dsp.ENV_OFF {
+                    (*m).voices[v].active = false;
+                } else {
+                    let phase = (*m).voices[v].phase;
+                    let curFreq = clamp((*m).voices[v].freq + (*m).voices[v].pitchSweep * invSr, 20.0 as f32, 20000.0 as f32);
+                    (*m).voices[v].freq = curFreq;
+                    let inc = curFreq * invSr;
+                    var sample: f32 = 0.0 as f32;
+
+                    let w = (*m).voices[v].wave;
+                    if w == dsp.WAVE_PULSE {
+                        sample = dsp.osc_pulse(phase, (*m).voices[v].duty);
+                    } else if w == dsp.WAVE_TRIANGLE {
+                        sample = dsp.osc_triangle(phase);
+                    } else if w == dsp.WAVE_SAW {
+                        sample = dsp.osc_saw(phase);
+                    } else {
+                        sample = (*m).voices[v].noiseHold;
+                    }
+
+                    var nextPhase = phase + inc;
+                    if nextPhase >= (1.0 as f32) {
+                        nextPhase = nextPhase - (1.0 as f32);
+                        if w == dsp.WAVE_NOISE {
+                            var reg: ui32 = (*m).voices[v].lfsr;
+                            (*m).voices[v].noiseHold = dsp.osc_noise_step(&reg);
+                            (*m).voices[v].lfsr = reg;
+                        }
+                    }
+                    (*m).voices[v].phase = nextPhase;
+
+                    let amp = sample * envVal * (*m).voices[v].volume;
+                    let p = (*m).voices[v].pan;
+                    let gainL = ((1.0 as f32) - p) * (0.5 as f32);
+                    let gainR = ((1.0 as f32) + p) * (0.5 as f32);
+                    sumL = sumL + amp * gainL;
+                    sumR = sumR + amp * gainR;
+                }
+            }
+            v = v + 1;
+        }
+
+        // SNES-style filtered echo delay bus
+        var readIdx = writeIdx - delaySamples;
+        if readIdx < 0 {
+            readIdx = readIdx + ECHO_MAX_SAMPLES;
+        }
+        let dL = (*m).echoLpfL.step((*m).echoBufL[readIdx]);
+        let dR = (*m).echoLpfR.step((*m).echoBufR[readIdx]);
+
+        (*m).echoBufL[writeIdx] = sumL + dL * fb;
+        (*m).echoBufR[writeIdx] = sumR + dR * fb;
+
+        writeIdx = writeIdx + 1;
+        if writeIdx >= ECHO_MAX_SAMPLES {
+            writeIdx = 0;
+        }
+
+        let outL = tanhf((sumL * dry + dL * wet) * master);
+        let outR = tanhf((sumR * dry + dR * wet) * master);
+
+        let base = f * channels;
+        if channels == 1 {
+            outBuf[base] = (outL + outR) * (0.5 as f32);
+        } else {
+            outBuf[base] = outL;
+            outBuf[base + 1] = outR;
+            var c: i32 = 2;
+            while c < channels {
+                outBuf[base + c] = 0.0 as f32;
+                c = c + 1;
+            }
+        }
+        f = f + 1;
+    }
+    (*m).echoWriteIdx = writeIdx;
+}
+
+// Ready-to-use callback matching owift_audio.out.open_output(...)
+@noarc fn mixer_render_callback*(userData: @cPtr, outBuf: @cPtr, frames: i32, channels: i32) -> void {
+    var m = userData as @cPtr<SynthMixer>;
+    var buf = outBuf as @cPtr<f32>;
+    mixer_render(m, buf, frames, channels);
+}

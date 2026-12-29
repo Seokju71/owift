@@ -15,6 +15,8 @@ doc/
 └── manual/                            # 사용자 매뉴얼 & 라이브러리 API 레퍼런스
     ├── MANUAL.md
     ├── CORE_LIBS.md
+    ├── RAYLIB.md
+    ├── OWIFT_SYNTH.md
     ├── SELF_HOSTING_GUIDE.md
     └── WRAPPING_GUIDE.md
 ```
@@ -30,5 +32,7 @@ doc/
 ### 2. 사용자 매뉴얼 (`manual/`)
 - [x] [MANUAL.md](manual/MANUAL.md) — Owift v0.4.0 문법 매뉴얼, CLI, AI 코딩 체크리스트
 - [x] [CORE_LIBS.md](manual/CORE_LIBS.md) — `libs/core/` 표준 라이브러리(`std.*`) 및 프레임워크 래퍼 API 레퍼런스
+- [x] [RAYLIB.md](manual/RAYLIB.md) — `libs/vendor/raylib/` 2D/3D 게임 래퍼 매뉴얼 (`make docs` 자동 갱신)
+- [x] [OWIFT_SYNTH.md](manual/OWIFT_SYNTH.md) — `libs/user/owift_synth/` `@noarc` 16보이스 칩튠 신스 & 에코 믹서 매뉴얼 (`make docs` 자동 갱신)
 - [x] [SELF_HOSTING_GUIDE.md](manual/SELF_HOSTING_GUIDE.md) — `owiftc 0.4.0-selfhosted` 부트스트랩(Stage 0 → 1 → 2 → 3) 및 CLI 사용 가이드
 - [x] [WRAPPING_GUIDE.md](manual/WRAPPING_GUIDE.md) — 프레임워크 / C 라이브러리 래핑 가이드

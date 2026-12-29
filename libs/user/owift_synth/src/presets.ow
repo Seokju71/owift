@@ -1,0 +1,110 @@
+// owift_synth.presets — Ready-to-use @noarc retro / SNES-style instrument & SFX presets
+import owift_synth.dsp as dsp
+
+@noarc fn lead*() -> dsp.Instrument {
+    return dsp.Instrument(
+        wave: dsp.WAVE_PULSE,
+        duty: 0.25 as f32,
+        attack: 0.006 as f32,
+        decay: 0.14 as f32,
+        sustain: 0.60 as f32,
+        release: 0.16 as f32,
+        pitchSweep: 0.0 as f32
+    );
+}
+
+@noarc fn flute*() -> dsp.Instrument {
+    return dsp.Instrument(
+        wave: dsp.WAVE_TRIANGLE,
+        duty: 0.5 as f32,
+        attack: 0.035 as f32,
+        decay: 0.10 as f32,
+        sustain: 0.72 as f32,
+        release: 0.22 as f32,
+        pitchSweep: 0.0 as f32
+    );
+}
+
+@noarc fn pad*() -> dsp.Instrument {
+    return dsp.Instrument(
+        wave: dsp.WAVE_SAW,
+        duty: 0.5 as f32,
+        attack: 0.09 as f32,
+        decay: 0.20 as f32,
+        sustain: 0.65 as f32,
+        release: 0.35 as f32,
+        pitchSweep: 0.0 as f32
+    );
+}
+
+@noarc fn bass*() -> dsp.Instrument {
+    return dsp.Instrument(
+        wave: dsp.WAVE_PULSE,
+        duty: 0.5 as f32,
+        attack: 0.004 as f32,
+        decay: 0.12 as f32,
+        sustain: 0.42 as f32,
+        release: 0.09 as f32,
+        pitchSweep: 0.0 as f32
+    );
+}
+
+@noarc fn kick*() -> dsp.Instrument {
+    return dsp.Instrument(
+        wave: dsp.WAVE_TRIANGLE,
+        duty: 0.5 as f32,
+        attack: 0.002 as f32,
+        decay: 0.11 as f32,
+        sustain: 0.0 as f32,
+        release: 0.05 as f32,
+        pitchSweep: -480.0 as f32
+    );
+}
+
+@noarc fn snare*() -> dsp.Instrument {
+    return dsp.Instrument(
+        wave: dsp.WAVE_NOISE,
+        duty: 0.5 as f32,
+        attack: 0.002 as f32,
+        decay: 0.12 as f32,
+        sustain: 0.0 as f32,
+        release: 0.04 as f32,
+        pitchSweep: -900.0 as f32
+    );
+}
+
+@noarc fn hihat*() -> dsp.Instrument {
+    return dsp.Instrument(
+        wave: dsp.WAVE_NOISE,
+        duty: 0.5 as f32,
+        attack: 0.001 as f32,
+        decay: 0.035 as f32,
+        sustain: 0.0 as f32,
+        release: 0.02 as f32,
+        pitchSweep: 0.0 as f32
+    );
+}
+
+@noarc fn sfx_coin*() -> dsp.Instrument {
+    return dsp.Instrument(
+        wave: dsp.WAVE_PULSE,
+        duty: 0.5 as f32,
+        attack: 0.002 as f32,
+        decay: 0.18 as f32,
+        sustain: 0.0 as f32,
+        release: 0.08 as f32,
+        pitchSweep: 1600.0 as f32
+    );
+}
+
+@noarc fn sfx_magic*() -> dsp.Instrument {
+    return dsp.Instrument(
+        wave: dsp.WAVE_PULSE,
+        duty: 0.25 as f32,
+        attack: 0.005 as f32,
+        decay: 0.22 as f32,
+        sustain: 0.0 as f32,
+        release: 0.12 as f32,
+        pitchSweep: -1100.0 as f32
+    );
+}
