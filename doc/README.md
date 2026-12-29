@@ -17,6 +17,7 @@ doc/
     ├── CORE_LIBS.md
     ├── RAYLIB.md
     ├── OWIFT_SYNTH.md
+    ├── OWIFT_STUDIO_GUIDE.md
     ├── SELF_HOSTING_GUIDE.md
     └── WRAPPING_GUIDE.md
 ```
@@ -34,5 +35,6 @@ doc/
 - [x] [CORE_LIBS.md](manual/CORE_LIBS.md) — `libs/core/` 표준 라이브러리(`std.*`) 및 프레임워크 래퍼 API 레퍼런스
 - [x] [RAYLIB.md](manual/RAYLIB.md) — `libs/vendor/raylib/` 2D/3D 게임 래퍼 매뉴얼 (`make docs` 자동 갱신)
 - [x] [OWIFT_SYNTH.md](manual/OWIFT_SYNTH.md) — `libs/user/owift_synth/` `@noarc` 16보이스 칩튠 신스·에코 믹서 & 16보이스 4-OP LUT FM 매뉴얼 (`make docs` 자동 갱신)
+- [x] [OWIFT_STUDIO_GUIDE.md](manual/OWIFT_STUDIO_GUIDE.md) — 별도 프로젝트에서 `owift_synth`용 큐베이스 스타일 시퀀서를 만들 때 AI에 전달할 가이드
 - [x] [SELF_HOSTING_GUIDE.md](manual/SELF_HOSTING_GUIDE.md) — `owiftc 0.4.0-selfhosted` 부트스트랩(Stage 0 → 1 → 2 → 3) 및 CLI 사용 가이드
 - [x] [WRAPPING_GUIDE.md](manual/WRAPPING_GUIDE.md) — 프레임워크 / C 라이브러리 래핑 가이드
