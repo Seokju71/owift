@@ -792,6 +792,151 @@ func resolveFrameworkImports(cfg *config.Config, parsedFiles []*ast.File) {
 	}
 }
 
+// resolvePackageImports automatically discovers and loads external packages
+// from `./vendor/<pkg>` or global `libs/{user,vendor,core}/<pkg>` when source
+// files import `<pkg>.<mod>` without listing `<pkg>` in owift.toml
+// `[dependencies]`. It also recursively loads transitive `[dependencies]` and
+// merges `[build].frameworks` and `[c_libs]`.
+func resolvePackageImports(
+	projectRoot string,
+	cfg *config.Config,
+	parsedFiles []*ast.File,
+	sources map[string]string,
+	bag *diagnostic.Bag,
+) ([]*ast.File, error) {
+	if cfg == nil {
+		return parsedFiles, nil
+	}
+	loadedMods := make(map[string]bool, len(parsedFiles))
+	for _, f := range parsedFiles {
+		loadedMods[analyzer.DeriveModuleName(f.Path)] = true
+	}
+
+	triedPkgs := make(map[string]bool)
+	triedPkgs["std"] = true
+	if cfg.Package.Name != "" {
+		triedPkgs[cfg.Package.Name] = true
+	}
+	for depName := range cfg.Dependencies {
+		triedPkgs[depName] = true
+	}
+
+	visitedRoots := make(map[string]bool)
+	if absProj, err := filepath.Abs(projectRoot); err == nil {
+		visitedRoots[absProj] = true
+	}
+
+	queue := append([]*ast.File(nil), parsedFiles...)
+	loadPkg := func(pkgName, pkgRoot string) error {
+		absRoot, err := filepath.Abs(pkgRoot)
+		if err != nil {
+			absRoot = pkgRoot
+		}
+		if visitedRoots[absRoot] {
+			return nil
+		}
+		visitedRoots[absRoot] = true
+		mergeDepCLibs(cfg, pkgRoot)
+
+		depSrc := filepath.Join(pkgRoot, "src")
+		err = filepath.WalkDir(depSrc, func(p string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if !d.IsDir() && strings.HasSuffix(p, ".ow") && !strings.HasSuffix(p, "_test.ow") {
+				relInside, _ := filepath.Rel(depSrc, p)
+				logical := filepath.ToSlash(filepath.Join(pkgName, relInside))
+				modName := analyzer.DeriveModuleName(logical)
+				if loadedMods[modName] {
+					return nil
+				}
+				data, rErr := os.ReadFile(p)
+				if rErr != nil {
+					return rErr
+				}
+				srcText := string(data)
+				sources[logical] = srcText
+				pf := parser.Parse(logical, srcText, bag)
+				loadedMods[modName] = true
+				parsedFiles = append(parsedFiles, pf)
+				queue = append(queue, pf)
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+
+		// Recursively load any [dependencies] declared by this package's owift.toml
+		if depCfg, err := config.LoadFile(filepath.Join(pkgRoot, "owift.toml")); err == nil {
+			subEntries, subErr := collectDependencyEntries(pkgRoot, depCfg)
+			if subErr != nil {
+				return subErr
+			}
+			for _, fw := range depCfg.Build.Frameworks {
+				appendUniqueStr(&cfg.Build.Frameworks, fw)
+			}
+			for _, inc := range depCfg.CLibs.IncludeDirs {
+				appendUniqueStr(&cfg.CLibs.IncludeDirs, inc)
+			}
+			for _, dir := range depCfg.CLibs.LibDirs {
+				appendUniqueStr(&cfg.CLibs.LibDirs, dir)
+			}
+			for _, lib := range depCfg.CLibs.Libs {
+				appendUniqueStr(&cfg.CLibs.Libs, lib)
+			}
+			for _, se := range subEntries {
+				modName := analyzer.DeriveModuleName(se.logicalPath)
+				if loadedMods[modName] {
+					continue
+				}
+				data, rErr := os.ReadFile(se.diskPath)
+				if rErr != nil {
+					return rErr
+				}
+				srcText := string(data)
+				sources[se.logicalPath] = srcText
+				pf := parser.Parse(se.logicalPath, srcText, bag)
+				loadedMods[modName] = true
+				parsedFiles = append(parsedFiles, pf)
+				queue = append(queue, pf)
+			}
+		}
+		return nil
+	}
+
+	for len(queue) > 0 {
+		f := queue[0]
+		queue = queue[1:]
+
+		for _, d := range f.Decls {
+			imp, ok := d.(*ast.ImportDecl)
+			if !ok || len(imp.Path) < 2 {
+				continue
+			}
+			pkgName := imp.Path[0]
+			if triedPkgs[pkgName] || loadedMods[analyzer.ImportPathToModule(imp.Path)] {
+				continue
+			}
+			triedPkgs[pkgName] = true
+
+			pkgRoot := resolveDependencyRoot(projectRoot, pkgName, pkgName)
+			if st, err := os.Stat(filepath.Join(pkgRoot, "src")); err != nil || !st.IsDir() {
+				continue
+			}
+			// Require owift.toml so arbitrary local subdirectories aren't mistaken for packages
+			if _, err := os.Stat(filepath.Join(pkgRoot, "owift.toml")); err != nil {
+				continue
+			}
+			if err := loadPkg(pkgName, pkgRoot); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	return parsedFiles, nil
+}
+
 func analyzeProject(root, singleFile string) (*analyzer.Result, *config.Config, string, *bridge.Registry, *diagnostic.Bag, map[string]string, string, error) {
 	var cfg *config.Config
 	var cfgRaw string
@@ -872,6 +1017,14 @@ func analyzeProject(root, singleFile string) (*analyzer.Result, *config.Config, 
 	}
 
 	var err error
+	parsedFiles, err = resolvePackageImports(root, cfg, parsedFiles, sources, bag)
+	if err != nil {
+		return nil, nil, "", nil, bag, sources, "", err
+	}
+	if bag.HasErrors() {
+		return nil, nil, "", nil, bag, sources, "", fmt.Errorf("%s", bag.Render(sources))
+	}
+
 	parsedFiles, err = resolveStdImports(root, parsedFiles, sources, bag)
 	if err != nil {
 		return nil, nil, "", nil, bag, sources, "", err

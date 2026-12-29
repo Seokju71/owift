@@ -189,6 +189,14 @@ func cmdTest(root string, args []string) error {
 	}
 
 	var err error
+	parsedFiles, err = resolvePackageImports(projectRoot, cfg, parsedFiles, sources, bag)
+	if err != nil {
+		return err
+	}
+	if bag.HasErrors() {
+		return fmt.Errorf("%s", bag.Render(sources))
+	}
+
 	parsedFiles, err = resolveStdImports(projectRoot, parsedFiles, sources, bag)
 	if err != nil {
 		return err

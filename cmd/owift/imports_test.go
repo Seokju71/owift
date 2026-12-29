@@ -137,3 +137,69 @@ fn main() -> void {
 		t.Fatalf("expected 'rec=43', got: %s", string(out))
 	}
 }
+
+func TestAutoResolveVendorPackageWithoutTomlDependencies(t *testing.T) {
+	tmp := t.TempDir()
+
+	// Place a vendor package at ./vendor/myvec/ (not listed in owift.toml)
+	vendorDir := filepath.Join(tmp, "vendor", "myvec")
+	if err := os.MkdirAll(filepath.Join(vendorDir, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	vendorToml := `[package]
+name = "myvec"
+entry = "src/vec.ow"
+
+[build]
+macos_min = "11.0"
+arch = "x86_64"
+frameworks = ["Foundation", "Accelerate"]
+`
+	vendorSrc := `@noarc fn add_one*(x: i64) -> i64 {
+    return x + 1;
+}
+`
+	if err := os.WriteFile(filepath.Join(vendorDir, "owift.toml"), []byte(vendorToml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(vendorDir, "src", "vec.ow"), []byte(vendorSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Single-file or project with NO [dependencies] section
+	appSrc := `import myvec.vec as mv
+
+fn main() -> void {
+    print("auto=${mv.add_one(9)}");
+}
+`
+	appToml := `[package]
+name = "auto_app"
+entry = "src/main.ow"
+
+[build]
+macos_min = "11.0"
+arch = "x86_64"
+`
+	if err := os.MkdirAll(filepath.Join(tmp, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmp, "owift.toml"), []byte(appToml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmp, "src", "main.ow"), []byte(appSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	outBin, err := cmdBuild(tmp, false, false, false, false, "")
+	if err != nil {
+		t.Fatalf("cmdBuild failed: %v", err)
+	}
+	out, err := exec.Command(outBin).CombinedOutput()
+	if err != nil {
+		t.Fatalf("run failed: %v\n%s", err, string(out))
+	}
+	if !strings.Contains(string(out), "auto=10") {
+		t.Fatalf("expected 'auto=10', got: %s", string(out))
+	}
+}
