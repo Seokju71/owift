@@ -6,6 +6,7 @@ import owift_synth.presets as pr
 import owift_synth.fm as fm
 import owift_synth.bank as bnk
 import owift_synth.sequencer as seq
+import std.path as sp
 
 extern "C" fn calloc(count: usize, size: usize) -> @cPtr;
 extern "C" fn free(ptr: @cPtr) -> void;
@@ -51,22 +52,35 @@ object AudioEngine {
 }
 
 fn load_demo_song() -> seq.Song? {
-    let candidates: [String] = [
+    var candidates: [String] = [
         "../../libs/user/owift_synth/assets/wizard_theme.owsong",
+        "../../../libs/user/owift_synth/assets/wizard_theme.owsong",
         "libs/user/owift_synth/assets/wizard_theme.owsong",
         "/usr/local/owift/libs/user/owift_synth/assets/wizard_theme.owsong"
     ];
+    let argv = args();
+    if (argv.count as i64) > 0 {
+        let exeDir = sp.dir(argv[0]);
+        candidates.append(sp.join(exeDir, "../../../libs/user/owift_synth/assets/wizard_theme.owsong"));
+        candidates.append(sp.join(exeDir, "../../libs/user/owift_synth/assets/wizard_theme.owsong"));
+    }
     var i: i64 = 0;
     while i < (candidates.count as i64) {
         let p = candidates[i];
         if fileExists(p) {
             let (sOpt, err) = seq.load_song(p);
             if err == nil {
-                return sOpt;
+                if let s = sOpt {
+                    print("BGM loaded: ${s.title} (${p})");
+                    return s;
+                }
+            } else {
+                print("BGM load error (${p}): ${err.localizedDescription}");
             }
         }
         i = i + 1;
     }
+    print("WARNING: wizard_theme.owsong not found; playing SFX only");
     return nil;
 }
 
