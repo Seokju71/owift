@@ -1,0 +1,298 @@
+// owift_synth.fm — @noarc 16-channel x 4-operator LUT-based FM synthesis engine (AdLib/OPL2/YM2612 class)
+// Uses a 1024-entry sine LUT (zero sinf calls in the render loop) and OPL2-style 4 waveforms.
+import owift_synth.dsp as dsp
+
+extern "C" fn sinf(x: f32) -> f32;
+extern "C" fn tanhf(x: f32) -> f32;
+
+let FM_MAX_VOICES*: i32 = 16;
+let FM_LUT_SIZE*: i32 = 1024;
+let FM_LUT_MASK*: i32 = 1023;
+
+// OPL2-style operator waveforms
+let FM_WAVE_SINE*: i32 = 0;
+let FM_WAVE_HALF*: i32 = 1;    // positive half-wave only
+let FM_WAVE_ABS*: i32 = 2;     // full-wave rectified |sin|
+let FM_WAVE_QUARTER*: i32 = 3; // quarter-wave pulse
+
+// 4-operator routing algorithms
+let FM_ALG_SERIAL*: i32 = 0;   // Op0(fb) -> Op1 -> Op2 -> Op3
+let FM_ALG_STACK2*: i32 = 1;   // (Op0(fb) -> Op1) + (Op2 -> Op3)
+let FM_ALG_BRANCH*: i32 = 2;   // ((Op0(fb) -> Op1) + Op2) -> Op3
+let FM_ALG_ADDITIVE*: i32 = 3; // Op0(fb) + Op1 + Op2 + Op3
+
+object FmSynth* {
+    var sampleRate*: f32;
+    var masterVol*: f32;
+    var lut*: @cArray<f32, 1024>;
+    var voices*: @cArray<dsp.FmVoice, 16>;
+}
+
+@noarc fn fm_lut_wave(var s: @cPtr<FmSynth>, phase: f32, wave: i32) -> f32 {
+    let idx = ((phase * (1024.0 as f32)) as i32) bitand FM_LUT_MASK;
+    if wave == FM_WAVE_HALF {
+        if idx >= 512 {
+            return 0.0 as f32;
+        }
+        return (*s).lut[idx];
+    }
+    if wave == FM_WAVE_ABS {
+        let v = (*s).lut[idx];
+        if v < (0.0 as f32) {
+            return -v;
+        }
+        return v;
+    }
+    if wave == FM_WAVE_QUARTER {
+        if (idx >= 256 && idx < 512) || idx >= 768 {
+            return 0.0 as f32;
+        }
+        let v = (*s).lut[idx];
+        if v < (0.0 as f32) {
+            return -v;
+        }
+        return v;
+    }
+    return (*s).lut[idx];
+}
+
+@noarc fn fm_init*(var s: @cPtr<FmSynth>, sampleRate: f32) -> void {
+    if s == nil {
+        return;
+    }
+    (*s).sampleRate = max(sampleRate, 8000.0 as f32);
+    (*s).masterVol = 0.25 as f32;
+
+    let twoPi: f32 = 6.2831853 as f32;
+    var i: i32 = 0;
+    while i < FM_LUT_SIZE {
+        (*s).lut[i] = sinf(twoPi * ((i as f32) / (1024.0 as f32)));
+        i = i + 1;
+    }
+
+    var v: i32 = 0;
+    while v < FM_MAX_VOICES {
+        (*s).voices[v].active = false;
+        (*s).voices[v].releasing = false;
+        (*s).voices[v].algorithm = FM_ALG_STACK2;
+        (*s).voices[v].feedback = 0.0 as f32;
+        (*s).voices[v].prev0 = 0.0 as f32;
+        (*s).voices[v].volume = 0.0 as f32;
+        (*s).voices[v].pan = 0.0 as f32;
+        var k: i32 = 0;
+        while k < 4 {
+            (*s).voices[v].phase[k] = 0.0 as f32;
+            (*s).voices[v].inc[k] = 0.0 as f32;
+            (*s).voices[v].env[k] = 0.0 as f32;
+            (*s).voices[v].envMul[k] = 0.9999 as f32;
+            (*s).voices[v].level[k] = 0.0 as f32;
+            (*s).voices[v].index[k] = 0.0 as f32;
+            (*s).voices[v].wave[k] = FM_WAVE_SINE;
+            k = k + 1;
+        }
+        v = v + 1;
+    }
+}
+
+@noarc fn fm_note_on*(var s: @cPtr<FmSynth>, ch: i32, freq: f32, velocity: f32, preset: dsp.FmPreset) -> void {
+    if s == nil || ch < 0 || ch >= FM_MAX_VOICES {
+        return;
+    }
+    let invSr = (1.0 as f32) / (*s).sampleRate;
+    let baseFreq = max(freq, 20.0 as f32);
+
+    (*s).voices[ch].active = true;
+    (*s).voices[ch].releasing = false;
+    (*s).voices[ch].algorithm = preset.algorithm;
+    (*s).voices[ch].feedback = preset.feedback;
+    (*s).voices[ch].prev0 = 0.0 as f32;
+    (*s).voices[ch].volume = clamp(velocity, 0.0 as f32, 1.0 as f32);
+
+    var k: i32 = 0;
+    while k < 4 {
+        (*s).voices[ch].phase[k] = 0.0 as f32;
+        (*s).voices[ch].inc[k] = (baseFreq * preset.ratio[k]) * invSr;
+        (*s).voices[ch].env[k] = 1.0 as f32;
+        (*s).voices[ch].envMul[k] = clamp(preset.decayMul[k], 0.9 as f32, 1.0 as f32);
+        (*s).voices[ch].level[k] = preset.level[k];
+        (*s).voices[ch].index[k] = preset.index[k];
+        (*s).voices[ch].wave[k] = preset.wave[k];
+        k = k + 1;
+    }
+}
+
+@noarc fn fm_note_off*(var s: @cPtr<FmSynth>, ch: i32) -> void {
+    if s == nil || ch < 0 || ch >= FM_MAX_VOICES {
+        return;
+    }
+    (*s).voices[ch].releasing = true;
+    var k: i32 = 0;
+    while k < 4 {
+        (*s).voices[ch].envMul[k] = 0.9985 as f32;
+        k = k + 1;
+    }
+}
+
+@noarc fn fm_set_channel_pan*(var s: @cPtr<FmSynth>, ch: i32, pan: f32) -> void {
+    if s == nil || ch < 0 || ch >= FM_MAX_VOICES {
+        return;
+    }
+    (*s).voices[ch].pan = clamp(pan, -1.0 as f32, 1.0 as f32);
+}
+
+@noarc fn fm_render*(var s: @cPtr<FmSynth>, var outBuf: @cPtr<f32>, frames: i32, channels: i32) -> void {
+    if s == nil || outBuf == nil || frames <= 0 || channels <= 0 {
+        return;
+    }
+    let master = (*s).masterVol;
+    var f: i32 = 0;
+    while f < frames {
+        var sumL: f32 = 0.0 as f32;
+        var sumR: f32 = 0.0 as f32;
+
+        var v: i32 = 0;
+        while v < FM_MAX_VOICES {
+            if (*s).voices[v].active {
+                let alg = (*s).voices[v].algorithm;
+                let fb = (*s).voices[v].feedback * (*s).voices[v].prev0;
+
+                let o0 = fm_lut_wave(s, (*s).voices[v].phase[0] + fb, (*s).voices[v].wave[0]) * (*s).voices[v].env[0] * (*s).voices[v].level[0];
+                (*s).voices[v].prev0 = o0;
+
+                var sample: f32 = 0.0 as f32;
+                if alg == FM_ALG_SERIAL {
+                    let o1 = fm_lut_wave(s, (*s).voices[v].phase[1] + o0 * (*s).voices[v].index[0], (*s).voices[v].wave[1]) * (*s).voices[v].env[1] * (*s).voices[v].level[1];
+                    let o2 = fm_lut_wave(s, (*s).voices[v].phase[2] + o1 * (*s).voices[v].index[1], (*s).voices[v].wave[2]) * (*s).voices[v].env[2] * (*s).voices[v].level[2];
+                    let o3 = fm_lut_wave(s, (*s).voices[v].phase[3] + o2 * (*s).voices[v].index[2], (*s).voices[v].wave[3]) * (*s).voices[v].env[3] * (*s).voices[v].level[3];
+                    sample = o3;
+                } else if alg == FM_ALG_STACK2 {
+                    let o1 = fm_lut_wave(s, (*s).voices[v].phase[1] + o0 * (*s).voices[v].index[0], (*s).voices[v].wave[1]) * (*s).voices[v].env[1] * (*s).voices[v].level[1];
+                    let o2 = fm_lut_wave(s, (*s).voices[v].phase[2], (*s).voices[v].wave[2]) * (*s).voices[v].env[2] * (*s).voices[v].level[2];
+                    let o3 = fm_lut_wave(s, (*s).voices[v].phase[3] + o2 * (*s).voices[v].index[2], (*s).voices[v].wave[3]) * (*s).voices[v].env[3] * (*s).voices[v].level[3];
+                    sample = (o1 + o3) * (0.5 as f32);
+                } else if alg == FM_ALG_BRANCH {
+                    let o1 = fm_lut_wave(s, (*s).voices[v].phase[1] + o0 * (*s).voices[v].index[0], (*s).voices[v].wave[1]) * (*s).voices[v].env[1] * (*s).voices[v].level[1];
+                    let o2 = fm_lut_wave(s, (*s).voices[v].phase[2], (*s).voices[v].wave[2]) * (*s).voices[v].env[2] * (*s).voices[v].level[2];
+                    let modSum = o1 * (*s).voices[v].index[1] + o2 * (*s).voices[v].index[2];
+                    let o3 = fm_lut_wave(s, (*s).voices[v].phase[3] + modSum, (*s).voices[v].wave[3]) * (*s).voices[v].env[3] * (*s).voices[v].level[3];
+                    sample = o3;
+                } else {
+                    let o1 = fm_lut_wave(s, (*s).voices[v].phase[1], (*s).voices[v].wave[1]) * (*s).voices[v].env[1] * (*s).voices[v].level[1];
+                    let o2 = fm_lut_wave(s, (*s).voices[v].phase[2], (*s).voices[v].wave[2]) * (*s).voices[v].env[2] * (*s).voices[v].level[2];
+                    let o3 = fm_lut_wave(s, (*s).voices[v].phase[3], (*s).voices[v].wave[3]) * (*s).voices[v].env[3] * (*s).voices[v].level[3];
+                    sample = (o0 + o1 + o2 + o3) * (0.25 as f32);
+                }
+
+                var maxEnv: f32 = 0.0 as f32;
+                var k: i32 = 0;
+                while k < 4 {
+                    var np = (*s).voices[v].phase[k] + (*s).voices[v].inc[k];
+                    if np >= (1.0 as f32) {
+                        np = np - (1.0 as f32);
+                    }
+                    (*s).voices[v].phase[k] = np;
+                    let ne = (*s).voices[v].env[k] * (*s).voices[v].envMul[k];
+                    (*s).voices[v].env[k] = ne;
+                    if ne > maxEnv {
+                        maxEnv = ne;
+                    }
+                    k = k + 1;
+                }
+
+                if (*s).voices[v].releasing && maxEnv < (0.001 as f32) {
+                    (*s).voices[v].active = false;
+                }
+
+                let amp = sample * (*s).voices[v].volume;
+                let p = (*s).voices[v].pan;
+                sumL = sumL + amp * (((1.0 as f32) - p) * (0.5 as f32));
+                sumR = sumR + amp * (((1.0 as f32) + p) * (0.5 as f32));
+            }
+            v = v + 1;
+        }
+
+        let outL = tanhf(sumL * master);
+        let outR = tanhf(sumR * master);
+        let base = f * channels;
+        if channels == 1 {
+            outBuf[base] = (outL + outR) * (0.5 as f32);
+        } else {
+            outBuf[base] = outL;
+            outBuf[base + 1] = outR;
+            var c: i32 = 2;
+            while c < channels {
+                outBuf[base + c] = 0.0 as f32;
+                c = c + 1;
+            }
+        }
+        f = f + 1;
+    }
+}
+
+@noarc fn fm_render_callback*(userData: @cPtr, outBuf: @cPtr, frames: i32, channels: i32) -> void {
+    var s = userData as @cPtr<FmSynth>;
+    var buf = outBuf as @cPtr<f32>;
+    fm_render(s, buf, frames, channels);
+}
+
+// --- Built-in classic DOS / AdLib / YM2612 style presets ---
+
+@noarc fn fm_preset_epiano*() -> dsp.FmPreset {
+    var p = dsp.FmPreset();
+    p.algorithm = FM_ALG_STACK2;
+    p.feedback = 0.08 as f32;
+    p.ratio[0] = 1.0 as f32;  p.ratio[1] = 1.0 as f32;  p.ratio[2] = 14.0 as f32; p.ratio[3] = 1.0 as f32;
+    p.level[0] = 0.8 as f32;  p.level[1] = 0.9 as f32;  p.level[2] = 0.45 as f32; p.level[3] = 0.8 as f32;
+    p.index[0] = 0.35 as f32; p.index[1] = 0.0 as f32;  p.index[2] = 0.25 as f32; p.index[3] = 0.0 as f32;
+    p.decayMul[0] = 0.9997 as f32; p.decayMul[1] = 0.9999 as f32; p.decayMul[2] = 0.9990 as f32; p.decayMul[3] = 0.99985 as f32;
+    p.wave[0] = FM_WAVE_SINE; p.wave[1] = FM_WAVE_SINE; p.wave[2] = FM_WAVE_SINE; p.wave[3] = FM_WAVE_SINE;
+    return p;
+}
+
+@noarc fn fm_preset_brass*() -> dsp.FmPreset {
+    var p = dsp.FmPreset();
+    p.algorithm = FM_ALG_SERIAL;
+    p.feedback = 0.32 as f32;
+    p.ratio[0] = 1.0 as f32;  p.ratio[1] = 1.0 as f32;  p.ratio[2] = 2.0 as f32;  p.ratio[3] = 1.0 as f32;
+    p.level[0] = 0.9 as f32;  p.level[1] = 0.7 as f32;  p.level[2] = 0.6 as f32;  p.level[3] = 1.0 as f32;
+    p.index[0] = 0.42 as f32; p.index[1] = 0.30 as f32; p.index[2] = 0.22 as f32; p.index[3] = 0.0 as f32;
+    p.decayMul[0] = 0.99985 as f32; p.decayMul[1] = 0.9999 as f32; p.decayMul[2] = 0.9998 as f32; p.decayMul[3] = 0.99992 as f32;
+    p.wave[0] = FM_WAVE_HALF; p.wave[1] = FM_WAVE_SINE; p.wave[2] = FM_WAVE_ABS;  p.wave[3] = FM_WAVE_SINE;
+    return p;
+}
+
+@noarc fn fm_preset_bass*() -> dsp.FmPreset {
+    var p = dsp.FmPreset();
+    p.algorithm = FM_ALG_STACK2;
+    p.feedback = 0.28 as f32;
+    p.ratio[0] = 1.0 as f32;  p.ratio[1] = 1.0 as f32;  p.ratio[2] = 2.0 as f32;  p.ratio[3] = 1.0 as f32;
+    p.level[0] = 0.95 as f32; p.level[1] = 1.0 as f32;  p.level[2] = 0.6 as f32;  p.level[3] = 0.8 as f32;
+    p.index[0] = 0.55 as f32; p.index[1] = 0.0 as f32;  p.index[2] = 0.30 as f32; p.index[3] = 0.0 as f32;
+    p.decayMul[0] = 0.9994 as f32; p.decayMul[1] = 0.99985 as f32; p.decayMul[2] = 0.9993 as f32; p.decayMul[3] = 0.9998 as f32;
+    p.wave[0] = FM_WAVE_HALF; p.wave[1] = FM_WAVE_SINE; p.wave[2] = FM_WAVE_SINE; p.wave[3] = FM_WAVE_SINE;
+    return p;
+}
+
+@noarc fn fm_preset_bell*() -> dsp.FmPreset {
+    var p = dsp.FmPreset();
+    p.algorithm = FM_ALG_BRANCH;
+    p.feedback = 0.12 as f32;
+    p.ratio[0] = 3.5 as f32;  p.ratio[1] = 1.0 as f32;  p.ratio[2] = 7.0 as f32;  p.ratio[3] = 1.0 as f32;
+    p.level[0] = 0.85 as f32; p.level[1] = 0.8 as f32;  p.level[2] = 0.55 as f32; p.level[3] = 1.0 as f32;
+    p.index[0] = 0.45 as f32; p.index[1] = 0.40 as f32; p.index[2] = 0.25 as f32; p.index[3] = 0.0 as f32;
+    p.decayMul[0] = 0.9996 as f32; p.decayMul[1] = 0.9998 as f32; p.decayMul[2] = 0.9995 as f32; p.decayMul[3] = 0.99992 as f32;
+    p.wave[0] = FM_WAVE_SINE; p.wave[1] = FM_WAVE_SINE; p.wave[2] = FM_WAVE_QUARTER; p.wave[3] = FM_WAVE_SINE;
+    return p;
+}
+
+@noarc fn fm_preset_organ*() -> dsp.FmPreset {
+    var p = dsp.FmPreset();
+    p.algorithm = FM_ALG_ADDITIVE;
+    p.feedback = 0.05 as f32;
+    p.ratio[0] = 0.5 as f32;  p.ratio[1] = 1.0 as f32;  p.ratio[2] = 2.0 as f32;  p.ratio[3] = 4.0 as f32;
+    p.level[0] = 0.8 as f32;  p.level[1] = 0.9 as f32;  p.level[2] = 0.65 as f32; p.level[3] = 0.35 as f32;
+    p.index[0] = 0.0 as f32;  p.index[1] = 0.0 as f32;  p.index[2] = 0.0 as f32;  p.index[3] = 0.0 as f32;
+    p.decayMul[0] = 0.99998 as f32; p.decayMul[1] = 0.99998 as f32; p.decayMul[2] = 0.99998 as f32; p.decayMul[3] = 0.99998 as f32;
+    p.wave[0] = FM_WAVE_SINE; p.wave[1] = FM_WAVE_SINE; p.wave[2] = FM_WAVE_SINE; p.wave[3] = FM_WAVE_SINE;
+    return p;
+}

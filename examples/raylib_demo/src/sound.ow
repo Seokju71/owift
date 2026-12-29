@@ -1,0 +1,198 @@
+// sound.ow — Zero-asset retro BGM (chiptune + 4-op FM) and SFX powered by owift_synth + owift_audio
+import owift_audio.out as audio
+import owift_synth.dsp as dsp
+import owift_synth.mixer as mx
+import owift_synth.presets as pr
+import owift_synth.fm as fm
+
+extern "C" fn calloc(count: usize, size: usize) -> @cPtr;
+extern "C" fn free(ptr: @cPtr) -> void;
+extern "C" fn tanhf(x: f32) -> f32;
+
+object AudioEngine {
+    var mixer: @cPtr<mx.SynthMixer>;
+    var fmSynth: @cPtr<fm.FmSynth>;
+    var fmBuf: @cPtr<f32>;
+}
+
+// Combined @noarc callback: mixes 16ch chiptune + 16ch 4-op FM in chunks of 256 frames
+@noarc fn render_audio(userData: @cPtr, outBuf: @cPtr, frames: i32, channels: i32) -> void {
+    if userData == nil || outBuf == nil || frames <= 0 || channels <= 0 {
+        return;
+    }
+    var eng = userData as @cPtr<AudioEngine>;
+    var out = outBuf as @cPtr<f32>;
+
+    var remaining = frames;
+    var offset: i32 = 0;
+    while remaining > 0 {
+        var chunk = remaining;
+        if chunk > 256 {
+            chunk = 256;
+        }
+        let samples = chunk * channels;
+        // Render chiptune into scratch buffer, then add 4-op FM on top
+        mx.mixer_render((*eng).mixer, (*eng).fmBuf, chunk, channels);
+        var i: i32 = 0;
+        while i < samples {
+            out[offset + i] = (*eng).fmBuf[i];
+            i = i + 1;
+        }
+        fm.fm_render((*eng).fmSynth, (*eng).fmBuf, chunk, channels);
+        i = 0;
+        while i < samples {
+            out[offset + i] = tanhf(out[offset + i] + (*eng).fmBuf[i] * (0.65 as f32));
+            i = i + 1;
+        }
+        offset = offset + samples;
+        remaining = remaining - chunk;
+    }
+}
+
+class GameAudio* : NSObject {
+    var rawEngine: @cPtr;
+    var rawMixer: @cPtr;
+    var rawFm: @cPtr;
+    var rawBuf: @cPtr;
+    var dev: audio.AudioOut?;
+    var stepTimer: f32;
+    var stepIdx: i32;
+    var ready: bool;
+
+    fn start*() -> void {
+        self.rawEngine = calloc(1 as usize, 64 as usize);
+        self.rawMixer = calloc(1 as usize, 262144 as usize);
+        self.rawFm = calloc(1 as usize, 32768 as usize);
+        // 256 frames * max 4 channels * sizeof(f32)
+        self.rawBuf = calloc(1024 as usize, 4 as usize);
+
+        var eng = self.rawEngine as @cPtr<AudioEngine>;
+        var m = self.rawMixer as @cPtr<mx.SynthMixer>;
+        var fms = self.rawFm as @cPtr<fm.FmSynth>;
+
+        mx.mixer_init(m, 48000.0 as f32);
+        (*m).masterVol = 0.28 as f32;
+        mx.mixer_set_echo(m, 165.0 as f32, 0.36 as f32, 0.26 as f32, 0.08 as f32);
+
+        fm.fm_init(fms, 48000.0 as f32);
+        (*fms).masterVol = 0.22 as f32;
+
+        (*eng).mixer = m;
+        (*eng).fmSynth = fms;
+        (*eng).fmBuf = self.rawBuf as @cPtr<f32>;
+
+        self.stepTimer = 0.0 as f32;
+        self.stepIdx = 0;
+        self.ready = false;
+
+        let (devOpt, err) = audio.open_output(48000.0, 2, render_audio, self.rawEngine);
+        if err == nil {
+            if let d = devOpt {
+                let (ok, sErr) = d.start();
+                if ok && sErr == nil {
+                    self.dev = d;
+                    self.ready = true;
+                } else {
+                    d.close();
+                }
+            }
+        }
+    }
+
+    fn update*(dt: f32) -> void {
+        if !self.ready {
+            return;
+        }
+        // ~136 BPM 16th/8th-feel step sequencer (0.19s per step)
+        self.stepTimer = self.stepTimer + dt;
+        if self.stepTimer < 0.19f32 {
+            return;
+        }
+        self.stepTimer = self.stepTimer - 0.19f32;
+
+        var m = self.rawMixer as @cPtr<mx.SynthMixer>;
+        var fms = self.rawFm as @cPtr<fm.FmSynth>;
+        let step = self.stepIdx;
+
+        // Melody (bright retro wizard theme in C major / A minor)
+        let melody: [i32] = [
+            72, 76, 79, 84,  79, 76, 74, 72,
+            69, 72, 76, 81,  79, 76, 74, 71
+        ];
+        // Bassline
+        let bass: [i32] = [
+            48, 0, 48, 55,  48, 0, 43, 0,
+            45, 0, 45, 52,  43, 0, 43, 47
+        ];
+
+        let mn = melody[step as i64];
+        mx.mixer_note_on_inst(m, 0, dsp.midi_to_hz(mn as f32), 0.42 as f32, pr.lead());
+        mx.mixer_set_channel_pan(m, 0, -0.2 as f32);
+
+        let bn = bass[step as i64];
+        if bn > 0 {
+            mx.mixer_note_on_inst(m, 1, dsp.midi_to_hz(bn as f32), 0.55 as f32, pr.bass());
+        } else {
+            mx.mixer_note_off(m, 1);
+        }
+
+        // Drums (kick on 0,4,8,12 / snare on 4,12 / hihat on offbeats)
+        if (step % 4) == 0 {
+            mx.mixer_note_on_inst(m, 10, 145.0 as f32, 0.55 as f32, pr.kick());
+        }
+        if step == 4 || step == 12 {
+            mx.mixer_note_on_inst(m, 11, 2200.0 as f32, 0.30 as f32, pr.snare());
+        }
+        if (step % 2) == 1 {
+            mx.mixer_note_on_inst(m, 9, 6200.0 as f32, 0.16 as f32, pr.hihat());
+        }
+
+        // AdLib 4-op FM electric piano chord stab on every bar/half-bar
+        if step == 0 {
+            fm.fm_note_on(fms, 0, dsp.midi_to_hz(60.0 as f32), 0.45 as f32, fm.fm_preset_epiano());
+            fm.fm_note_on(fms, 1, dsp.midi_to_hz(64.0 as f32), 0.38 as f32, fm.fm_preset_epiano());
+            fm.fm_set_channel_pan(fms, 1, 0.35 as f32);
+        } else if step == 8 {
+            fm.fm_note_on(fms, 0, dsp.midi_to_hz(57.0 as f32), 0.45 as f32, fm.fm_preset_epiano());
+            fm.fm_note_on(fms, 1, dsp.midi_to_hz(60.0 as f32), 0.38 as f32, fm.fm_preset_epiano());
+            fm.fm_set_channel_pan(fms, 1, 0.35 as f32);
+        }
+
+        self.stepIdx = (step + 1) % 16;
+    }
+
+    fn play_magic*() -> void {
+        if !self.ready { return; }
+        var m = self.rawMixer as @cPtr<mx.SynthMixer>;
+        var fms = self.rawFm as @cPtr<fm.FmSynth>;
+        mx.mixer_note_on_inst(m, 13, 920.0 as f32, 0.72 as f32, pr.sfx_magic());
+        fm.fm_note_on(fms, 4, dsp.midi_to_hz(84.0 as f32), 0.32 as f32, fm.fm_preset_bell());
+    }
+
+    fn play_coin*() -> void {
+        if !self.ready { return; }
+        var m = self.rawMixer as @cPtr<mx.SynthMixer>;
+        var fms = self.rawFm as @cPtr<fm.FmSynth>;
+        mx.mixer_note_on_inst(m, 12, 988.0 as f32, 0.78 as f32, pr.sfx_coin());
+        fm.fm_note_on(fms, 5, dsp.midi_to_hz(88.0 as f32), 0.42 as f32, fm.fm_preset_bell());
+    }
+
+    fn play_reset*() -> void {
+        if !self.ready { return; }
+        var m = self.rawMixer as @cPtr<mx.SynthMixer>;
+        mx.mixer_note_on_inst(m, 14, dsp.midi_to_hz(55.0 as f32), 0.55 as f32, pr.sfx_coin());
+    }
+
+    fn stop*() -> void {
+        if let d = self.dev {
+            d.stop();
+            d.close();
+            self.dev = nil;
+        }
+        self.ready = false;
+        if self.rawEngine != nil { free(self.rawEngine); self.rawEngine = nil; }
+        if self.rawMixer != nil { free(self.rawMixer); self.rawMixer = nil; }
+        if self.rawFm != nil { free(self.rawFm); self.rawFm = nil; }
+        if self.rawBuf != nil { free(self.rawBuf); self.rawBuf = nil; }
+    }
+}

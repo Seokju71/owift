@@ -148,6 +148,29 @@ let (devOpt, err) = audio.open_output(48000.0, 2, mx.mixer_render_callback, rawM
     - `var lfsr*: ui32`
     - `var noiseHold*: f32`
     - `var env*: Adsr`
+  - `object FmPreset*`
+    - `var algorithm*: i32`
+    - `var feedback*: f32`
+    - `var ratio*: @cArray<f32, 4>`
+    - `var level*: @cArray<f32, 4>`
+    - `var index*: @cArray<f32, 4>`
+    - `var decayMul*: @cArray<f32, 4>`
+    - `var wave*: @cArray<i32, 4>`
+  - `object FmVoice*`
+    - `var active*: bool`
+    - `var releasing*: bool`
+    - `var algorithm*: i32`
+    - `var feedback*: f32`
+    - `var prev0*: f32`
+    - `var volume*: f32`
+    - `var pan*: f32`
+    - `var phase*: @cArray<f32, 4>`
+    - `var inc*: @cArray<f32, 4>`
+    - `var env*: @cArray<f32, 4>`
+    - `var envMul*: @cArray<f32, 4>`
+    - `var level*: @cArray<f32, 4>`
+    - `var index*: @cArray<f32, 4>`
+    - `var wave*: @cArray<i32, 4>`
 - **함수:**
   - `@noarc fn midi_to_hz*(note: f32) -> f32`
   - `@noarc fn osc_pulse*(phase: f32, duty: f32) -> f32`
@@ -195,5 +218,37 @@ let (devOpt, err) = audio.open_output(48000.0, 2, mx.mixer_render_callback, rawM
   - `@noarc fn hihat*() -> dsp.Instrument`
   - `@noarc fn sfx_coin*() -> dsp.Instrument`
   - `@noarc fn sfx_magic*() -> dsp.Instrument`
+
+### `owift_synth.fm` (`fm.ow`)
+- **상수 / 전역 변수:**
+  - `let FM_MAX_VOICES*: i32 = 16`
+  - `let FM_LUT_SIZE*: i32 = 1024`
+  - `let FM_LUT_MASK*: i32 = 1023`
+  - `let FM_WAVE_SINE*: i32 = 0`
+  - `let FM_WAVE_HALF*: i32 = 1`
+  - `let FM_WAVE_ABS*: i32 = 2`
+  - `let FM_WAVE_QUARTER*: i32 = 3`
+  - `let FM_ALG_SERIAL*: i32 = 0`
+  - `let FM_ALG_STACK2*: i32 = 1`
+  - `let FM_ALG_BRANCH*: i32 = 2`
+  - `let FM_ALG_ADDITIVE*: i32 = 3`
+- **타입 (`object` / `class`):**
+  - `object FmSynth*`
+    - `var sampleRate*: f32`
+    - `var masterVol*: f32`
+    - `var lut*: @cArray<f32, 1024>`
+    - `var voices*: @cArray<dsp.FmVoice, 16>`
+- **함수:**
+  - `@noarc fn fm_init*(var s: @cPtr<FmSynth>, sampleRate: f32) -> void`
+  - `@noarc fn fm_note_on*(var s: @cPtr<FmSynth>, ch: i32, freq: f32, velocity: f32, preset: dsp.FmPreset) -> void`
+  - `@noarc fn fm_note_off*(var s: @cPtr<FmSynth>, ch: i32) -> void`
+  - `@noarc fn fm_set_channel_pan*(var s: @cPtr<FmSynth>, ch: i32, pan: f32) -> void`
+  - `@noarc fn fm_render*(var s: @cPtr<FmSynth>, var outBuf: @cPtr<f32>, frames: i32, channels: i32) -> void`
+  - `@noarc fn fm_render_callback*(userData: @cPtr, outBuf: @cPtr, frames: i32, channels: i32) -> void`
+  - `@noarc fn fm_preset_epiano*() -> dsp.FmPreset`
+  - `@noarc fn fm_preset_brass*() -> dsp.FmPreset`
+  - `@noarc fn fm_preset_bass*() -> dsp.FmPreset`
+  - `@noarc fn fm_preset_bell*() -> dsp.FmPreset`
+  - `@noarc fn fm_preset_organ*() -> dsp.FmPreset`
 
 <!-- END AUTO-API -->

@@ -154,3 +154,30 @@ object Voice* {
     var noiseHold*: f32;
     var env*: Adsr;
 }
+
+object FmPreset* {
+    var algorithm*: i32;
+    var feedback*: f32;
+    var ratio*: @cArray<f32, 4>;
+    var level*: @cArray<f32, 4>;
+    var index*: @cArray<f32, 4>;
+    var decayMul*: @cArray<f32, 4>;
+    var wave*: @cArray<i32, 4>;
+}
+
+object FmVoice* {
+    var active*: bool;
+    var releasing*: bool;
+    var algorithm*: i32;
+    var feedback*: f32;
+    var prev0*: f32;
+    var volume*: f32;
+    var pan*: f32;
+    var phase*: @cArray<f32, 4>;
+    var inc*: @cArray<f32, 4>;
+    var env*: @cArray<f32, 4>;
+    var envMul*: @cArray<f32, 4>;
+    var level*: @cArray<f32, 4>;
+    var index*: @cArray<f32, 4>;
+    var wave*: @cArray<i32, 4>;
+}

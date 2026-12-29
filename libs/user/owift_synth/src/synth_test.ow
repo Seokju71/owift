@@ -1,6 +1,7 @@
 import owift_synth.dsp as dsp
 import owift_synth.mixer as mx
 import owift_synth.presets as pr
+import owift_synth.fm as fm
 
 extern "C" fn calloc(count: usize, size: usize) -> @cPtr;
 extern "C" fn free(ptr: @cPtr) -> void;
@@ -94,4 +95,37 @@ fn test_presets_and_pitch_sweep() -> void {
     assert((*m).voices[12].freq > (987.0 as f32), "coin sfx pitch should sweep upward");
     assert((*m).voices[13].freq < (880.0 as f32), "magic sfx pitch should sweep downward");
     assert(fabsf(buf[10]) <= (1.0 as f32), "16-voice preset output must stay bounded");
+}
+
+fn test_fm16_4op_lut_synth() -> void {
+    let rawFm = calloc(1 as usize, 32768 as usize);
+    let rawBuf = calloc(512 as usize, 4 as usize);
+    defer {
+        free(rawFm);
+        free(rawBuf);
+    }
+    var s = rawFm as @cPtr<fm.FmSynth>;
+    var buf = rawBuf as @cPtr<f32>;
+
+    fm.fm_init(s, 48000.0 as f32);
+    fm.fm_note_on(s, 0, dsp.midi_to_hz(60.0 as f32), 0.8 as f32, fm.fm_preset_epiano());
+    fm.fm_note_on(s, 1, dsp.midi_to_hz(64.0 as f32), 0.7 as f32, fm.fm_preset_brass());
+    fm.fm_note_on(s, 2, dsp.midi_to_hz(48.0 as f32), 0.85 as f32, fm.fm_preset_bass());
+    fm.fm_note_on(s, 3, dsp.midi_to_hz(72.0 as f32), 0.6 as f32, fm.fm_preset_bell());
+    fm.fm_note_on(s, 4, dsp.midi_to_hz(55.0 as f32), 0.7 as f32, fm.fm_preset_organ());
+
+    fm.fm_render(s, buf, 256, 2);
+
+    var peak: f32 = 0.0 as f32;
+    var i: i32 = 0;
+    while i < 512 {
+        let a = fabsf(buf[i]);
+        assert(a <= (1.0 as f32), "FM output must stay soft-limited to [-1, 1]");
+        if a > peak { peak = a; }
+        i = i + 1;
+    }
+    assert(peak > (0.01 as f32), "FM chord should be audible");
+
+    fm.fm_note_off(s, 0);
+    fm.fm_render(s, buf, 128, 2);
 }
